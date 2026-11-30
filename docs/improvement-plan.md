@@ -145,7 +145,7 @@ e l'elenco delle immagini.
   che non deve rifare la ricerca;
 - `tools/test_display_coordinator_kext.py` per l'ordine display → video.
 
-**Verifica sul PC:** `NRedImmediateSyncDynamicReads` non deve più mostrare 5232 a regime;
+**Verifica sul PC:** `NRedSrdSharedDynamicReads` non deve più mostrare 5232 a regime;
 programma vuoto patchato da ~31 a circa 20 ms.
 
 ### 当前修复状态
@@ -167,7 +167,7 @@ programma vuoto patchato da ~31 a circa 20 ms.
 - Test: `tools/test_display_coordinator_kext.py` (salto con 4 letture, proof sparita, modulo incompleto,
   `forgetMap`, base diversa); `tools/dvpf/coordinator_probe.cpp` aggiornato alla nuova firma.
 - **Misurato** (3 × 40 avvii a sistema calmo): `sips` p50 15.1–15.6 ms, p90 16.4–17.7 ms (prima ~31 ms);
-  `true`/`ls` invariati (~5 ms). `NRedImmediateSyncDynamicReads` 1687 e `NRedVCNUserDynamicReads` 704
+  `true`/`ls` invariati (~5 ms). `NRedSrdSharedDynamicReads` 1687 e `NRedVCNUserDynamicReads` 704
   (prima 5232 / 3391); oltre 3000 salti nei primi minuti.
 
 ## Fase 2 — Ricordare le cache rifiutate

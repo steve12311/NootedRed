@@ -99,17 +99,17 @@ enum class Stage : UInt32 {
 void stage(const Stage value)
 {
     static const char* const keys[] = {
-        "NRedImmediateSyncD00", "NRedImmediateSyncD01", "NRedImmediateSyncD02", "NRedImmediateSyncD03",
-        "NRedImmediateSyncD04", "NRedImmediateSyncD05", "NRedImmediateSyncD06", "NRedImmediateSyncD07",
-        "NRedImmediateSyncD08", "NRedImmediateSyncD09", "NRedImmediateSyncD10", "NRedImmediateSyncD11",
-        "NRedImmediateSyncD12", "NRedImmediateSyncD13", "NRedImmediateSyncD14", "NRedImmediateSyncD15"
+        "NRedSrdSharedD00", "NRedSrdSharedD01", "NRedSrdSharedD02", "NRedSrdSharedD03",
+        "NRedSrdSharedD04", "NRedSrdSharedD05", "NRedSrdSharedD06", "NRedSrdSharedD07",
+        "NRedSrdSharedD08", "NRedSrdSharedD09", "NRedSrdSharedD10", "NRedSrdSharedD11",
+        "NRedSrdSharedD12", "NRedSrdSharedD13", "NRedSrdSharedD14", "NRedSrdSharedD15"
     };
     const auto index = static_cast<UInt32>(value);
     // 已记录阶段只读检查，避免每次系统调用都对共享缓存行做原子写。
     if ((__atomic_load_n(&seenStages, __ATOMIC_RELAXED) & (1U << index)) != 0) { return; }
     if ((__atomic_fetch_or(&seenStages, 1U << index, __ATOMIC_RELAXED) & (1U << index)) == 0) {
         NRed::singleton().setProp32(keys[index], 1);
-        SYSLOG("UserSurfaceSync", "SrdShared-v1 stage=%u", index);
+        SYSLOG("UserSurfaceSync", "SrdShared stage=%u", index);
     }
 }
 
@@ -118,8 +118,8 @@ void error(const kern_return_t value)
     auto count = __atomic_load_n(&errorCount, __ATOMIC_RELAXED);
     while (count < 8) {
         if (__atomic_compare_exchange_n(&errorCount, &count, count + 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-            NRed::singleton().setProp32("NRedImmediateSyncLastError", static_cast<UInt32>(value));
-            SYSLOG("UserSurfaceSync", "SrdShared-v1 rejected: error=0x%X", value);
+            NRed::singleton().setProp32("NRedSrdSharedLastError", static_cast<UInt32>(value));
+            SYSLOG("UserSurfaceSync", "SrdShared rejected: error=0x%X", value);
             break;
         }
     }
@@ -160,8 +160,8 @@ void reportRejection(RejectSite& site, const char* countKey, const char* pidKey,
 RejectSite displayRejects;
 UserRejectedCaches::Table rejectedCaches;
 UInt32                    rejectedSkips{0};
-const char* const         displayRejectUUIDKeys[] = {"NRedImmediateSyncRejectUUID0", "NRedImmediateSyncRejectUUID1",
-                                                     "NRedImmediateSyncRejectUUID2", "NRedImmediateSyncRejectUUID3"};
+const char* const         displayRejectUUIDKeys[] = {"NRedSrdSharedRejectUUID0", "NRedSrdSharedRejectUUID1",
+                                                     "NRedSrdSharedRejectUUID2", "NRedSrdSharedRejectUUID3"};
 
 using UserPatchMemory::Page;
 
@@ -209,7 +209,7 @@ struct WorkspaceBuffer
 };
 
 __attribute__((noinline))
-bool installTopology(proc_t process, vm_map_t map, const UInt64 base, const UInt32 major, const UInt32 deviceID,
+bool installTopology(vm_map_t map, const UInt64 base, const UInt32 major, const UInt32 deviceID,
                      UserSharedCache::Input& input, MappingProbeState& probeState, PatchWorkspace& workspace)
 {
     auto& fast = workspace.fast;
@@ -253,7 +253,7 @@ bool installTopology(proc_t process, vm_map_t map, const UInt64 base, const UInt
     publish(published.topologyState, "NRedDisplayMetalTopologyGroupState",
             static_cast<UInt32>(runtime.state(TopologyGroup)));
     publish(published.topologyReject, "NRedDisplayMetalTopologyRejectReason", static_cast<UInt32>(reason));
-    if (installed && ready) { MetalTopology::report(process); }
+    if (installed && ready) { MetalTopology::report(); }
     return ready;
 }
 
@@ -300,7 +300,7 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
     MappingProbeState probeState{map, queryRegion};
     bool topologyReady = false;
     if (topologyLock) {
-        topologyReady = installTopology(process, map, base, major, deviceID, input, probeState, *workspace.value);
+        topologyReady = installTopology(map, base, major, deviceID, input, probeState, *workspace.value);
         UserSurfaceSyncResolver::restoreBudget(input, {});
     }
     if (!renderRequested) {
@@ -310,8 +310,8 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
         return result;
     }
     UserSurfaceSyncResolver::selectMetalImages(input, base, major);
-    const char* const             uuidKeys[] = {"NRedImmediateSyncCacheUUID0", "NRedImmediateSyncCacheUUID1",
-                                                "NRedImmediateSyncCacheUUID2", "NRedImmediateSyncCacheUUID3"};
+    const char* const             uuidKeys[] = {"NRedSrdSharedCacheUUID0", "NRedSrdSharedCacheUUID1",
+                                                "NRedSrdSharedCacheUUID2", "NRedSrdSharedCacheUUID3"};
     for (UInt32 i = 0; i < 4; ++i) {
         UInt32 value;
         memcpy(&value, header + 88 + i * 4, sizeof(value));
@@ -321,7 +321,7 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
     if (renderRequested && rejectedCaches.shouldSkip(&header[88])) {
         const auto skipped = __atomic_add_fetch(&rejectedSkips, 1U, __ATOMIC_RELAXED);
         if (skipped <= 16 || (skipped & 0xFF) == 0) {
-            NRed::singleton().setProp32("NRedImmediateSyncRejectSkips", skipped);
+            NRed::singleton().setProp32("NRedSrdSharedRejectSkips", skipped);
         }
         stage(Stage::CacheMismatch);
         return result;
@@ -344,15 +344,15 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
         if (resolved) { rejectedCaches.accept(&header[88]); }
         if (!resolved) {
             stage(Stage::CacheMismatch);
-            NRed::singleton().setProp32("NRedImmediateSyncDynamicRejected", 1);
-            reportRejection(displayRejects, "NRedImmediateSyncRejectCount", "NRedImmediateSyncRejectPID",
+            NRed::singleton().setProp32("NRedSrdSharedDynamicRejected", 1);
+            reportRejection(displayRejects, "NRedSrdSharedRejectCount", "NRedSrdSharedRejectPID",
                             displayRejectUUIDKeys, "Display", process, base, &header[88]);
             rejectedCaches.rejectMissingImages(&header[88], input);
             return result;
         }
         patches = plan.patches;
-        publish(published.matched, "NRedImmediateSyncDynamicMatched", 1);
-        publish(published.reads, "NRedImmediateSyncDynamicReads", plan.reads);
+        publish(published.matched, "NRedSrdSharedDynamicMatched", 1);
+        publish(published.reads, "NRedSrdSharedDynamicReads", plan.reads);
     }
 
     resolveTimer.stop();
@@ -455,7 +455,7 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
         UserPatchCoordinator::settlePatched(coordinated->display, requestPlan,
                                             topologyReady ? &workspace.value->topologyPlan : nullptr);
     }
-    NRed::singleton().setProp32("NRedImmediateSyncDynamicApplied", 1);
+    NRed::singleton().setProp32("NRedSrdSharedDynamicApplied", 1);
     // 仅记录已完整写入并恢复 RX 的 WindowServer，避免用全局计数代替故障进程证据。
     if (process != nullptr) {
         const auto pid = proc_pid(process);
@@ -467,11 +467,9 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
             while (observed < 4) {
                 if (__atomic_compare_exchange_n(&windowServerCount, &observed, observed + 1, false,
                                                 __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-                    NRed::singleton().setProp32("NRedImmediateSyncWindowServerPID", static_cast<UInt32>(pid));
-                    NRed::singleton().setProp32("NRedImmediateSyncWindowServerApplied", observed + 1);
                     NRed::singleton().setProp32("NRedSrdSharedWindowServerPID", static_cast<UInt32>(pid));
                     NRed::singleton().setProp32("NRedSrdSharedWindowServerApplied", observed + 1);
-                    SYSLOG("UserSurfaceSync", "ImmediateSync-v1 WindowServer patched: pid=%d count=%u", pid,
+                    SYSLOG("UserSurfaceSync", "SrdShared WindowServer patched: pid=%d count=%u", pid,
                            observed + 1);
                     break;
                 }
@@ -481,9 +479,8 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
     auto count = __atomic_load_n(&appliedCount, __ATOMIC_RELAXED);
     while (count < 16) {
         if (__atomic_compare_exchange_n(&appliedCount, &count, count + 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-            NRed::singleton().setProp32("NRedImmediateSyncApplied", count + 1);
             NRed::singleton().setProp32("NRedSrdSharedApplied", count + 1);
-            SYSLOG("UserSurfaceSync", "ImmediateSync-v1 private Metal initialization patched: count=%u", count + 1);
+            SYSLOG("UserSurfaceSync", "SrdShared private Metal initialization patched: count=%u", count + 1);
             break;
         }
     }
@@ -551,7 +548,7 @@ void UserSurfaceSync::init(KernelPatcher& patcher)
         }
     }
     if (!renderRequested && !topologyLock) { return; }
-    if (renderRequested) { NRed::singleton().setProp32("NRedImmediateSyncRequested", 1); }
+    if (renderRequested) { NRed::singleton().setProp32("NRedSrdSharedRequested", 1); }
     getTaskMap = reinterpret_cast<GetTaskMap>(patcher.solveSymbol(KernelPatcher::KernelID, "_get_task_map"));
     patcher.clearError();
     queryRegion = reinterpret_cast<RegionRecurse>(
@@ -563,14 +560,14 @@ void UserSurfaceSync::init(KernelPatcher& patcher)
     patcher.clearError();
     if (!getTaskMap || !queryRegion || !readUser || !writeUser) {
         if (topologyLock) { IOLockFree(topologyLock); topologyLock = nullptr; }
-        NRed::singleton().setProp32("NRedImmediateSyncRejected", 1);
+        NRed::singleton().setProp32("NRedSrdSharedRejected", 1);
         return;
     }
     KernelPatcher::RouteRequest request{"_shared_region_check_np", wrappedSharedRegionCheck, originalCheck};
     if (!patcher.routeMultipleLong(KernelPatcher::KernelID, &request, 1)) {
         patcher.clearError();
         if (topologyLock) { IOLockFree(topologyLock); topologyLock = nullptr; }
-        NRed::singleton().setProp32("NRedImmediateSyncRejected", 2);
+        NRed::singleton().setProp32("NRedSrdSharedRejected", 2);
         return;
     }
     if (renderRequested) {

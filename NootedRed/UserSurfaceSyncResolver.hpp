@@ -146,13 +146,13 @@ namespace UserSurfaceSyncResolver
         constexpr UInt32 TotalFunctions = 3;
         constexpr UInt32 SettingsIndex = 0, InitIndex = 1, OverrideIndex = 2;
         UInt64 settings{0}, init{0}, overrideAddress{0}, targets[3]{};
-        const UInt8* const   variants[]  = {Data::Original0, device.immediate[0].patched, device.shared[0].patched};
-        const RelativeField* links[]     = {Data::OriginalInitLinks, Data::ImmediateInitLinks, Data::SharedInitLinks};
+        const UInt8* const   variants[]  = {Data::Original0, device.shared[0].patched};
+        const RelativeField* links[]     = {Data::OriginalInitLinks, Data::SharedInitLinks};
         const auto           matchInitAt = [&](UInt64 address, UInt64* result)
         {
             if (!image.text.contains(address, sizeof(Data::Original0))) { return false; }
             UInt8 initBytes[sizeof(Data::Original0)];
-            for (UInt32 variant = 0; variant < 3; ++variant) {
+            for (UInt32 variant = 0; variant < 2; ++variant) {
                 if (!matches(input, address, variants[variant], sizeof(Data::Original0), links[variant], 3)
                     || !input.read(address, initBytes, sizeof(initBytes)))
                 {

@@ -55,25 +55,6 @@ def main():
             originals[label] = {"address": address, "code": code.hex()}
         if cache.read(0x7FFB10FC1DE8, 4) != struct.pack("<f", 3.0):
             raise ValueError("原生常量不匹配")
-        obj = WORK / "init.o"
-        subprocess.run(["clang", "-c", str(ROOT / "tools/surface_sync_init.s"), "-o", str(obj)],
-                       check=True, timeout=60)
-        data = obj.read_bytes()
-        _, sections, _ = macho(lambda a, n: data[a:a+n], 0)
-        text = next(s for s in sections if s[0] == "__text")
-        payload = data[text[3]:text[3]+text[2]]
-        if len(payload) != 215:
-            raise ValueError("初始化补丁长度错误")
-        records = []
-        for label in FUNCTIONS:
-            item = originals[label]
-            patched = payload if label == "init" else b"\xe9" + struct.pack(
-                "<i", originals["init"]["address"] + 166 - item["address"] - 5) + b"\x90" * 5
-            if len(patched) != len(bytes.fromhex(item["code"])):
-                raise ValueError("补丁越界")
-            records.append({"label": label, "address": item["address"],
-                            "original": item["code"], "patched": patched.hex()})
-        # 单独生成 shared SRD 策略，保留只禁用延迟同步的兼容模式。
         candidate_obj = WORK / "srd-shared-init.o"
         subprocess.run(["clang", "-c", str(ROOT / "tools/surface_sync_srd_shared_init.s"),
                         "-o", str(candidate_obj)], check=True, timeout=60)
@@ -83,38 +64,38 @@ def main():
         candidate_payload = candidate_data[candidate_text[3]:candidate_text[3]+candidate_text[2]]
         if len(candidate_payload) != 215:
             raise ValueError("共享 SRD 的补丁长度错误")
-        candidate_records = [dict(r) for r in records]
-        candidate_records[0]["patched"] = candidate_payload.hex()
-        device_records = [{"device_id": device, "records": for_device(records, device),
-                           "srd_shared_records": for_device(candidate_records, device)}
+        records = []
+        for label in FUNCTIONS:
+            item = originals[label]
+            patched = candidate_payload if label == "init" else b"\xe9" + struct.pack(
+                "<i", originals["init"]["address"] + 166 - item["address"] - 5) + b"\x90" * 5
+            if len(patched) != len(bytes.fromhex(item["code"])):
+                raise ValueError("补丁越界")
+            records.append({"label": label, "address": item["address"],
+                            "original": item["code"], "patched": patched.hex()})
+        device_records = [{"device_id": device, "srd_shared_records": for_device(records, device)}
                           for device in supported_devices()]
         header = "// 由 tools/build_surface_sync_patch.py 生成，不手工编辑。\n#pragma once\n#include <IOKit/IOTypes.h>\n#include <UserCacheResolver.hpp>\n"
         header += "namespace UserSurfaceSyncData {\n" + array("CacheMagic", cache.magic) + array("CacheUUID", cache.uuid)
         header += f"inline constexpr UInt64 CacheBase = 0x{cache.base:X}ULL;\n"
         header += "struct Patch { UInt64 offset; const UInt8* original; const UInt8* patched; UInt32 size; };\n"
         for i, r in enumerate(records):
-            header += array(f"Original{i}", bytes.fromhex(r["original"])) + array(f"Patched{i}", bytes.fromhex(r["patched"]))
-            if i == 0:
-                header += array(f"SrdSharedPatched{i}", bytes.fromhex(candidate_records[i]["patched"]))
+            patched_name = "SrdSharedPatched0" if i == 0 else f"Patched{i}"
+            header += array(f"Original{i}", bytes.fromhex(r["original"])) + array(patched_name, bytes.fromhex(r["patched"]))
 
-        header += "inline constexpr Patch Patches[] = {\n" + ",\n".join(
-            f"    {{0x{r['address']-cache.base:X}ULL, Original{i}, Patched{i}, sizeof(Original{i})}}"
-            for i, r in enumerate(records)) + "\n};\n"
         header += "inline constexpr Patch SrdSharedPatches[] = {\n" + ",\n".join(
             f"    {{0x{r['address']-cache.base:X}ULL, Original{i}, {'SrdSharedPatched0' if i == 0 else 'Patched1'}, sizeof(Original{i})}}"
             for i, r in enumerate(records)) + "\n};\n"
         for entry in device_records[1:]:
             suffix = f"{entry['device_id']:04X}"
-            for mode, key in [("Immediate", "records"), ("Shared", "srd_shared_records")]:
-                header += array(f"{mode}Init{suffix}", bytes.fromhex(entry[key][0]["patched"]))
-                header += f"inline constexpr Patch {mode}Patches{suffix}[] = {{\n"
-                header += (f"    {{Patches[0].offset, Original0, {mode}Init{suffix}, sizeof(Original0)}},\n"
-                           f"    Patches[1]\n}};\n")
-        header += "struct DevicePatchSet { UInt32 deviceID; const Patch* immediate; const Patch* shared; };\n"
+            header += array(f"SharedInit{suffix}", bytes.fromhex(entry["srd_shared_records"][0]["patched"]))
+            header += f"inline constexpr Patch SharedPatches{suffix}[] = {{\n"
+            header += (f"    {{SrdSharedPatches[0].offset, Original0, SharedInit{suffix}, sizeof(Original0)}},\n"
+                       f"    SrdSharedPatches[1]\n}};\n")
+        header += "struct DevicePatchSet { UInt32 deviceID; const Patch* shared; };\n"
         header += "inline constexpr DevicePatchSet DevicePatches[] = {\n"
-        header += "    {0x1638, Patches, SrdSharedPatches},\n"
-        header += ",\n".join(f"    {{0x{e['device_id']:04X}, ImmediatePatches{e['device_id']:04X}, "
-                             f"SharedPatches{e['device_id']:04X}}}"
+        header += "    {0x1638, SrdSharedPatches},\n"
+        header += ",\n".join(f"    {{0x{e['device_id']:04X}, SharedPatches{e['device_id']:04X}}}"
                              for e in device_records[1:]) + "\n};\n"
         header += ("inline constexpr const DevicePatchSet* findDevice(UInt32 deviceID) {\n"
                    "    for (const auto& entry : DevicePatches) { if (entry.deviceID == deviceID) { return &entry; } }\n"
@@ -123,7 +104,7 @@ def main():
         targets = [0x7FFB10FC1DE8, 0x7FFB10C5622B, 0x7FFB10C565C6]
         init_address = originals['init']['address']
         variants = [('OriginalInitLinks', bytes.fromhex(records[0]['original'])),
-                    ('ImmediateInitLinks', payload), ('SharedInitLinks', candidate_payload)]
+                    ('SharedInitLinks', candidate_payload)]
         header += 'struct RelativeField { UInt32 offset; UInt32 target; };\n'
         for name, code in variants:
             fields = relocation_fields(cache, code, init_address, targets, name)
@@ -144,8 +125,8 @@ def main():
         header += "inline constexpr UInt32 MaxPatchSize = 215;\n}\n"
         (WORK / "UserSurfaceSyncData.hpp").write_text(header)
         (ROOT / "NootedRed/UserSurfaceSyncData.hpp").write_text(header)
-        (WORK / "patch-data.json").write_text(json.dumps({"originals": originals, "records": records,
-                                                         "srd_shared_records": candidate_records,
+        (WORK / "patch-data.json").write_text(json.dumps({"originals": originals,
+                                                         "srd_shared_records": records,
                                                          "device_records": device_records,
                                                          "cache_base": cache.base}, indent=2) + "\n")
         print(f"Generated render patches for {len(device_records)} NRed PCI IDs")

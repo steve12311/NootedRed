@@ -62,7 +62,6 @@ namespace UserPatchProfiles
             {Functions[0].patchedRefs[1].offset, 2},
             {Functions[0].patchedRefs[2].offset, 1},
         };
-        static constexpr auto& ImmediateInitLinks     = SharedInitLinks;
         static constexpr auto  OverrideEntryInInit    = Functions[1].patchedRefs[0].rva - Functions[0].rva;
         static constexpr auto  InitRVA                = Functions[0].rva;
         static constexpr auto  OverrideRVA            = Functions[1].rva;
@@ -73,7 +72,7 @@ namespace UserPatchProfiles
         {
             const auto* source = Data::findSurfaceDevice(id);
             if (!source) { return false; }
-            device = {id, source, source};
+            device = {id, source};
             return true;
         }
     };
@@ -93,7 +92,6 @@ namespace UserPatchProfiles
         static inline constexpr auto& Patched1               = UserSurfaceSyncData::Patched1;
         static inline constexpr auto& NativeOverride         = UserSurfaceSyncData::NativeOverride;
         static inline constexpr auto& OriginalInitLinks      = UserSurfaceSyncData::OriginalInitLinks;
-        static inline constexpr auto& ImmediateInitLinks     = UserSurfaceSyncData::ImmediateInitLinks;
         static inline constexpr auto& SharedInitLinks        = UserSurfaceSyncData::SharedInitLinks;
         static inline constexpr auto& SurfaceImages          = MetalImages;
         static inline constexpr auto& VideoImages            = UserVideoDecodeData::ResolverImages;

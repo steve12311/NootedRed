@@ -1,6 +1,6 @@
 # 修复功能启动参数
 
-本版使用以下三个修复入口，不兼容此前的修复启动参数。
+本版使用以下三个修复入口：
 
 | 参数 | 功能 | 省略时 |
 | --- | --- | --- |
@@ -72,21 +72,13 @@ VCN 固件可能无法及时完成动态电源门控，导致后续解码挂起�
 插件全局关闭 `-NRedOff`、调试参数及上游的 `AMDBacklight` 设置不在本次更名范围内；
 `AMDBacklight=0` 仍会阻止 EC 服务启动。
 
-以下旧修复参数应从配置中移除，本版不会读取：
-
-```text
--NRedTransfer1x1 -NRedVCN -NRedHDRIntegerFilter
-NRedECBacklight=1 NRedECBacklight=2
-```
-
-诊断属性仍沿用模块名，例如 `NRedVCN*`、`NRedMetalTopology*`、`NRedECBacklight` 服务。
-这些名称是运行状态，不是旧参数兼容入口。
+诊断属性仍沿用模块名，例如 `NRedVCN*`、`NRedMetalTopology*`、`NRedSrdShared*`、`NRedECBacklight` 服务。
 `Enabled` 仅表示已注册；确认实际补丁写入还需检查 `Applied`／`WindowServerApplied`。
 
 ## FairPlay 客户端兼容
 
 FairPlay 兼容随 `-NRedVideoFix` 默认启用，在 macOS 14/15/26 / Darwin 23/24/25 的
-受支持 VCN 2.2 APU 上生效，不再需要 `-NRedDRMVideo`。所有持有 `com.apple.private.fpsd.client=true`
+受支持 VCN 2.2 APU 上生效。所有持有 `com.apple.private.fpsd.client=true`
 权限的进程统一应用 AMD 驱动侧解码子集及内容保护工厂 PSP 适配，不再按 Music／TV 等进程名区分；
 AppleGVA 与编码代码保持原样。三系统均选择 18 项 AMD 解码补丁，通过完整函数和引用动态核验。
 `NRedDRMVideoRevision=5` 标识此统一路径，不代表 DRM 视频已修复。

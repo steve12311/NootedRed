@@ -115,17 +115,9 @@ bool MetalTopology::resolve(UserSharedCache::Input& input, const UInt64 base, VP
                                plan.original, plan.replacement);
 }
 
-void MetalTopology::report(proc_t process)
+void MetalTopology::report()
 {
-    auto& nred = NRed::singleton();
     if (__atomic_exchange_n(&reported, 1U, __ATOMIC_RELAXED) == 0) {
-        nred.setProp32("NRedMetalTopologyApplied", 1);
-    }
-    const auto pid = process ? proc_pid(process) : -1;
-    char name[32]{};
-    if (pid > 0) { proc_name(pid, name, sizeof(name)); }
-    name[sizeof(name) - 1] = '\0';
-    if (strcmp(name, "Weather") == 0) {
-        nred.setProp32("NRedMetalTopologyWeatherPID", static_cast<UInt32>(pid));
+        NRed::singleton().setProp32("NRedMetalTopologyApplied", 1);
     }
 }

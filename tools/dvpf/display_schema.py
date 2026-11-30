@@ -61,7 +61,6 @@ GROUP_ORDER = {name: index for index, name in enumerate(GROUPS)}
 
 # 显示路径总开关；
 DISPLAY_FIX_ARG = '-NRedDisplayFix'
-INACTIVE_ARGS = ('-NRedImmediateSync', '-NRedSrdShared')
 
 # 合成和用户态测试不能证明当前版本通过实机验收。
 HARDWARE_BASELINE = {

@@ -5,7 +5,7 @@
 `-NRedVideoFix` 在 macOS 14/15/26 / Darwin 23/24/25、受支持的 VCN 2.2 APU 上，默认
 为所有持有 `com.apple.private.fpsd.client=true` 签名权限的客户端采用同一策略。
 不使用 Music、TV 或辅助服务的进程名判断是否启用；仅有相同进程名而没有该权限也不会进入此路径。
-不再使用 `-NRedDRMVideo` 单独开关；缺少 `-NRedVideoFix` 时不注册桥接。
+缺少 `-NRedVideoFix` 时不注册桥接。
 
 - 14/15/26 各选择 18 项 AMD 驱动侧解码补丁，掩码分别为
   `0x7FE1FE` / `0x7FE1FE` / `0x7F87FE`。AppleGVA 与编码代码保持原始字节。

@@ -28,7 +28,7 @@
 三个系统的用户态补丁均进入动态解析，参考 UUID 也不跳过核验，
 按映像路径、完整函数和实际相对引用生成补丁计划。具体约束见 [动态缓存匹配](user-cache-dynamic.md)。
 使用 `-NRedVideoFix` 显式启用；显示修复另用 `-NRedDisplayFix`。
-完整组合见 [启动参数](boot-arguments.md)，旧 `-NRedVCN` 不再读取。
+完整组合见 [启动参数](boot-arguments.md)。
 默认关闭，未增加独显或其他视频代际的支持。
 
 ## 实现

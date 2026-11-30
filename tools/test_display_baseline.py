@@ -59,7 +59,6 @@ class DisplayBaselineTests(unittest.TestCase):
 
     def test_boot_arguments_and_properties(self):
         self.assertEqual(self.baseline['bootArgs']['enabled'], [schema.DISPLAY_FIX_ARG])
-        self.assertEqual(tuple(self.baseline['bootArgs']['inactive']), schema.INACTIVE_ARGS)
         self.assertIn('NRedDisplayFixVersion', self.baseline['properties'])
         self.assertIn('NRedOpenGLTopologyApplied', self.baseline['properties'])
         self.assertIn('NRedMetalTopologyApplied', self.baseline['properties'])

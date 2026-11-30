@@ -33,8 +33,8 @@ OpenGL 使用已验证页内的完整块匹配，参考页证据用于交叉核�
 
 关键拒绝/诊断键：
 
-- `NRedImmediateSyncRejected`：参数/MapGate/符号/路由失败。
-- `NRedImmediateSyncDynamicRejected`：动态显示计划核验失败。
+- `NRedSrdSharedRejected`：参数/MapGate/符号/路由失败。
+- `NRedSrdSharedDynamicRejected`：动态显示计划核验失败。
 - `NRedPatchCoordinatorEnabled/Skipped/Rejected/Peak`：两个模块协调、单模块回退、Hook 安装失败或
   活动 map lease 峰值。
 - `NRedDisplayVPFPlanState/Sites/Verified`：本进程 Metal 计划读回状态，仅诊断用。
@@ -60,7 +60,7 @@ Manifest 覆盖和合成测试不能证明各设备已通过实机验收。
 
 - `NRedVCNUserRejected`：能力/符号/路由/MapGate 初始化拒绝。
 - `NRedVCNUserDynamicRejected`：动态视频计划核验失败。
-- `NRedVCNUserMixed` / `NRedImmediateSyncD08`：混合状态拒绝。
+- `NRedVCNUserMixed` / `NRedSrdSharedD08`：混合状态拒绝。
 
 ## 4. Manifest 覆盖
 

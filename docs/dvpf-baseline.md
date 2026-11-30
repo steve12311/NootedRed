@@ -20,7 +20,7 @@
 | `NootedRed/AMDGFX9DCNDisplay.cpp` | `ba9837256a05d4c2c12bdd986c6e061fb143404a59806fccec274f97d81db149` |
 | `NootedRed/KernelDisplayEvidence.cpp` | `cfb1861b6ecf5d05363910c7e5157b0c977e29c784c1d364fb35675474589cea` |
 | `NootedRed/KernelDisplayEvidence.hpp` | `ccc2b6c1e0f006073bfe58909f088dd74a9c1e21e689be0561f389ac19591895` |
-| `NootedRed/MetalTopology.cpp` | `11a6d56748154ae0aae156a37fa26943646d2508ce4aa512e0083a124c2a452a` |
+| `NootedRed/MetalTopology.cpp` | `7ed11e24dc6f529a45453d25d42421cebdce9c2b249aba8777d793851b5bf103` |
 | `NootedRed/MetalTopologyOriginal.inc` | `88a35765f9ef58f022b0443283167fd847904367cf82e281778b028776364f38` |
 | `NootedRed/MetalTopologyPayload.s` | `3cb782671b34b75fb17155bc2c136fc5e28baf08e8b9b6e1803f0ee70c6f2d11` |
 | `NootedRed/NRed.cpp` | `3c537bc30122fe58e4677acdd740c2adaf63f254f88bc14fd46ec4eade46c92a` |
@@ -32,13 +32,13 @@
 | `NootedRed/UserPatchCoordinator.hpp` | `f1d02c5a0977d016f18a4fd2d5991deb242ebf364c4b119b901cafbe93dd7452` |
 | `NootedRed/UserPatchMapGate.hpp` | `6d0b86ad16a7453f85f4e03a087eeb6e7ee6c557deaa51648a951e492f8144c0` |
 | `NootedRed/UserPatchMemory.hpp` | `aed903b82c278a2a5eeac726f9eb39cda2877f8d74d1574cabf291e42571335b` |
-| `NootedRed/UserPatchProfiles.hpp` | `2cc244407c13023c0cb7b85d519a55939472ecbfdcd8e4705083ac392c06a4b1` |
+| `NootedRed/UserPatchProfiles.hpp` | `eb65624efc69eef03eaa5094b657b0b39cb522efd7ef7330c65890ede1a36a7b` |
 | `NootedRed/UserSequoiaSurfaceData.hpp` | `d1df8c5ccfc558701453f56fc9818711658329b25031d8376b26fa102a524140` |
 | `NootedRed/UserSharedCache.hpp` | `b70f6bcf15a994ca010ef7c11bd667b0a2abed158c7672a00c6fb8964ec39aac` |
 | `NootedRed/UserSonomaSurfaceData.hpp` | `fdbb08d444e5de281966fc879dc5462c18b571a188141a925072483bd30d2945` |
-| `NootedRed/UserSurfaceSync.cpp` | `e3cb031e098033fbbd235e7f4f777e8c6e3025b3920272f387a2606fea799f54` |
-| `NootedRed/UserSurfaceSyncData.hpp` | `851fd132ea4320e5c2a6ce862b72c30e04eef06824384af0383a63fd77f5ddda` |
-| `NootedRed/UserSurfaceSyncResolver.hpp` | `abf2db785329ff6ad60b7454bfbae6f73ba3de3352b606a418faa04353b07e41` |
+| `NootedRed/UserSurfaceSync.cpp` | `153a4dd93b29bfd0524398e1e88a3b815ef0d9af05678cf7779199764bf10c2b` |
+| `NootedRed/UserSurfaceSyncData.hpp` | `1a2dcdd518f7a77ca32b95c9bb243f43a964c10739f7d923df71281bac6bc8cb` |
+| `NootedRed/UserSurfaceSyncResolver.hpp` | `db5afe107a62d38a2dbdb4192e3530c57e86c2d33f11aea6198d67c200090711` |
 | `NootedRed/UserVideoDecode.cpp` | `18f054718ad87ebc4614d304ae1e3a507d00534270ed6b65facc92c04c2b6612` |
 | `NootedRed/VPF/DisplayDependencyPlanner.hpp` | `6561a41b694dd146cb9226b6be51664473aac34bd8decf2aa7b41a0daff3623b` |
 | `NootedRed/VPF/DisplayManifestData.hpp` | `1cc0e7d9cb2b5bdbf59cb7ef8e459673eeeaffe0c8b0fff5fe3075b53453d53c` |
@@ -56,7 +56,7 @@
 | `tools/build_cache_section_targets.py` | `3188ba2e853707a216e39172fffeea0a30ea07ef8c790f481a6fd1d43c8a3b90` |
 | `tools/build_opengl_patch.py` | `25f9eab83c8a763818e47b9b011585461d5fd135fef20d3723271ec3593010fd` |
 | `tools/build_sequoia_surface.py` | `d7556ece7fdf3baa30a574e852650891af37449b23fbce98522c9b18e9e0024a` |
-| `tools/build_surface_sync_patch.py` | `851cb767841a7dae0f1458e71adfb5b0728fb833436116ffb6cbd81eb9d86387` |
+| `tools/build_surface_sync_patch.py` | `fd1cab9ab750eb59a8f862780257b0c28707a48d9b624e8695a395bc5d34f161` |
 | `tools/dvpf/gl_page_adapter_probe.cpp` | `c5d5a60004a396db489ba7eea39f3463347eedee84f79222b9cafb11a8f1fce8` |
 | `tools/fixtures/legacy-compat.json` | `c59c3925a90a17da3b25c3cebf9ed34932ff856e2041c0e2a415953f3000ff21` |
 | `tools/fixtures/opengl-compat.json` | `cbe418db23e8192a25378ff522424f0e370e8e38482c0476279a222afc0e15ff` |
@@ -74,7 +74,6 @@
 ## 3. 启动参数与诊断属性
 
 - 启用：`-NRedDisplayFix`
-- 停用：`-NRedImmediateSync`, `-NRedSrdShared`
 
 显示路径当前发布的属性（仅诊断，不代表安装成功）：
 
@@ -98,17 +97,6 @@
 - `NRedFVRCHotTotal`
 - `NRedFVRCMappingReject`
 - `NRedHWEngineAllocFailed`
-- `NRedImmediateSyncApplied`
-- `NRedImmediateSyncDynamicApplied`
-- `NRedImmediateSyncDynamicMatched`
-- `NRedImmediateSyncDynamicReads`
-- `NRedImmediateSyncDynamicRejected`
-- `NRedImmediateSyncLastError`
-- `NRedImmediateSyncRejectSkips`
-- `NRedImmediateSyncRejected`
-- `NRedImmediateSyncRequested`
-- `NRedImmediateSyncWindowServerApplied`
-- `NRedImmediateSyncWindowServerPID`
 - `NRedKernelComputeVTable`
 - `NRedKernelDisplayEvidenceRevision`
 - `NRedKernelFlipFormat0`
@@ -160,7 +148,6 @@
 - `NRedKernelX6000FBSourceVersionLow`
 - `NRedMetalTopologyApplied`
 - `NRedMetalTopologyEnabled`
-- `NRedMetalTopologyWeatherPID`
 - `NRedOpenGLBackends`
 - `NRedOpenGLDynamicApplied`
 - `NRedOpenGLEnabled`
@@ -194,7 +181,15 @@
 - `NRedRejectedCacheTable`
 - `NRedSharedRegionStackRevision`
 - `NRedSrdSharedApplied`
+- `NRedSrdSharedDynamicApplied`
+- `NRedSrdSharedDynamicMatched`
+- `NRedSrdSharedDynamicReads`
+- `NRedSrdSharedDynamicRejected`
 - `NRedSrdSharedEnabled`
+- `NRedSrdSharedLastError`
+- `NRedSrdSharedRejectSkips`
+- `NRedSrdSharedRejected`
+- `NRedSrdSharedRequested`
 - `NRedSrdSharedWindowServerApplied`
 - `NRedSrdSharedWindowServerPID`
 

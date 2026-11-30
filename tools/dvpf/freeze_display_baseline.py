@@ -169,7 +169,6 @@ def build_baseline() -> dict:
         'sources': {relative: schema.file_digest(ROOT / relative) for relative in TRACKED},
         'bootArgs': {
             'enabled': [schema.DISPLAY_FIX_ARG],
-            'inactive': list(schema.INACTIVE_ARGS),
         },
         'properties': _properties(),
         'deviceWhitelist': display_data.supported_devices(),
@@ -214,7 +213,6 @@ def render_markdown(baseline: dict) -> str:
         '## 3. 启动参数与诊断属性',
         '',
         f"- 启用：`{baseline['bootArgs']['enabled'][0]}`",
-        f"- 停用：{', '.join(f'`{value}`' for value in baseline['bootArgs']['inactive'])}",
         '',
         '显示路径当前发布的属性（仅诊断，不代表安装成功）：',
         '',
