@@ -32,13 +32,24 @@ class DisplayManifestTests(unittest.TestCase):
         self.assertEqual(generate.emit_cpp(display_data.build_all()), generate.emit_cpp(display_data.build_all()))
 
     def test_feature_and_site_counts(self):
-        self.assertEqual(len(self.features), 34)
+        self.assertEqual(len(self.features), 35)
         self.assertEqual(len([f for f in self.features if f['domain'] == 'OpenGLValidatedPage']), 18)
-        self.assertEqual(len([f for f in self.features if f['domain'] == 'MetalSharedCache']), 13)
+        self.assertEqual(len([f for f in self.features if f['domain'] == 'MetalSharedCache']), 14)
         self.assertEqual(len([f for f in self.features if f['domain'] in
                               ('KernelGraphics', 'KernelFramebuffer')]), 3)
         self.assertNotIn('HDRResearch', [f['feature'] for f in self.features])
         self.assertEqual(sum(len(f['sites']) + len(f['sharedSites']) for f in self.features), 44)
+
+    def test_metal_topology_manifest(self):
+        topology = next(feature for feature in self.features if feature['feature'] == 'MetalTopology')
+        self.assertEqual(topology['os'], ['Darwin23', 'Darwin24', 'Darwin25'])
+        self.assertEqual(topology['group'], 'MetalTopology')
+        self.assertEqual(topology['sharedFeature'], 'DisplayMetalTopology')
+        self.assertEqual(topology['evidence'], 'FullFunctionWithRefs')
+        self.assertEqual((topology['maxSites'], topology['maxPatchedBytes']), (1, 281))
+        self.assertTrue(topology['installable'])
+        self.assertIsNone(topology['cacheUUID'])
+        self.assertFalse(topology['sharedSites'])
 
     def test_manifest_json_schema(self):
         document = {
@@ -139,7 +150,7 @@ class DisplayManifestTests(unittest.TestCase):
                 'int main() {\n'
                 '    const auto* entry = VPF::DisplayManifestData::findOpenGL(25, 0x1638, 0);\n'
                 '    if (!entry || entry->pageSiteCount != 1) { return 1; }\n'
-                '    if (VPF::DisplayManifestData::FeatureCount != 34) { return 2; }\n'
+                '    if (VPF::DisplayManifestData::FeatureCount != 35) { return 2; }\n'
                 '    return 0;\n'
                 '}\n'
             )

@@ -19,6 +19,7 @@ namespace VPF
         KernelGFX9Capabilities,
         KernelDCNScanout,
         KernelFramebuffer,
+        DisplayMetalTopology,
         Count,
     };
 

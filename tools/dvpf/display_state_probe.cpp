@@ -1,4 +1,4 @@
-// DVPF 状态探针：显示组依赖、拒绝原因、共享账本视图和跳板生命周期。
+// DVPF 状态探针：显示组依赖、拒绝原因和共享账本视图。
 #include <VPF/DisplayCapabilityState.hpp>
 #include <VPF/DisplayDependencyPlanner.hpp>
 #include <VPF/DisplayRuntime.hpp>
@@ -60,6 +60,20 @@ static void testPlanner()
     expectReason(noMetal, DisplayGroup::MetalRenderCore, DisplayRejectReason::MissingExternalPrerequisite,
                  "no metal reason");
     check((noMetal.enabled & displayGroupBit(DisplayGroup::GLHwInfo)) != 0, "no metal gl");
+    constexpr auto topology = displayGroupBit(DisplayGroup::MetalTopology);
+    constexpr auto render = displayGroupBit(DisplayGroup::MetalRenderCore);
+    constexpr auto topologyEvidence = featureBit(FeatureId::DisplayMetalTopology);
+    constexpr auto renderEvidence = featureBit(FeatureId::DisplaySRD);
+    expectReason(noMetal, DisplayGroup::MetalTopology, DisplayRejectReason::MissingExternalPrerequisite,
+                 "topology requires Metal bridge");
+    const auto topologyOnly = planDisplay(input(OsDarwin25, 0x1638, MetalDisplayGroups, ExternalMetalBridge,
+                                                topologyEvidence));
+    const auto renderOnly = planDisplay(input(OsDarwin25, 0x1638, MetalDisplayGroups, ExternalMetalBridge,
+                                              renderEvidence));
+    check(topologyOnly.enabled == topology && topologyOnly.rejected == render, "topology independent of SRD");
+    check(renderOnly.enabled == render && renderOnly.rejected == topology, "SRD independent of topology");
+    expectReason(renderOnly, DisplayGroup::MetalTopology, DisplayRejectReason::MissingEvidence,
+                 "topology requires its own evidence");
 
     // 不可安装组默认拒绝；仅显式实验模式才进入规划。
     constexpr DisplayGroupSpec experimental[] = {
@@ -170,6 +184,7 @@ static void testRuntime()
         check(runtime.begin() && runtime.ready(), "runtime eligible allows write");
         check(runtime.installed(features), "runtime all delivered");
         check(runtime.state(DisplayGroup::MetalRenderCore) == DisplayGroupState::Installed, "render installed");
+        check(runtime.state(DisplayGroup::MetalTopology) == DisplayGroupState::Installed, "topology installed");
     }
     runtime.reset(0x2000, 25, 0x1638, MetalDisplayGroups);
     check(runtime.verify(runtime.features(), ExternalMetalBridge) && runtime.begin(), "runtime resolve evidence");
@@ -178,6 +193,24 @@ static void testRuntime()
     check(runtime.state(DisplayGroup::MetalRenderCore) == DisplayGroupState::Quarantined,
           "runtime rollback failure quarantines render");
     check(!runtime.installed(runtime.features()), "runtime cannot promote failed install");
+
+    constexpr auto topology = DisplayGroup::MetalTopology;
+    constexpr auto topologyGroup = displayGroupBit(topology);
+    constexpr auto topologyFeature = featureBit(FeatureId::DisplayMetalTopology);
+    runtime.reset(0x2100, 25, 0x1638, topologyGroup);
+    check(!runtime.verify(featureBit(FeatureId::DisplaySRD), ExternalMetalBridge) && !runtime.begin(),
+          "SRD evidence cannot install topology");
+    check(runtime.state(topology) == DisplayGroupState::Rejected, "topology missing evidence state");
+    check(runtime.verify(topologyFeature, 0) && runtime.begin(), "topology eligible with its own evidence");
+    runtime.failed(true);
+    check(runtime.state(topology) == DisplayGroupState::RollbackComplete
+              && runtime.state(DisplayGroup::MetalRenderCore) == DisplayGroupState::Disabled,
+          "topology rollback only affects topology");
+    runtime.reset(0x2100, 25, 0xFFFF, topologyGroup);
+    check(!runtime.verify(topologyFeature, ExternalMetalBridge)
+              && runtime.state(topology) == DisplayGroupState::Unsupported, "topology unsupported device");
+    runtime.reset(0x2100, 26, 0x1638, topologyGroup);
+    check(!runtime.verify(topologyFeature, ExternalMetalBridge), "topology unsupported OS");
 
     const auto gl = displayGroupBit(DisplayGroup::GLHwInfo);
     runtime.reset(0x3000, 25, 0x1638, gl);

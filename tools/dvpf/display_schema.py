@@ -27,6 +27,7 @@ FEATURES = (
     'KernelGFX9Capabilities',
     'KernelDCNScanout',
     'KernelFramebuffer',
+    'MetalTopology',
 )
 
 GROUPS = (
@@ -34,6 +35,7 @@ GROUPS = (
     'MetalRenderCore',
     'KernelGFX9',
     'KernelScanout',
+    'MetalTopology',
 )
 
 EVIDENCE = (
@@ -51,6 +53,7 @@ GROUP_MEMBERS = {
     'MetalRenderCore': ('MetalSrdShared',),
     'KernelGFX9': ('KernelGFX9Capabilities',),
     'KernelScanout': ('KernelDCNScanout', 'KernelFramebuffer'),
+    'MetalTopology': ('MetalTopology',),
 }
 
 FEATURE_ORDER = {name: index for index, name in enumerate(FEATURES)}

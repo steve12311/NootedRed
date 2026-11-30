@@ -20,7 +20,8 @@
 | `NootedRed/AMDGFX9DCNDisplay.cpp` | `ba9837256a05d4c2c12bdd986c6e061fb143404a59806fccec274f97d81db149` |
 | `NootedRed/KernelDisplayEvidence.cpp` | `cfb1861b6ecf5d05363910c7e5157b0c977e29c784c1d364fb35675474589cea` |
 | `NootedRed/KernelDisplayEvidence.hpp` | `ccc2b6c1e0f006073bfe58909f088dd74a9c1e21e689be0561f389ac19591895` |
-| `NootedRed/MetalTopology.cpp` | `d86964bd9535703fd14b1e0eb3502c713e1d33f6d5b2c3fdd80e37afdd87cc5d` |
+| `NootedRed/MetalTopology.cpp` | `11a6d56748154ae0aae156a37fa26943646d2508ce4aa512e0083a124c2a452a` |
+| `NootedRed/MetalTopologyOriginal.inc` | `88a35765f9ef58f022b0443283167fd847904367cf82e281778b028776364f38` |
 | `NootedRed/MetalTopologyPayload.s` | `3cb782671b34b75fb17155bc2c136fc5e28baf08e8b9b6e1803f0ee70c6f2d11` |
 | `NootedRed/NRed.cpp` | `3c537bc30122fe58e4677acdd740c2adaf63f254f88bc14fd46ec4eade46c92a` |
 | `NootedRed/UserCacheResolver.hpp` | `c209231f0ad91756fbbc94e92a7fa5e2e637ae76e51f8bf893c4d8c53c211691` |
@@ -35,15 +36,18 @@
 | `NootedRed/UserSequoiaSurfaceData.hpp` | `d1df8c5ccfc558701453f56fc9818711658329b25031d8376b26fa102a524140` |
 | `NootedRed/UserSharedCache.hpp` | `b70f6bcf15a994ca010ef7c11bd667b0a2abed158c7672a00c6fb8964ec39aac` |
 | `NootedRed/UserSonomaSurfaceData.hpp` | `fdbb08d444e5de281966fc879dc5462c18b571a188141a925072483bd30d2945` |
-| `NootedRed/UserSurfaceSync.cpp` | `1fe2602a2e2ee625327398c5f2e35b88970a0dcb1d90cae71116b91696fd7d52` |
+| `NootedRed/UserSurfaceSync.cpp` | `e3cb031e098033fbbd235e7f4f777e8c6e3025b3920272f387a2606fea799f54` |
 | `NootedRed/UserSurfaceSyncData.hpp` | `851fd132ea4320e5c2a6ce862b72c30e04eef06824384af0383a63fd77f5ddda` |
 | `NootedRed/UserSurfaceSyncResolver.hpp` | `abf2db785329ff6ad60b7454bfbae6f73ba3de3352b606a418faa04353b07e41` |
 | `NootedRed/UserVideoDecode.cpp` | `18f054718ad87ebc4614d304ae1e3a507d00534270ed6b65facc92c04c2b6612` |
-| `NootedRed/VPF/DisplayManifestData.hpp` | `f0d0aac9aaf4ea2b281229778649996dc45a3c4f0beb5b652c01019e10f311a8` |
-| `NootedRed/VPF/DisplayPlan.hpp` | `58af326be437dcf0fcf0b5eebc2b815a07ad440f2dcd6d8ac1c82d5e726a7006` |
+| `NootedRed/VPF/DisplayDependencyPlanner.hpp` | `6561a41b694dd146cb9226b6be51664473aac34bd8decf2aa7b41a0daff3623b` |
+| `NootedRed/VPF/DisplayManifestData.hpp` | `1cc0e7d9cb2b5bdbf59cb7ef8e459673eeeaffe0c8b0fff5fe3075b53453d53c` |
+| `NootedRed/VPF/DisplayPlan.hpp` | `36e0e3606ebb4ae6ca6a1f67d4443183306b052e3d2ed92164bb817582cddc93` |
 | `NootedRed/VPF/DisplayPlanAdapters.hpp` | `c811f717d97356c911a9bdb8c8921ac0a57ea4d27eb9e9a335d12b9bbe60288a` |
+| `NootedRed/VPF/DisplayRuntime.hpp` | `94c60fc947880fd587bd42ff1be12bdd167bcfd333f071fd8438dec269827be4` |
 | `NootedRed/VPF/GLManifestData.hpp` | `794819592fb3fa2ae99c2b988871bebe398331ea9161df14dc342d51e70f537d` |
 | `NootedRed/VPF/MetalTransactionExecutor.hpp` | `db17db74348da5cf6603d2807fc11c7f9d88f307e4cd344b954cbc190e8936ca` |
+| `NootedRed/VPF/PatchManifestData.hpp` | `41b916ca948f4d614800557a25d8324db8251919e79d3ecb30eea0943c74926a` |
 | `NootedRed/VPF/ResolutionIdentity.hpp` | `d44dc4d6ded375eb9d098212a4386808eaff8a59330f18adadebdb734385045c` |
 | `NootedRed/VPF/ValidatedPageBackend.hpp` | `cebf064c4df273a3d03005553bffc83c07aca6cf16d066dd3eef98830fa53806` |
 | `NootedRed/VPF/VerifiedPatchPlan.hpp` | `f21f84aff90a12f02c0af3157dafde7a9956f51af30d58a916a435bd62b5d7d4` |
@@ -77,13 +81,27 @@
 - `NRedCacheSectionRevision`
 - `NRedDisplayFixEnabled`
 - `NRedDisplayFixVersion`
+- `NRedDisplayMetalTopologyGroupState`
+- `NRedDisplayMetalTopologyRejectReason`
+- `NRedDisplayPlannerEnabled`
+- `NRedDisplayPlannerRejected`
 - `NRedDisplayPlannerRequested`
 - `NRedDisplayPlannerRevision`
+- `NRedDisplayRenderGroupState`
+- `NRedDisplayVPFPlanSites`
+- `NRedDisplayVPFPlanState`
+- `NRedDisplayVPFPlanVerified`
 - `NRedFVRCCacheReady`
+- `NRedFVRCDisplayCold`
+- `NRedFVRCDisplayHot`
 - `NRedFVRCEnabled`
+- `NRedFVRCHotTotal`
+- `NRedFVRCMappingReject`
 - `NRedHWEngineAllocFailed`
 - `NRedImmediateSyncApplied`
 - `NRedImmediateSyncDynamicApplied`
+- `NRedImmediateSyncDynamicMatched`
+- `NRedImmediateSyncDynamicReads`
 - `NRedImmediateSyncDynamicRejected`
 - `NRedImmediateSyncLastError`
 - `NRedImmediateSyncRejectSkips`
@@ -188,7 +206,9 @@
 
 ## 5. 显示功能清单
 
-| 功能 | Domain | Group | Darwin | Device | Evidence | 站点 | 最大字节 | 来源 |
+MetalTopology 的 1 个站点由 VPF 在运行时生成，清单记录函数内位置和 281 字节的上限。
+
+| 功能 | Domain | Group | Darwin | Device | Evidence | 站点模板 | 最大字节 | 来源 |
 | --- | --- | --- | --- | ---: | --- | ---: | ---: | --- |
 | `OpenGLHwInfo` | OpenGLValidatedPage | GLHwInfo | 23 | 0x15D8 | FullPageLocalBlock | 1 | 281 | `UserOpenGLData.hpp` |
 | `OpenGLHwInfo` | OpenGLValidatedPage | GLHwInfo | 23 | 0x15DD | FullPageLocalBlock | 1 | 281 | `UserOpenGLData.hpp` |
@@ -224,6 +244,7 @@
 | `KernelGFX9Capabilities` | KernelGraphics | KernelGFX9 | 23/24/25 | 0x0000 | KernelSymbolAndABI | 0 | 0 | `X5000.cpp` |
 | `KernelDCNScanout` | KernelFramebuffer | KernelScanout | 23/24/25 | 0x0000 | KernelSymbolAndABI | 0 | 0 | `X6000FB.cpp` |
 | `KernelFramebuffer` | KernelFramebuffer | KernelScanout | 23/24/25 | 0x0000 | KernelSymbolAndABI | 0 | 0 | `AMDGFX9DCNDisplay.cpp` |
+| `MetalTopology` | MetalSharedCache | MetalTopology | 23/24/25 | 0x0000 | FullFunctionWithRefs | 0 | 281 | `MetalTopologyOriginal.inc` |
 
 ## 6. 补丁站点与字节摘要
 

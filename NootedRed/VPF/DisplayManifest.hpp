@@ -23,6 +23,7 @@ namespace VPF
         KernelGFX9Capabilities,
         KernelDCNScanout,
         KernelFramebuffer,
+        MetalTopology,
     };
 
     enum class DisplayGroup : UInt8
@@ -31,9 +32,11 @@ namespace VPF
         MetalRenderCore,
         KernelGFX9,
         KernelScanout,
+        MetalTopology,
+        Count,
     };
 
-    constexpr UInt32 DisplayGroupCount = 4;
+    constexpr UInt32 DisplayGroupCount = static_cast<UInt32>(DisplayGroup::Count);
 
     constexpr UInt32 displayGroupBit(const DisplayGroup group) { return 1U << static_cast<UInt32>(group); }
 
@@ -142,7 +145,10 @@ namespace VPF
                            || manifest.evidence == DisplayEvidence::FullPageLocalBlock);
             case DisplayDomain::MetalSharedCache:
                 return manifest.sharedFeature != FeatureId::Count
-                       && manifest.sharedSites != nullptr;
+                       && manifest.pageSites == nullptr
+                       && (manifest.sharedSites != nullptr
+                           || (manifest.evidence == DisplayEvidence::FullFunctionWithRefs && manifest.maxSites != 0
+                               && manifest.maxPatchedBytes != 0 && manifest.maxPatchedBytes <= 512));
             case DisplayDomain::KernelGraphics:
             case DisplayDomain::KernelFramebuffer:
                 return manifest.sharedSites == nullptr && manifest.pageSites == nullptr

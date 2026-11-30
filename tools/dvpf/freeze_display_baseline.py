@@ -25,6 +25,8 @@ DESIGN_COMMIT = '6fb1aa6df07243c44541cbd3ccf5371804c4a804'
 
 TRACKED = (
     'NootedRed/MetalTopology.cpp',
+    'NootedRed/MetalTopologyOriginal.inc',
+    'NootedRed/VPF/PatchManifestData.hpp',
     'NootedRed/MetalTopologyPayload.s',
     'NootedRed/UserOpenGL.cpp',
     'NootedRed/UserOpenGLResolver.hpp',
@@ -49,6 +51,8 @@ TRACKED = (
     'NootedRed/VPF/DisplayPlan.hpp',
     'NootedRed/VPF/DisplayPlanAdapters.hpp',
     'NootedRed/VPF/DisplayManifestData.hpp',
+    'NootedRed/VPF/DisplayDependencyPlanner.hpp',
+    'NootedRed/VPF/DisplayRuntime.hpp',
     'NootedRed/VPF/GLManifestData.hpp',
     'NootedRed/VPF/ValidatedPageBackend.hpp',
     'NootedRed/KernelDisplayEvidence.hpp',
@@ -100,7 +104,7 @@ TEST_COMMANDS = (
     'python3 tools/test_vpf_lifecycle.py',
 )
 
-_PROPERTY = re.compile(r'setProp32\("(NRed[A-Za-z0-9]+)"')
+_PROPERTY = re.compile(r'(?:setProp32\(|publish\(published\.\w+,\s*)"(NRed[A-Za-z0-9]+)"')
 _KERNEL_PROPERTIES = (
     'NRedKernelComputeVTable', 'NRedKernelDisplayEvidenceRevision', 'NRedKernelFlipFormat0',
     'NRedKernelFlipFormat1', 'NRedKernelFlipFormat2', 'NRedKernelFlipFormat3', 'NRedKernelFlipPitch0',
@@ -226,7 +230,9 @@ def render_markdown(baseline: dict) -> str:
         '',
         '## 5. 显示功能清单',
         '',
-        '| 功能 | Domain | Group | Darwin | Device | Evidence | 站点 | 最大字节 | 来源 |',
+        'MetalTopology 的 1 个站点由 VPF 在运行时生成，清单记录函数内位置和 281 字节的上限。',
+        '',
+        '| 功能 | Domain | Group | Darwin | Device | Evidence | 站点模板 | 最大字节 | 来源 |',
         '| --- | --- | --- | --- | ---: | --- | ---: | ---: | --- |',
     ]
     for feature in baseline['features']:

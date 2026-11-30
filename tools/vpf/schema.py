@@ -20,6 +20,7 @@ FEATURE_IDS = (
     'AppleGVASelection',
     'FairPlayNativeDecodeSubset',
     'Vcn2HEVCMain10',
+    'DisplayMetalTopology',
 )
 
 EVIDENCE_KINDS = (

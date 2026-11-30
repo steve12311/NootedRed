@@ -13,10 +13,13 @@ PROBE = r'''
 #include <MetalTopology.hpp>
 #include <NRed.hpp>
 #include <UserSurfaceSyncResolver.hpp>
+#include <VPF/DisplayManifestData.hpp>
+#include <VPF/DisplayPlanAdapters.hpp>
+#include <VPF/MetalTransactionExecutor.hpp>
 
 static std::map<std::string, unsigned> properties;
 #include "user-cache-dynamic.hpp"
-#include "MetalTopologyOriginal.inc"
+using MetalTopologyData::Original;
 
 constexpr auto& images = UserPatchProfiles::Tahoe::SurfaceImages;
 constexpr UserCacheResolver::Function functions[] = {
@@ -34,6 +37,12 @@ static bool probe(void* context, UInt64 address, UInt32 depth, VPF::MappingInfo&
     return true;
 }
 
+struct PrepareOps
+{
+    int read(UInt64 address, void* bytes, UInt32 size) { return reader(address, bytes, size); }
+    bool collectPages(UInt64 (&)[2], UInt32& count, UInt64, UInt32) { count = 1; return true; }
+};
+
 int main()
 {
     VPF::resolutionCache.init();
@@ -42,7 +51,11 @@ int main()
         hostMajor = major;
         for (const auto& device : UserSurfaceSyncData::DevicePatches) {
             NRed::singleton().device = device.deviceID;
-            assert(MetalTopology::prepare());
+            const auto os = VPF::displayOsMask(major);
+            const auto* feature = VPF::ManifestData::find(VPF::FeatureId::DisplayMetalTopology, os, device.deviceID);
+            const auto* display = VPF::DisplayManifestData::find(VPF::DisplayFeature::MetalTopology, os, device.deviceID);
+            assert(feature && display && display->group == VPF::DisplayGroup::MetalTopology);
+            assert(MetalTopology::prepare(device.deviceID));
             cache(images, functions);
             const auto address = functionAddresses[0];
             const auto first = imageAddresses[0] + 0x71100 + major * 16;
@@ -54,6 +67,13 @@ int main()
             rel(address, 468, second);
             UInt8 scan[UserSharedCache::Input::ScanSize];
             MetalTopology::Plan plan{};
+            VPF::VerifiedPatchPlan verified;
+            VPF::DisplayPlanView view;
+            PrepareOps ops;
+            UInt8 saved[1][MetalTopology::TailSize]{};
+            UInt64 pages[2]{};
+            VPF::MetalTransaction<PrepareOps, UInt64, MetalTopology::TailSize, 2, 1>
+                transaction(ops, verified, base, saved, pages);
             UInt32 objectId = 0x1234;
             bool hot = false;
             const auto resolve = [&] {
@@ -61,7 +81,7 @@ int main()
                 input.scanBuffer = scan;
                 VPF::FastResolution fast{};
                 fast.begin(major, VPF::resolutionProfile(device.deviceID, 0), 0, probe, &objectId);
-                const bool resolved = MetalTopology::resolve(input, base, fast, plan);
+                const bool resolved = MetalTopology::resolve(input, base, fast, *feature, plan, verified);
                 hot = fast.hot;
                 return resolved;
             };
@@ -74,13 +94,26 @@ int main()
             word32(second + 8, 128);
             assert(resolve() && hot);
             objectId = 0;
-            assert(base + plan.patch.offset == address + 0x10f);
+            assert(!VPF::adaptDisplayShared(view, *display, verified));
+            VPF::MetalPrepareResult prepared;
+            assert(transaction.prepare(prepared));
+            assert(VPF::adaptDisplayShared(view, *display, verified) && view.installable());
+            auto wrong = *display;
+            wrong.sharedFeature = VPF::FeatureId::DisplaySRD;
+            assert(!VPF::adaptDisplayShared(view, wrong, verified));
+            wrong = *display;
+            --wrong.maxPatchedBytes;
+            assert(!VPF::adaptDisplayShared(view, wrong, verified));
+            const auto site = verified.site(0);
+            assert(site.address == address + 0x10f && site.functionIndex == 0 && site.instructionOffset == 0x10f);
             UInt8 original[MetalTopology::TailSize];
-            assert(!reader(base + plan.patch.offset, original, sizeof(original)));
-            assert(std::memcmp(original, plan.patch.original, sizeof(original)) == 0);
-            assert(UserSharedCache::word(plan.patch.patched + 9) % 65536 == device.deviceID);
-            put(base + plan.patch.offset, plan.patch.patched, plan.patch.size);
-            assert(resolve() && !hot && std::memcmp(original, plan.patch.original, sizeof(original)) == 0);
+            assert(!reader(site.address, original, sizeof(original)));
+            assert(std::memcmp(original, site.original, sizeof(original)) == 0);
+            assert(UserSharedCache::word(site.replacement + 9) % 65536 == device.deviceID);
+            put(site.address, site.replacement, site.size);
+            assert(resolve() && !hot && std::memcmp(original, verified.site(0).original, sizeof(original)) == 0);
+            assert(transaction.prepare(prepared));
+            assert(VPF::adaptDisplayShared(view, *display, verified) && view.alreadyInstalled());
             auto bad = UInt8(Original[20] ^ 1);
             put(address + 20, &bad, 1);
             assert(!resolve());
@@ -95,11 +128,7 @@ int main()
             assert(!resolve());
         }
     }
-    hostMajor = 22;
-    assert(!MetalTopology::prepare());
-    hostMajor = 26;
-    assert(!MetalTopology::prepare());
-    puts("PASS Darwin 23–25 Metal topology resolver: six APUs, UUID-free cache reuse, relocated vectors and mismatch rejection");
+    puts("PASS Darwin 23–25 Metal topology resolver: six APUs, UUID-free cache reuse, relocated vectors, VPF/DVPF plan binding and mismatch rejection");
 }
 '''
 

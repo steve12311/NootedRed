@@ -23,6 +23,7 @@ namespace VPF
         {DisplayGroup::KernelGFX9, "Kernel_GFX9", featureBit(FeatureId::KernelGFX9Capabilities), 0, 0, true},
         {DisplayGroup::KernelScanout, "Kernel_Scanout",
          featureBit(FeatureId::KernelDCNScanout) | featureBit(FeatureId::KernelFramebuffer), 0, 0, true},
+        {DisplayGroup::MetalTopology, "Metal_Topology", featureBit(FeatureId::DisplayMetalTopology), 0, 0, true},
     };
 
     enum class DisplayRejectReason : UInt8
@@ -86,7 +87,7 @@ namespace VPF
         UInt32 groups = displayGroupBit(DisplayGroup::GLHwInfo)
                         | displayGroupBit(DisplayGroup::KernelGFX9) | displayGroupBit(DisplayGroup::KernelScanout);
         if (major >= 23 && major <= 25) {
-            groups |= displayGroupBit(DisplayGroup::MetalRenderCore);
+            groups |= displayGroupBit(DisplayGroup::MetalRenderCore) | displayGroupBit(DisplayGroup::MetalTopology);
         }
         return groups;
     }

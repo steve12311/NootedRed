@@ -27,6 +27,7 @@ HEADERS = (
     'UserSurfaceSyncData.hpp',
     'UserSequoiaSurfaceData.hpp',
     'UserSonomaSurfaceData.hpp',
+    'MetalTopologyOriginal.inc',
 )
 
 MAX_IMAGES = 16
@@ -257,6 +258,11 @@ def _specs(headers: dict[str, cppdata.HeaderData]) -> list[FeatureSpec]:
         patches='SrdSharedPatches', functions=None, locations=None,
         uuid_namespace='UserSurfaceSyncData', uuid_name='CacheUUID',
     ))
+    specs.append(FeatureSpec(
+        key='DisplayMetalTopology', feature='DisplayMetalTopology', os=('Darwin23', 'Darwin24', 'Darwin25'),
+        device_id=0, evidence='RelocationAwareFullFunction', header='MetalTopologyOriginal.inc',
+        namespace='MetalTopologyData', patches=None, functions='ResolverFunctions', locations='ResolverLocations',
+    ))
     return specs
 
 
@@ -325,6 +331,11 @@ def validate(feature: dict) -> None:
         raise ValueError(f"{feature['key']}: 补丁预算超限")
     if patches and locations and len(locations) != len(patches):
         raise ValueError(f"{feature['key']}: 位置表与补丁表长度不一致")
+    if locations and not patches:
+        for location in locations:
+            index, offset = location['function'], location['offset']
+            if not 0 <= index < len(functions) or not 0 <= offset < functions[index]['size']:
+                raise ValueError(f"{feature['key']}: 运行时站点超出函数范围")
 
     for index, function in enumerate(functions):
         if not 32 <= function['size'] <= 65536:

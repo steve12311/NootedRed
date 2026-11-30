@@ -7,6 +7,7 @@
 #include <UserSurfaceSyncData.hpp>
 #include <UserSequoiaSurfaceData.hpp>
 #include <UserSonomaSurfaceData.hpp>
+#include <MetalTopologyOriginal.inc>
 
 namespace VPF
 {
@@ -115,6 +116,9 @@ inline constexpr FeatureManifest Features[] = {
     {FeatureId::DisplaySRD, OsDarwin25, 0x0000, EvidenceKind::ExactValidatedBuild,
      {nullptr, 0, nullptr, 0, nullptr, 0, Sites_DisplaySRD_Darwin25.sites, 2},
      "UserSurfaceSyncData.hpp", "21FB8708FC8E3765BE8C65D612CDF049"},
+    {FeatureId::DisplayMetalTopology, OsDarwin23 | OsDarwin24 | OsDarwin25, 0x0000, EvidenceKind::RelocationAwareFullFunction,
+     {MetalTopologyData::ResolverImages, 1, MetalTopologyData::ResolverFunctions, 1, MetalTopologyData::ResolverLocations, 1, nullptr, 0},
+     "MetalTopologyOriginal.inc", nullptr},
 };
 inline constexpr UInt32 FeatureCount = sizeof(Features) / sizeof(Features[0]);
 static_assert(FeatureCount <= 64);

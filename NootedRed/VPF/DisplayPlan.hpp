@@ -174,12 +174,12 @@ namespace VPF
         {
             if (!manifest || (page == nullptr) == (shared == nullptr)) { return false; }
             if (page) { return page->valid() && page->manifest() == manifest; }
-            if (!shared->valid() || manifest->domain != DisplayDomain::MetalSharedCache
+            if (!shared->valid() || !shared->manifest() || manifest->domain != DisplayDomain::MetalSharedCache
                 || shared->feature() != manifest->sharedFeature || shared->siteCount() > manifest->maxSites)
             {
                 return false;
             }
-            // 有静态站点时必须逐项核对顺序、函数位置和字节；仅函数证据的组不套用静态表。
+            // 静态站点逐项比较。运行时生成的站点使用 VPF 函数位置和当前映像范围。
             if (manifest->sharedSites != nullptr) {
                 if (shared->siteCount() != manifest->sharedSiteCount) { return false; }
                 for (UInt32 i = 0; i < manifest->sharedSiteCount; ++i) {
@@ -194,6 +194,30 @@ namespace VPF
                     }
                 }
                 return true;
+            }
+            const auto& resolver = shared->manifest()->resolver;
+            if (manifest->evidence != DisplayEvidence::FullFunctionWithRefs
+                || shared->evidence() != EvidenceKind::RelocationAwareFullFunction
+                || shared->siteCount() != resolver.locationCount || !resolver.locations || !resolver.functions) {
+                return false;
+            }
+            for (UInt32 i = 0; i < shared->siteCount(); ++i) {
+                const auto& site = shared->site(i);
+                const auto& location = resolver.locations[i];
+                if (site.functionIndex != location.function || site.instructionOffset != location.offset
+                    || site.size > manifest->maxPatchedBytes || location.function >= resolver.functionCount) {
+                    return false;
+                }
+                const auto& function = resolver.functions[location.function];
+                if (location.offset > function.size || site.size > function.size - location.offset
+                    || function.image >= shared->imageCount() || site.address < location.offset) {
+                    return false;
+                }
+                const auto& image = shared->image(function.image);
+                if (strcmp(image.path, manifest->imagePath) != 0
+                    || !image.text.contains(site.address - location.offset, function.size)) {
+                    return false;
+                }
             }
             return true;
         }

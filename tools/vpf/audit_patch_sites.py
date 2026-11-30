@@ -19,6 +19,7 @@ GROUPS = {
     'AppleGVASelection': 'vcn-applegva',
     'FairPlayNativeDecodeSubset': 'vcn-applegva',
     'DisplaySRD': 'metal-display',
+    'DisplayMetalTopology': 'metal-display',
     'Vcn2HEVCMain10': 'vcn-main10',
 }
 

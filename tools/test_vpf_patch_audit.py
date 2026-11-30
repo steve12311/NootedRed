@@ -30,7 +30,10 @@ class PatchAuditTests(unittest.TestCase):
         self.assertEqual(report['totalSites'], 302)
         self.assertEqual(sum(report['totalByCategory'].values()), report['totalSites'])
         self.assertEqual(sum(report['totalByGroup'].values()), report['totalSites'])
-        self.assertEqual(len(report['features']), 25)
+        self.assertEqual(len(report['features']), 26)
+        topology = next(feature for feature in report['features'] if feature['feature'] == 'DisplayMetalTopology')
+        self.assertEqual(topology['group'], 'metal-display')
+        self.assertEqual(topology['sites'], 0)
         for candidate in report['reviewCandidates']:
             self.assertLessEqual(candidate['size'], 4)
         self.assertNotIn('interfaceAudit', report)

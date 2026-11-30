@@ -270,6 +270,11 @@ inline constexpr DisplayManifest Features[] = {
      0x0, 0x0, 0, 0,
      false, false, "AMDRadeonX5000", "AMDGFX9DCNDisplay.cpp", nullptr,
      nullptr, 0, nullptr, 0},
+    {DisplayFeature::MetalTopology, DisplayDomain::MetalSharedCache, DisplayGroup::MetalTopology,
+     OsDarwin23 | OsDarwin24 | OsDarwin25, 0x0000, DisplayEvidence::FullFunctionWithRefs, FeatureId::DisplayMetalTopology,
+     0x0, 0x0, 1, 281,
+     false, true, "/System/Library/Extensions/AMDRadeonX5000MTLDriver.bundle/Contents/MacOS/AMDRadeonX5000MTLDriver", "MetalTopologyOriginal.inc", nullptr,
+     nullptr, 0, nullptr, 0},
 };
 inline constexpr UInt32 FeatureCount = sizeof(Features) / sizeof(Features[0]);
 static_assert(FeatureCount <= 64);

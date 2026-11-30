@@ -1,3 +1,8 @@
+#pragma once
+#include <UserCacheResolver.hpp>
+
+namespace MetalTopologyData
+{
 // gfx9_HwInfoInitData 参考机器码。运行时对三个常量引用重新定位并核验。
     inline constexpr UInt8 Original[] = {
         0x55, 0x48, 0x89, 0xe5, 0x89, 0xd0, 0x8b, 0x8f, 0xa0, 0x00, 0x00, 0x00, 0x89, 0xca, 0x83, 0xca,
@@ -36,3 +41,17 @@
         0x00, 0x00, 0x00, 0x00, 0x83, 0xc8, 0x60, 0x89, 0x87, 0xac, 0x00, 0x00, 0x00, 0x83, 0xe1, 0xb3,
         0x83, 0xc9, 0x0c, 0xe9, 0x50, 0xff, 0xff, 0xff,
     };
+
+    inline constexpr UserCacheResolver::ImageReference ResolverImages[] = {
+        {"/System/Library/Extensions/AMDRadeonX5000MTLDriver.bundle/Contents/MacOS/AMDRadeonX5000MTLDriver",
+         sizeof("/System/Library/Extensions/AMDRadeonX5000MTLDriver.bundle/Contents/MacOS/AMDRadeonX5000MTLDriver")},
+    };
+    inline constexpr UserCacheResolver::Location ResolverLocations[] = {{0, 271}};
+    inline constexpr auto PatchOffset = ResolverLocations[0].offset;
+    inline constexpr auto TailSize = sizeof(Original) - PatchOffset;
+    inline constexpr UserCacheResolver::Reference OriginalRefs[] = {{332, 0, 0, 0}, {407, 0, 0, 0}, {468, 0, 0, 0}};
+    inline constexpr UserCacheResolver::Reference PatchedRefs[] = {{364, 0, 0, 0}, {395, 0, 0, 0}};
+    inline constexpr UserCacheResolver::Function ResolverFunctions[] = {
+        {0, 0, Original, sizeof(Original), OriginalRefs, 3, PatchedRefs, 2},
+    };
+}

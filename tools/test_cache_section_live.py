@@ -71,6 +71,8 @@ static void* kernelMemchr(const void* source,int value,size_t count){
 #include <UserVideoDecodeResolver.hpp>
 #if TOPOLOGY_ONLY
 #include <MetalTopology.hpp>
+#include <VPF/DisplayManifestData.hpp>
+#include <VPF/DisplayPlanAdapters.hpp>
 #include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #endif
@@ -115,17 +117,24 @@ int main(){
 #if TOPOLOGY_ONLY
  hostMajor = MAJOR;
  NRed::singleton().device = 0x1638;
- assert(MetalTopology::prepare());
+ const auto* feature = VPF::ManifestData::find(VPF::FeatureId::DisplayMetalTopology, VPF::displayOsMask(MAJOR), 0x1638);
+ const auto* display = VPF::DisplayManifestData::find(VPF::DisplayFeature::MetalTopology, VPF::displayOsMask(MAJOR), 0x1638);
+ assert(feature && display && MetalTopology::prepare(0x1638));
  UserSharedCache::Input input{reader, {}};
  UInt8 scan[UserSharedCache::Input::ScanSize];
  input.scanBuffer = scan;
  VPF::FastResolution fast{};
  MetalTopology::Plan plan{};
- assert(MetalTopology::resolve(input, base, fast, plan));
+ VPF::VerifiedPatchPlan verified;
+ assert(MetalTopology::resolve(input, base, fast, *feature, plan, verified));
+ const auto& site = verified.site(0);
  UInt8 original[MetalTopology::TailSize]{};
- assert(reader(base + plan.patch.offset, original, sizeof(original)) == 0);
- assert(memcmp(original, plan.patch.original, sizeof(original)) == 0);
- printf("PASS real Metal topology Darwin %u offset=0x%llx reads=%u\n", MAJOR, plan.patch.offset, input.reads);
+ assert(reader(site.address, original, sizeof(original)) == 0);
+ assert(memcmp(original, site.original, sizeof(original)) == 0);
+ VPF::DisplayPlanView view;
+ assert(verified.seal(VPF::PlanState::AllOriginal) && VPF::adaptDisplayShared(view, *display, verified));
+ assert(view.installable());
+ printf("PASS real Metal topology Darwin %u offset=0x%llx reads=%u\n", MAJOR, site.offset, input.reads);
 #elif RDD_ONLY
  UserVideoDecodeResolver::RDDPlan candidates;
  UserSharedCache::Input input{reader,{}};

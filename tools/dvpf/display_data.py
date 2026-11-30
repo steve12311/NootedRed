@@ -131,6 +131,7 @@ def load_opengl() -> list[dict]:
 
 _METAL = {
     'DisplaySRD': ('MetalSrdShared', 'MetalRenderCore'),
+    'DisplayMetalTopology': ('MetalTopology', 'MetalTopology'),
 }
 
 
@@ -158,8 +159,13 @@ def load_metal() -> list[dict]:
                     'dynamicSize': 0,
                 }
             )
-        max_sites = len(shared_sites)
-        max_bytes = max(site['size'] for site in shared_sites)
+        if shared_sites:
+            max_sites = len(shared_sites)
+            max_bytes = max(site['size'] for site in shared_sites)
+        else:
+            max_sites = len(feature['locations'])
+            max_bytes = max(feature['functions'][loc['function']]['size'] - loc['offset']
+                            for loc in feature['locations'])
         image = feature['images'][0]['path'] if feature['images'] else METAL_DRIVER_PATH
         result.append(
             _feature(
@@ -263,8 +269,10 @@ def validate(features: list[dict]) -> None:
         if feature['domain'] == 'MetalSharedCache':
             if feature['sharedFeature'] is None:
                 raise ValueError(f'{feature["key"]}: Metal 缺少共享功能绑定')
-            if not feature['sharedSites']:
-                raise ValueError(f'{feature["key"]}: Metal 缺少静态站点')
+            if not feature['sharedSites'] and (feature['evidence'] != 'FullFunctionWithRefs'
+                                               or not 0 < feature['maxSites'] <= 32
+                                               or not 0 < feature['maxPatchedBytes'] <= 512):
+                raise ValueError(f'{feature["key"]}: Metal 缺少运行时站点约束')
         if feature['domain'] in ('KernelGraphics', 'KernelFramebuffer', 'GPUObservation'):
             if feature['sites'] or feature['sharedSites'] or feature['installable']:
                 raise ValueError(f'{feature["key"]}: 内核/观测条目不得携带用户态站点或标为可安装')

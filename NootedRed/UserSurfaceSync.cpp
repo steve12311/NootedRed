@@ -12,6 +12,8 @@
 #include <UserSurfaceSync.hpp>
 #include <UserSurfaceSyncData.hpp>
 #include <UserSurfaceSyncResolver.hpp>
+#include <VPF/DisplayManifestData.hpp>
+#include <VPF/DisplayPlanAdapters.hpp>
 #include <VPF/DisplayRuntime.hpp>
 #include <VPF/MetalTransactionExecutor.hpp>
 #include <VPF/ResolutionDiagnostics.hpp>
@@ -72,9 +74,14 @@ UInt32 seenStages{0}, appliedCount{0}, errorCount{0}, windowServerCount{0};
 struct Published {
     UInt64 uuid[4], matched, reads, planState, planSites, planVerified;
     UInt64 fvrcDisplay, fvrcDisplayCold, fvrcReject, fvrcHotTotal;
-    UInt64 groupsEnabled, groupsRejected, renderState;
+    UInt64 groupsEnabled, groupsRejected, renderState, topologyState, topologyReject;
 } published{};
-bool renderRequested{false}, topologyRequested{false};
+bool renderRequested{false};
+constexpr auto TopologyGroup = VPF::DisplayGroup::MetalTopology;
+constexpr auto TopologyGroupBit = VPF::displayGroupBit(TopologyGroup);
+constexpr auto TopologyFeature = VPF::FeatureId::DisplayMetalTopology;
+const VPF::DisplayManifest* topologyManifest{nullptr};
+const VPF::FeatureManifest* topologyFeatureManifest{nullptr};
 IOLock* topologyLock{nullptr};
 
 constexpr auto PatchCount = arrsize(UserSurfaceSyncData::SrdSharedPatches);
@@ -201,6 +208,55 @@ struct WorkspaceBuffer
     WorkspaceBuffer& operator=(const WorkspaceBuffer&) = delete;
 };
 
+__attribute__((noinline))
+bool installTopology(proc_t process, vm_map_t map, const UInt64 base, const UInt32 major, const UInt32 deviceID,
+                     UserSharedCache::Input& input, MappingProbeState& probeState, PatchWorkspace& workspace)
+{
+    auto& fast = workspace.fast;
+    fast.begin(major, VPF::resolutionProfile(deviceID, 0), 0, probeMapping, &probeState);
+    auto& runtime = workspace.runtime;
+    runtime.reset(reinterpret_cast<UInt64>(map), major, deviceID, TopologyGroupBit);
+    const bool resolved =
+        MetalTopology::resolve(input, base, fast, *topologyFeatureManifest, workspace.topology, workspace.topologyPlan);
+
+    ExecutorOps ops{map, queryRegion, error, readUser, writeUser};
+    Page pages[2]{};
+    VPF::MetalTransaction<ExecutorOps, Page, PatchWorkspace::BufferSize, 2, 1>
+        transaction(ops, workspace.topologyPlan, base, workspace.saved, pages);
+    VPF::MetalPrepareResult prepared;
+    VPF::DisplayPlanView view;
+    bool installed = false;
+    bool ready = false;
+    IOLockLock(topologyLock);
+    const bool verified = resolved && transaction.prepare(prepared)
+                          && VPF::adaptDisplayShared(view, *topologyManifest, workspace.topologyPlan)
+                          && (view.installable() || view.alreadyInstalled());
+    const auto feature = VPF::featureBit(TopologyFeature);
+    if (runtime.verify(verified ? feature : 0, VPF::ExternalMetalBridge) && runtime.begin()) {
+        ready = view.alreadyInstalled();
+        if (!ready) {
+            const auto committed = transaction.commit([&] { return runtime.ready(); });
+            installed = committed.status == VPF::TransactionStatus::Installed;
+            ready = installed;
+            if (!installed) {
+                runtime.failed(committed.status == VPF::TransactionStatus::CheckFailed
+                               || committed.status == VPF::TransactionStatus::BeforeWriteFailed
+                               || (committed.status == VPF::TransactionStatus::ProtectionFailed ? committed.restoreOk :
+                                                                                                  committed.rollbackOk));
+            }
+        }
+        if (ready) { ready = runtime.installed(feature); }
+    }
+    IOLockUnlock(topologyLock);
+
+    const auto reason = runtime.result().reasons[static_cast<UInt32>(TopologyGroup)];
+    publish(published.topologyState, "NRedDisplayMetalTopologyGroupState",
+            static_cast<UInt32>(runtime.state(TopologyGroup)));
+    publish(published.topologyReject, "NRedDisplayMetalTopologyRejectReason", static_cast<UInt32>(reason));
+    if (installed && ready) { MetalTopology::report(process); }
+    return ready;
+}
+
 // Keep this frame out of wrappedSharedRegionCheck, including in optimized Release builds.
 __attribute__((noinline))
 int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int result,
@@ -243,28 +299,8 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
     }
     MappingProbeState probeState{map, queryRegion};
     bool topologyReady = false;
-    if (topologyRequested) {
-        auto& fast = workspace.value->fast;
-        auto& topology = workspace.value->topology;
-        fast.begin(major, VPF::resolutionProfile(deviceID, 0), 0, probeMapping, &probeState);
-        bool installed = false;
-        if (MetalTopology::resolve(input, base, fast, topology)
-            && VPF::adaptDisplayPatches(workspace.value->topologyPlan, base, input.cache, &topology.patch, 1)) {
-            ExecutorOps ops{map, queryRegion, error, readUser, writeUser};
-            Page pages[2]{};
-            VPF::MetalTransaction<ExecutorOps, Page, PatchWorkspace::BufferSize, 2, 1>
-                transaction(ops, workspace.value->topologyPlan, base, workspace.value->saved, pages);
-            VPF::MetalPrepareResult prepared;
-            IOLockLock(topologyLock);
-            if (transaction.prepare(prepared)) {
-                if (prepared.state == VPF::MetalPrepareState::AllOriginal) {
-                    installed = transaction.commit([] { return true; }).status == VPF::TransactionStatus::Installed;
-                }
-                topologyReady = installed || prepared.state == VPF::MetalPrepareState::AllPatched;
-            }
-            IOLockUnlock(topologyLock);
-        }
-        if (installed) { MetalTopology::report(process); }
+    if (topologyLock) {
+        topologyReady = installTopology(process, map, base, major, deviceID, input, probeState, *workspace.value);
         UserSurfaceSyncResolver::restoreBudget(input, {});
     }
     if (!renderRequested) {
@@ -348,7 +384,7 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
         return result;
     }
     auto&      runtime = workspace.value->runtime;
-    const auto groups  = UserPatchCoordinator::requestedDisplayGroups() & VPF::MetalDisplayGroups;
+    const auto groups  = VPF::displayGroupBit(VPF::DisplayGroup::MetalRenderCore);
     runtime.reset(reinterpret_cast<UInt64>(map), major, deviceID, groups);
     if (!runtime.verify(runtime.features(), VPF::ExternalMetalBridge) || !runtime.begin()) { return result; }
     struct RuntimeReport
@@ -367,7 +403,7 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
         runtime.installed(runtime.features());
         publish(published.planVerified, "NRedDisplayVPFPlanVerified", 1);
         stage(Stage::Already);
-        if (coordinated && (!topologyRequested || topologyReady)) {
+        if (coordinated && (!topologyLock || topologyReady)) {
             UserPatchCoordinator::settlePatched(coordinated->display, requestPlan,
                                                 topologyReady ? &workspace.value->topologyPlan : nullptr);
         }
@@ -415,7 +451,7 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
     }
     runtime.installed(runtime.features());
     stage(Stage::Applied);
-    if (coordinated && (!topologyRequested || topologyReady)) {
+    if (coordinated && (!topologyLock || topologyReady)) {
         UserPatchCoordinator::settlePatched(coordinated->display, requestPlan,
                                             topologyReady ? &workspace.value->topologyPlan : nullptr);
     }
@@ -501,11 +537,20 @@ void UserSurfaceSync::init(KernelPatcher& patcher)
     }
     NRed::singleton().setProp32("NRedSharedRegionStackRevision", 1);
     NRed::singleton().setProp32("NRedCacheSectionRevision", 1);
-    renderRequested = (UserPatchCoordinator::requestedDisplayGroups() & VPF::MetalDisplayGroups) != 0
-                      && UserSurfaceSyncData::findDevice(NRed::singleton().getDeviceID());
-    if (MetalTopology::prepare()) { topologyLock = IOLockAlloc(); }
-    topologyRequested = topologyLock != nullptr;
-    if (!renderRequested && !topologyRequested) { return; }
+    const auto groups = UserPatchCoordinator::requestedDisplayGroups() & VPF::MetalDisplayGroups;
+    const auto deviceID = NRed::singleton().getDeviceID();
+    const auto os = VPF::displayOsMask(currentKernelVersion().major());
+    const auto features = VPF::displayFeaturesForGroups(groups, os, deviceID);
+    renderRequested = (features & VPF::featureBit(VPF::FeatureId::DisplaySRD)) != 0
+                      && UserSurfaceSyncData::findDevice(deviceID);
+    if ((features & VPF::featureBit(TopologyFeature)) != 0) {
+        topologyManifest = VPF::DisplayManifestData::find(VPF::DisplayFeature::MetalTopology, os, deviceID);
+        topologyFeatureManifest = VPF::ManifestData::find(TopologyFeature, os, deviceID);
+        if (topologyManifest && topologyFeatureManifest && MetalTopology::prepare(deviceID)) {
+            topologyLock = IOLockAlloc();
+        }
+    }
+    if (!renderRequested && !topologyLock) { return; }
     if (renderRequested) { NRed::singleton().setProp32("NRedImmediateSyncRequested", 1); }
     getTaskMap = reinterpret_cast<GetTaskMap>(patcher.solveSymbol(KernelPatcher::KernelID, "_get_task_map"));
     patcher.clearError();
@@ -533,7 +578,7 @@ void UserSurfaceSync::init(KernelPatcher& patcher)
         NRed::singleton().setProp32("NRedDisplayFixEnabled", 1);
         NRed::singleton().setProp32("NRedSrdSharedEnabled", 1);
     }
-    if (topologyRequested) { NRed::singleton().setProp32("NRedMetalTopologyEnabled", 1); }
+    if (topologyLock) { NRed::singleton().setProp32("NRedMetalTopologyEnabled", 1); }
     // 另一个共享缓存模块也成功安装时，由最外层协调器持有唯一 map lease 后回调。
     UserPatchCoordinator::registerDisplay(
         [](void* process, void* args, const int result, UserPatchCoordinator::Transaction& transaction)

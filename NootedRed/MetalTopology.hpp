@@ -1,18 +1,19 @@
 #pragma once
-#include <UserSurfaceSyncData.hpp>
+#include <MetalTopologyOriginal.inc>
 #include <VPF/FastResolution.hpp>
+#include <VPF/VerifiedPatchPlan.hpp>
 #include <sys/proc.h>
 
 namespace MetalTopology
 {
-    constexpr UInt32 TailSize = 0x228 - 0x10f;
+    constexpr UInt32 TailSize = MetalTopologyData::TailSize;
     struct Plan
     {
-        UserSurfaceSyncData::Patch patch{};
         UInt8 original[TailSize]{}, replacement[TailSize]{};
     };
 
-    bool prepare();
-    bool resolve(UserSharedCache::Input& input, UInt64 base, VPF::FastResolution& fast, Plan& plan);
+    bool prepare(UInt16 device);
+    bool resolve(UserSharedCache::Input& input, UInt64 base, VPF::FastResolution& fast,
+                 const VPF::FeatureManifest& manifest, Plan& plan, VPF::VerifiedPatchPlan& verified);
     void report(proc_t process);
 }

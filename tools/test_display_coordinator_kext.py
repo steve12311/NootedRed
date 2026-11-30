@@ -90,6 +90,7 @@ void* MODULEState(unsigned index){
 #include <IOKit/IOLib.h>
 #include <NRed.hpp>
 #include <UserPatchCoordinator.hpp>
+#include <VPF/DisplayDependencyPlanner.hpp>
 
 void registerDisplayModule(); void registerVideoModule();
 bool displayDefers(); bool videoDefers();
@@ -154,10 +155,10 @@ int main(int argc,char** argv){
     using namespace UserPatchCoordinator;
     configureDisplay(false,25);
     assert(displayTestGroups()==0 && videoTestGroups()==0);
-    configureDisplay(true,25);
-    assert(displayTestGroups()==15 && videoTestGroups()==15);
-    configureDisplay(true,23);
-    assert(displayTestGroups()==15 && videoTestGroups()==15);
+    for (unsigned major=23; major<=25; ++major) {
+        configureDisplay(true,major);
+        assert(displayTestGroups()==VPF::allDisplayGroupBits && videoTestGroups()==VPF::allDisplayGroupBits);
+    }
     configureDisplay(false,25);
     assert(displayTestGroups()==0 && videoTestGroups()==0);
     KernelPatcher patcher;

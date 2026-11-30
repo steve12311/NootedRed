@@ -92,6 +92,7 @@ namespace VPF
         {FeatureId::KernelGFX9Capabilities, OsAll, DisplayDeviceMask, ExternalKernelDisplay, nullptr, 0, nullptr, 0},
         {FeatureId::KernelDCNScanout, OsAll, DisplayDeviceMask, ExternalKernelDisplay, nullptr, 0, nullptr, 0},
         {FeatureId::KernelFramebuffer, OsAll, DisplayDeviceMask, ExternalKernelDisplay, nullptr, 0, nullptr, 0},
+        {FeatureId::DisplayMetalTopology, OsAll, DisplayDeviceMask, ExternalMetalBridge, nullptr, 0, nullptr, 0},
     };
 
     inline constexpr ConflictRule DefaultConflicts[] = {

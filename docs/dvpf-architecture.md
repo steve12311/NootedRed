@@ -28,13 +28,14 @@ Display Verified Patch Framework（DVPF）为显示补丁提供清单、核验�
 映射函数无法解析时退回 task 身份；映射结果为空时跳过。相同租约键串行，不同键可并行；
 单模块或协调器安装失败时保留已有路径，重入与容量不足按现有拒绝策略处理。
 
-Metal 拓扑与 SRD 同步都先构造 `VerifiedPatchPlan`，再由 `MetalTransactionExecutor` 写入私有页。协调器保存两项核验结果。
+Metal 拓扑在 VPF 注册为 `DisplayMetalTopology`，在 DVPF 注册为独立的 `MetalTopology` 组。`-NRedDisplayFix` 在 Darwin 23–25 的六个受支持 APU 上请求该组。清单声明完整初始化函数、相对引用字段和一个 281 字节的站点预算，解析器根据当前映射验证常量并生成写入计划。
+
+Metal 拓扑与 Shared SRD 各自通过依赖规划和能力状态检查，由 `MetalTransactionExecutor` 执行独立的私有页事务。协调器在本次请求的两项都完成后保存核验证明。拓扑组状态和拒绝原因分别由 `NRedDisplayMetalTopologyGroupState` 和 `NRedDisplayMetalTopologyRejectReason` 报告。
 
 ## OpenGL 页面处理
 
 `ValidatedPageBackend` 把页面处理分为只读 `inspectValidatedPage()` 与最小范围的
-`applyValidatedPage()`。写入前再次验证页面字节；原生页 Hook、参考页快速路径与同页
-动态完整块匹配保持有效。该路径不读取文件、不申请共享缓存租约，也不处理跨页事务。
+`applyValidatedPage()`。原生页 Hook 在当前已验证页内动态匹配完整代码块，写入前再次验证页面字节。该路径只处理当前页。
 
 `GLManifestData.hpp` 由夹具生成，保存参考页和块的摘要与位置证据；它用于交叉核验，
 不把参考偏移当作固定写入位置。未知字节、歧义候选、无效相对目标或跨页块仍被拒绝。

@@ -5,7 +5,8 @@
 namespace VPF
 {
 
-    constexpr UInt32 MetalDisplayGroups = displayGroupBit(DisplayGroup::MetalRenderCore);
+    constexpr UInt32 MetalDisplayGroups =
+        displayGroupBit(DisplayGroup::MetalRenderCore) | displayGroupBit(DisplayGroup::MetalTopology);
     constexpr UInt32 OpenGLDisplayGroups = displayGroupBit(DisplayGroup::GLHwInfo);
 
     inline UInt32 displayFeaturesForGroups(const UInt32 groups, const UInt32 osMask, const UInt32 deviceID)
@@ -118,6 +119,14 @@ namespace VPF
 
         DisplayGroupState state(const DisplayGroup group) const
         {
+            const auto index = static_cast<UInt32>(group);
+            if (index < DisplayGroupCount && (result_.rejected & displayGroupBit(group)) != 0) {
+                const auto reason = result_.reasons[index];
+                return reason == DisplayRejectReason::UnsupportedDevice
+                               || reason == DisplayRejectReason::UnsupportedOperatingSystem
+                           ? DisplayGroupState::Unsupported
+                           : DisplayGroupState::Rejected;
+            }
             return displayGroupState(ledger_, map_, group, features_);
         }
         bool ready() const

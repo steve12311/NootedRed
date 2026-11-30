@@ -37,10 +37,22 @@ class ManifestTests(unittest.TestCase):
         self.assertGreater(len(self.features), 0)
         self.assertEqual(
             {feature['feature'] for feature in self.features},
-            {'Vcn2Decode', 'DisplaySRD'},
+            {'Vcn2Decode', 'DisplaySRD', 'DisplayMetalTopology'},
         )
         for feature in self.features:
             generate_manifest.validate(feature)
+
+    def test_metal_topology_uses_runtime_site(self):
+        topology = next(feature for feature in self.features if feature['feature'] == 'DisplayMetalTopology')
+        self.assertEqual(topology['os'], ['Darwin23', 'Darwin24', 'Darwin25'])
+        self.assertEqual(topology['evidence'], 'RelocationAwareFullFunction')
+        self.assertIsNone(topology['cacheUUID'])
+        self.assertFalse(topology['patches'])
+        self.assertEqual(topology['locations'], [{'function': 0, 'offset': 271}])
+        function = topology['functions'][0]
+        self.assertEqual(function['size'], 552)
+        self.assertEqual([ref['offset'] for ref in function['originalRefs']], [332, 407, 468])
+        self.assertEqual([ref['offset'] for ref in function['patchedRefs']], [364, 395])
 
     def test_patch_bytes_match_target_function(self):
         for feature in self.features:
