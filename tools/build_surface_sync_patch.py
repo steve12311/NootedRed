@@ -5,7 +5,7 @@ import json
 import struct
 import subprocess
 from metal_cache import CacheReader, macho, array, IMAGE
-from build_compute_scratch_patch import generate as generate_scratch, supported_devices
+from display_devices import supported_devices
 from cache_resolver_data import ResolverData
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,27 +88,6 @@ def main():
         device_records = [{"device_id": device, "records": for_device(records, device),
                            "srd_shared_records": for_device(candidate_records, device)}
                           for device in supported_devices()]
-        ctor_address, ctor_code = cache.function(
-            "-[GFX9_MtlRenderPipelineState initWithDevice:pipelineStateDescriptor:vertexVariant:fragmentVariant:]")
-        if hashlib.sha256(ctor_code).hexdigest() != "e0b58ef182e1ee4ffb5825d2dbd92a61686117f8af3a3fa6e9972135f296133d":
-            raise ValueError("pipeline 构造函数未核实")
-        gate_address = 0x7ffb10c79708
-        gate_code = cache.read(gate_address, 2)
-        if gate_code != bytes.fromhex("7428"):
-            raise ValueError("RB+ 能力分支未核实")
-        legacy_records = [dict(r) for r in candidate_records]
-        legacy_records.append({"label": "blend-capability-gate", "address": gate_address,
-                               "original": gate_code.hex(), "patched": "9090"})
-        device_scratch_records = [
-            {"device_id": device, "records": [*legacy_records, generate_scratch(cache, device)]}
-            for device in supported_devices()
-        ]
-        scratch_record = device_scratch_records[0]["records"][-1]
-        scratch_records = device_scratch_records[0]["records"]
-        pages = {r["address"] & ~4095 for r in scratch_records}
-        for r in scratch_records:
-            if r["address"] // 4096 != (r["address"] + len(bytes.fromhex(r["original"])) - 1) // 4096:
-                raise ValueError("单段跨页")
         header = "// 由 tools/build_surface_sync_patch.py 生成，不手工编辑。\n#pragma once\n#include <IOKit/IOTypes.h>\n#include <UserCacheResolver.hpp>\n"
         header += "namespace UserSurfaceSyncData {\n" + array("CacheMagic", cache.magic) + array("CacheUUID", cache.uuid)
         header += f"inline constexpr UInt64 CacheBase = 0x{cache.base:X}ULL;\n"
@@ -124,14 +103,6 @@ def main():
         header += "inline constexpr Patch SrdSharedPatches[] = {\n" + ",\n".join(
             f"    {{0x{r['address']-cache.base:X}ULL, Original{i}, {'SrdSharedPatched0' if i == 0 else 'Patched1'}, sizeof(Original{i})}}"
             for i, r in enumerate(records)) + "\n};\n"
-        header += array("BlendGateOriginal", gate_code) + array("BlendGatePatched", bytes.fromhex("9090"))
-        header += "inline constexpr Patch LegacyBlendPatches[] = {\n" + ",\n".join(
-            f"    {{0x{r['address']-cache.base:X}ULL, " +
-            (f"Original{i}, {'SrdSharedPatched0' if i == 0 else 'Patched1'}, sizeof(Original{i})" if i < 2 else
-             "BlendGateOriginal, BlendGatePatched, sizeof(BlendGateOriginal)") + "}"
-            for i, r in enumerate(legacy_records)) + "\n};\n"
-        header += array("ScratchOriginal", bytes.fromhex(scratch_record["original"]))
-        # 各设备共享原始代码、覆盖跳转与混合分支；仅初始化比较立即数不同。
         for entry in device_records[1:]:
             suffix = f"{entry['device_id']:04X}"
             for mode, key in [("Immediate", "records"), ("Shared", "srd_shared_records")]:
@@ -139,27 +110,11 @@ def main():
                 header += f"inline constexpr Patch {mode}Patches{suffix}[] = {{\n"
                 header += (f"    {{Patches[0].offset, Original0, {mode}Init{suffix}, sizeof(Original0)}},\n"
                            f"    Patches[1]\n}};\n")
-            header += f"inline constexpr Patch BlendPatches{suffix}[] = {{\n"
-            header += (f"    SharedPatches{suffix}[0], SharedPatches{suffix}[1], LegacyBlendPatches[2]\n}};\n")
-        for entry in device_scratch_records:
-            device = entry["device_id"]
-            suffix = f"{device:04X}"
-            patched_name = "ScratchPatched" if device == 0x1638 else f"ScratchPatched{suffix}"
-            patch_name = "ComputeScratchPatches" if device == 0x1638 else f"ComputeScratchPatches{suffix}"
-            blend_name = "LegacyBlendPatches" if device == 0x1638 else f"BlendPatches{suffix}"
-            record = entry["records"][-1]
-            header += array(patched_name, bytes.fromhex(record["patched"]))
-            header += f"inline constexpr Patch {patch_name}[] = {{\n"
-            header += ",\n".join(f"    {blend_name}[{i}]" for i in range(len(legacy_records))) + ",\n"
-            header += (f"    {{0x{record['address']-cache.base:X}ULL, ScratchOriginal, {patched_name}, "
-                       "sizeof(ScratchOriginal)}\n};\n")
-        header += ("struct DevicePatchSet { UInt32 deviceID; const Patch* immediate; const Patch* shared; "
-                   "const Patch* blend; const Patch* scratch; };\n")
+        header += "struct DevicePatchSet { UInt32 deviceID; const Patch* immediate; const Patch* shared; };\n"
         header += "inline constexpr DevicePatchSet DevicePatches[] = {\n"
-        header += "    {0x1638, Patches, SrdSharedPatches, LegacyBlendPatches, ComputeScratchPatches},\n"
+        header += "    {0x1638, Patches, SrdSharedPatches},\n"
         header += ",\n".join(f"    {{0x{e['device_id']:04X}, ImmediatePatches{e['device_id']:04X}, "
-                             f"SharedPatches{e['device_id']:04X}, BlendPatches{e['device_id']:04X}, "
-                             f"ComputeScratchPatches{e['device_id']:04X}}}"
+                             f"SharedPatches{e['device_id']:04X}}}"
                              for e in device_records[1:]) + "\n};\n"
         header += ("inline constexpr const DevicePatchSet* findDevice(UInt32 deviceID) {\n"
                    "    for (const auto& entry : DevicePatches) { if (entry.deviceID == deviceID) { return &entry; } }\n"
@@ -181,30 +136,19 @@ def main():
             if name == 'NativeDump' and native.hex() != '554889e55dc3':
                 raise ValueError('原生调试函数未核实')
             header += array(name, native)
-        header += array('BlendConstructor', ctor_code)
-        header += f'inline constexpr UInt32 BlendGateInConstructor = {gate_address - ctor_address};\n'
         header += f'inline constexpr UInt32 OverrideEntryInInit = 166;\n'
         header += f'inline constexpr char DriverPath[] = "{IMAGE}";\n'
         for name, address in [('InitRVA', init_address), ('OverrideRVA', originals['override']['address']),
-                              ('NativeOverrideRVA', targets[1]), ('ConstructorRVA', ctor_address),
-                              ('ScratchRVA', scratch_record['address'])]:
+                              ('NativeOverrideRVA', targets[1])]:
             header += f'inline constexpr UInt64 {name} = 0x{address-cache.image_base:X}ULL;\n'
-        scratch_resolver = ResolverData(cache, WORK / 'scratch')
-        scratch_resolver.add(scratch_record['address'], bytes.fromhex(scratch_record['original']),
-                             bytes.fromhex(scratch_record['patched']))
-        header += 'namespace ScratchResolverData {\n' + scratch_resolver.header([(0, 0)]) + '}\n'
-        header += "inline constexpr UInt32 MaxPatchSize = 452;\n}\n"
+        header += "inline constexpr UInt32 MaxPatchSize = 215;\n}\n"
         (WORK / "UserSurfaceSyncData.hpp").write_text(header)
         (ROOT / "NootedRed/UserSurfaceSyncData.hpp").write_text(header)
         (WORK / "patch-data.json").write_text(json.dumps({"originals": originals, "records": records,
                                                          "srd_shared_records": candidate_records,
                                                          "device_records": device_records,
-                                                         "legacy_blend_records": legacy_records,
-                                                         "compute_scratch_records": scratch_records,
-                                                         "device_compute_scratch_records": device_scratch_records,
                                                          "cache_base": cache.base}, indent=2) + "\n")
-        print(f"Generated render patches for {len(device_records)} NRed PCI IDs / "
-              f"{len(device_scratch_records)} device-specific scratch patches; at most {len(pages)} pages")
+        print(f"Generated render patches for {len(device_records)} NRed PCI IDs")
     finally:
         cache.close()
 

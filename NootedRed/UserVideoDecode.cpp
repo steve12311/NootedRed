@@ -844,7 +844,7 @@ namespace
         }
         UserPhaseTiming::Timer resolveTimer(UserPhaseTiming::Phase::VideoResolve);
         auto& fast = transaction.state->fast;
-        fast.begin(&header[88], major, VPF::resolutionProfile(deviceID, major), 0, probeMapping, &probeState);
+        fast.begin(major, VPF::resolutionProfile(deviceID, major), 0, probeMapping, &probeState);
         if (!UserVideoDecodeResolver::resolve(input, base, devicePatches, *dynamicBuffer.plan, major, &fast)) {
             stage(Stage::CacheMismatch, fairPlayPID);
             NRed::singleton().setProp32("NRedVCNUserDynamicRejected", 1);

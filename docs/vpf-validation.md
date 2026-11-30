@@ -13,9 +13,9 @@
 
 ## Display 检查范围
 
-显示清单、页面计划、组依赖和跳板生命周期由独立探针检查；协调器测试覆盖原生单次调用、
+显示清单、页面计划、组依赖和事务回滚由独立探针检查；协调器测试覆盖原生单次调用、
 同 map 串行、异 map 并行、容量和唤醒；Metal 事务测试覆盖读回、跨页、写入、保护恢复及回滚。
-OpenGL 页面和证据测试覆盖精确/动态匹配、变体拒绝与只读采集；内核证据探针使用合成数据。
+OpenGL 页面和证据测试覆盖参考页与重排页的动态匹配、变体拒绝和只读采集。内核证据探针使用合成数据。
 离线语义审计不生成可安装 Manifest。
 
 ```sh
@@ -25,7 +25,6 @@ python3 tools/test_display_baseline.py
 python3 tools/test_display_manifest.py
 python3 tools/test_display_plan_equivalence.py
 python3 tools/test_display_capability_state.py
-python3 tools/test_display_trampoline_lifecycle.py
 python3 tools/test_display_cross_module_gate.py
 python3 tools/test_display_transaction_executor.py
 python3 tools/test_vpf_gl_page_adapter.py

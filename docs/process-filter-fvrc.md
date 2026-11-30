@@ -46,6 +46,8 @@ Mach-O 头与加载命令（头部 4 KiB，命令最多 32 KiB；支持 fat 中�
 
 ## FVRC 映射身份
 
+FVRC 用运行时读取的映像路径和相对布局定位缓存条目，并核对当前映射的对象 ID。命中后仍重新验证函数和引用。
+
 FVRC 只在整个映像 `__TEXT` 由同一只读共享对象提供时才把位置标为可复用
 （`ReusableImmutableIdentity`）。Tahoe 的共享缓存文本在机器级子映射中报告为 `SM_COW`，
 原始对象自带 shadow 链（实测 `shadow_depth=2`，各进程 `object_id` 相同）；进程写入的页会换成新的顶层对象。
@@ -80,7 +82,7 @@ FVRC 只在整个映像 `__TEXT` 由同一只读共享对象提供时才把位�
 Tahoe 正常值为 `0x20100`（通过、`SM_COW`、shadow 2）。
 
 判断命中率时应以 `NRedFVRCHotTotal` 的增量除以补丁进程 exec 次数，每次 exec 共 5 组
-（Submit、Display Core / Constructor / Scratch、VideoDecode）。
+（Display Core、Metal 拓扑、VideoDecode）。
 
 ## 原 PR 实测（Renoir 0x1636，macOS 26.7.1）
 

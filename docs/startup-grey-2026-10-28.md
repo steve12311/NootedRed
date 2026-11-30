@@ -20,7 +20,6 @@
 | 00:58:52.457 | 登录完成 |
 | 00:58:53.080–00:59:08.730 | 继续出现渲染 fence 和同步超时 |
 
-WindowServer 的显示补丁和 SubmitGuard 安装标记均为成功，读取次数符合优化后的路径。
 本次启动未发现新的 `.gpuRestart` 或 WindowServer watchdog 报告，当前 AMD
 `recoveryCount=0`。安装标记和没有复位报告均不能证明 GPU 执行完全正常。
 

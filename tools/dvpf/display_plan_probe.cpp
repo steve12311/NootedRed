@@ -62,7 +62,6 @@ static const char* featureName(const VPF::DisplayFeature feature)
 {
     switch (feature) {
         case VPF::DisplayFeature::OpenGLHwInfo  : return "OpenGLHwInfo";
-        case VPF::DisplayFeature::OpenGLDualQuad: return "OpenGLDualQuad";
         default                                 : return "Unknown";
     }
 }
@@ -189,7 +188,7 @@ int main(int argc, char** argv)
     jsonMode = argc > 1 && strcmp(argv[1], "--json") == 0;
     if (jsonMode) { std::printf("{\"schemaVersion\":1,\"kind\":\"dvpf.plans\",\"plans\":["); }
     for (const auto& device : UserOpenGLData::Devices) {
-        for (UInt32 kind = 0; kind < 2; ++kind) { testPage(device, kind); }
+        for (UInt32 kind = 0; kind < 1; ++kind) { testPage(device, kind); }
     }
     testStaticMetal();
     if (jsonMode) { std::printf("]}\n"); }

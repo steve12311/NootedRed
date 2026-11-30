@@ -4,7 +4,7 @@
 
 | 参数 | 功能 | 省略时 |
 | --- | --- | --- |
-| `-NRedDisplayFix` | 花屏／卡顿修复，包含 SubmitGuard；按系统选择渲染补丁 | 显示修复全部关闭 |
+| `-NRedDisplayFix` | 原生 RB+ 双源混合、Metal 与 OpenGL 拓扑、共享 SRD 同步 | 显示修复全部关闭 |
 | `-NRedVideoFix` | VCN 硬件视频加速，包含 VP9 硬解及现有解码和编码路径 | VCN 桥接关闭 |
 | `NRedECFix=1` | 使用固件报告的 EC 背光来源 | EC 服务关闭 |
 
@@ -18,25 +18,16 @@
 `=2` 沿用强制模式，仍须核验固件调用结果和报告来源；固件若固定返回来源值，
 不能仅凭该值证明控制权切换。`=0`、其他无效值或省略参数均不启动 EC 服务。
 
-显示开关在 macOS 14/15/26 统一启用
-SrdShared、LegacyBlend、ComputeScratch 和 SubmitGuard，保留原生同步策略，不再启用 ImmediateSync。
-三个系统的显示开关还启用 OpenGL SE/CU 和条件 DualQuad 修复，无需新增参数。
-OpenGL 在当前已验证页面内匹配完整修复块及引用，不主动读取驱动文件或启动准备任务。
-`NRedOpenGLRevision=7`、`NRedOpenGLPageLocal=1` 标记此实现；加载 OpenGL 应用后检查
-`NRedOpenGLSEApplied` / `NRedOpenGLDualQuadApplied`。`DynamicApplied` 仅标记两项均经动态路径命中。
-详细匹配边界与参考页面校验见 [OpenGL 修复](opengl-display-fix.md)。
-`NRedDisplayFixVersion=3` 标记这个组合；`NRedImmediateSync*` 继续作为历史页面事务诊断名称，
-`NRedImmediateSyncDisabled=1` 表示立即同步修复未启用。
-**本版不含 HDRIntegerFilter 候选的运行代码与补丁数据。**
-设备、缓存、完整代码和 ABI 核验仍然生效，具体版本边界见
-[多系统适配](macos-multi-os-compat.md)。
+在 macOS 14、15、26 上，`-NRedDisplayFix` 启用原生 RB+ 双源混合、Metal 和 OpenGL 的拓扑修正，以及共享 SRD 同步。
+
+Metal 和 OpenGL 在硬件信息初始化时采用当前核显的物理 SE 数。原生代码据此计算总 CU，Metal Scratch 分配读取初始化后的拓扑。可在 IORegistry 检查 `NRedRBPlusABIRevision`、`NRedMetalTopologyApplied` 和 `NRedOpenGLTopologyApplied`。
 
 显示、视频和 EC 三项可独立启用，关闭某一项只需移除对应参数并重启。
 共享缓存解析位置缓存（FVRC）默认启用，无需添加 `-NRedFVRC`。
 `-NRedNoFVRC` 可关闭该缓存并回退完整扫描，不改变显示／视频修复开关。
 映射身份使用短 VM 查询，保留共享对象、COW、完整函数及引用核验；不统计共享区域的驻留页。
 `NRedFVRCEnabled=1` 和 `NRedFVRCCacheReady=1` 表示缓存策略及存储已启用，
-实际复用可检查 `NRedFVRCDisplayHot`、`NRedFVRCSubmitHot`、`NRedFVRCDecodeHot`、`NRedFVRCGuardHot`。
+实际复用可检查 `NRedFVRCDisplayHot`、`NRedFVRCDecodeHot`、`NRedFVRCGuardHot`。
 这些 `*Hot` 只反映最近一次解析；命中率以 `NRedFVRCHotTotal` 增量为准，
 映射检查结果见 `NRedFVRCMappingReject`。
 
@@ -84,12 +75,11 @@ VCN 固件可能无法及时完成动态电源门控，导致后续解码挂起�
 以下旧修复参数应从配置中移除，本版不会读取：
 
 ```text
--NRedImmediateSync -NRedSrdShared -NRedLegacyBlend -NRedComputeScratch
--NRedTransfer1x1 -NRedVCN -NRedNoSubmitGuard -NRedHDRIntegerFilter
+-NRedTransfer1x1 -NRedVCN -NRedHDRIntegerFilter
 NRedECBacklight=1 NRedECBacklight=2
 ```
 
-诊断属性仍沿用模块名，例如 `NRedVCN*`、`NRedComputeScratch*`、`NRedECBacklight` 服务。
+诊断属性仍沿用模块名，例如 `NRedVCN*`、`NRedMetalTopology*`、`NRedECBacklight` 服务。
 这些名称是运行状态，不是旧参数兼容入口。
 `Enabled` 仅表示已注册；确认实际补丁写入还需检查 `Applied`／`WindowServerApplied`。
 

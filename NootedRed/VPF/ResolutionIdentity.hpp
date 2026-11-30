@@ -11,17 +11,15 @@ namespace VPF
     constexpr UInt32 ResolutionMaxFunctions = 32;
     constexpr UInt32 ResolutionArchX86_64h  = 1;
     // 匹配算法或生成数据语义变化时递增，旧条目自动失效。
-    constexpr UInt32 ResolutionVerifierRevision = 4;
+    constexpr UInt32 ResolutionVerifierRevision = 5;
 
     enum class FunctionGroup : UInt32
     {
         VideoDecode = 1,
         VideoGuard,
         DisplayCore,
-        DisplayConstructor,
-        DisplayScratch,
-        DisplaySubmit = 7,
-        VTRDDCandidates,
+        DisplayTopology,
+        VTRDDCandidates = 8,
         Count
     };
 
@@ -43,7 +41,6 @@ namespace VPF
 
     struct ResolutionKey
     {
-        UInt8            uuid[16];
         UInt32           darwinMajor;
         UInt32           arch;
         UInt32           manifestRevision;
@@ -59,7 +56,7 @@ namespace VPF
 
         bool operator==(const ResolutionKey& other) const
         {
-            return memcmp(uuid, other.uuid, sizeof(uuid)) == 0 && darwinMajor == other.darwinMajor && arch == other.arch
+            return darwinMajor == other.darwinMajor && arch == other.arch
                    && manifestRevision == other.manifestRevision && profileId == other.profileId
                    && functionGroupId == other.functionGroupId && imageSet == other.imageSet;
         }

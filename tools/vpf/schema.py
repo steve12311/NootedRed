@@ -15,11 +15,6 @@ OS_BITS = {
 
 FEATURE_IDS = (
     'DisplaySRD',
-    'DisplayLegacyBlend',
-    'DisplayComputeScratch',
-    'DisplaySubmitGuard',
-    'DisplayPipelineConstructor',
-    'DisplaySubmit',
     'Vcn2Decode',
     'Vcn2Encode',
     'AppleGVASelection',

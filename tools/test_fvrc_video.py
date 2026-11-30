@@ -55,7 +55,7 @@ static void resetMapping(){mappingDirty=mappingWrongObject=false;dirtyImage=0;}
 static const uint8_t uuid[16]={1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
 static constexpr uint32_t device=0x15e7;
 static VPF::FastResolution beginFast(){VPF::FastResolution fast;
- fast.begin(uuid,25,VPF::resolutionProfile(device,0),0,probe,nullptr);return fast;}
+ fast.begin(25,VPF::resolutionProfile(device,0),0,probe,nullptr);return fast;}
 static void video(){
  using namespace UserVideoDecodeData;
  const auto* devicePatches=UserVideoDecodeData::findDevice(device);assert(devicePatches);

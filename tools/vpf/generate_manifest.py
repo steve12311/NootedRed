@@ -25,7 +25,6 @@ HEADERS = (
     'UserSequoiaVideoData.hpp',
     'UserSonomaVideoData.hpp',
     'UserSurfaceSyncData.hpp',
-    'UserSurfaceConstructorData.hpp',
     'UserSequoiaSurfaceData.hpp',
     'UserSonomaSurfaceData.hpp',
 )
@@ -252,87 +251,12 @@ def _specs(headers: dict[str, cppdata.HeaderData]) -> list[FeatureSpec]:
                 )
             )
 
-    for feature in ('DisplayComputeScratch', 'DisplayPipelineConstructor', 'DisplaySubmit'):
-        specs.append(FeatureSpec(
-            key=feature + '_Darwin23', feature=feature, os=('Darwin23',), device_id=0,
-            evidence='RelocationAwareFullFunction', header='UserSonomaSurfaceData.hpp',
-            namespace='UserSonomaSurfaceData::Submit' if feature == 'DisplaySubmit' else 'UserSonomaSurfaceData',
-            patches='Patches1638' if feature == 'DisplayPipelineConstructor' else None,
-            functions='ResolverFunctions', locations='ResolverLocations',
-            uuid_namespace='UserSonomaSurfaceData', uuid_name='CacheUUID',
-            patch_indices=(2,) if feature == 'DisplayPipelineConstructor' else None))
-
-    # Scratch 与 SubmitGuard 的提交入口只提供函数证据；实际补丁由设备表/运行时生成。
-    specs.append(
-        FeatureSpec(
-            key='DisplayComputeScratch_Darwin24_25',
-            feature='DisplayComputeScratch',
-            os=('Darwin24', 'Darwin25'),
-            device_id=0,
-            evidence='RelocationAwareFullFunction',
-            header='UserSurfaceSyncData.hpp',
-            namespace='UserSurfaceSyncData::ScratchResolverData',
-            patches=None,
-            functions='ResolverFunctions',
-            locations='ResolverLocations',
-            uuid_namespace='UserSurfaceSyncData',
-            uuid_name='CacheUUID',
-        )
-    )
-    specs.append(
-        FeatureSpec(
-            key='DisplayPipelineConstructor_Darwin24_25',
-            feature='DisplayPipelineConstructor',
-            os=('Darwin24', 'Darwin25'),
-            device_id=0,
-            evidence='RelocationAwareFullFunction',
-            header='UserSurfaceConstructorData.hpp',
-            namespace='UserSurfaceConstructorData',
-            patches='Patches',
-            functions='ResolverFunctions',
-            locations='ResolverLocations',
-            uuid_namespace='UserSurfaceSyncData',
-            uuid_name='CacheUUID',
-        )
-    )
-    specs.append(
-        FeatureSpec(
-            key='DisplaySubmit_Darwin24_25',
-            feature='DisplaySubmit',
-            os=('Darwin24', 'Darwin25'),
-            device_id=0,
-            evidence='RelocationAwareFullFunction',
-            header='UserSurfaceConstructorData.hpp',
-            namespace='UserSurfaceConstructorData::Submit',
-            patches=None,
-            functions='ResolverFunctions',
-            locations='ResolverLocations',
-            uuid_namespace='UserSurfaceSyncData',
-            uuid_name='CacheUUID',
-        )
-    )
-
-    # Darwin 25 的静态 SRD / LegacyBlend 表没有完整函数证据，按已知构建+完整补丁字节描述。
-    for key, feature, table in (
-        ('DisplaySRD_Darwin25', 'DisplaySRD', 'SrdSharedPatches'),
-        ('DisplayLegacyBlend_Darwin25', 'DisplayLegacyBlend', 'LegacyBlendPatches'),
-    ):
-        specs.append(
-            FeatureSpec(
-                key=key,
-                feature=feature,
-                os=('Darwin25',),
-                device_id=0,
-                evidence='ExactValidatedBuild',
-                header='UserSurfaceSyncData.hpp',
-                namespace='UserSurfaceSyncData',
-                patches=table,
-                functions=None,
-                locations=None,
-                uuid_namespace='UserSurfaceSyncData',
-                uuid_name='CacheUUID',
-            )
-        )
+    specs.append(FeatureSpec(
+        key='DisplaySRD_Darwin25', feature='DisplaySRD', os=('Darwin25',), device_id=0,
+        evidence='ExactValidatedBuild', header='UserSurfaceSyncData.hpp', namespace='UserSurfaceSyncData',
+        patches='SrdSharedPatches', functions=None, locations=None,
+        uuid_namespace='UserSurfaceSyncData', uuid_name='CacheUUID',
+    ))
     return specs
 
 
@@ -399,7 +323,6 @@ def validate(feature: dict) -> None:
         raise ValueError(f"{feature['key']}: 映像/函数/位置预算超限")
     if len(patches) > MAX_SITES:
         raise ValueError(f"{feature['key']}: 补丁预算超限")
-    # Scratch/Submit 只有函数证据、没有静态补丁表；有补丁时必须与位置一一对应。
     if patches and locations and len(locations) != len(patches):
         raise ValueError(f"{feature['key']}: 位置表与补丁表长度不一致")
 

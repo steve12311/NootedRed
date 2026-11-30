@@ -60,41 +60,18 @@ int main()
            bits({FeatureId::Vcn2Encode, FeatureId::AppleGVASelection}),
            bits({FeatureId::Vcn2Encode, FeatureId::AppleGVASelection}));
 
-    // 显示组：SubmitGuard 先于 SRD；SRD 先于 LegacyBlend/Scratch。
-    constexpr UInt32 displayRequested =
-        bits({FeatureId::DisplaySubmitGuard, FeatureId::DisplaySubmit, FeatureId::DisplaySRD,
-              FeatureId::DisplayComputeScratch});
-    constexpr UInt32 displayEnabled = displayRequested;
-    for (const UInt32 os :
-         {static_cast<UInt32>(OsDarwin23), static_cast<UInt32>(OsDarwin24), static_cast<UInt32>(OsDarwin25)})
-    {
-        const auto result = plan(input(os, 0x1638, displayRequested, ExternalMetalBridge | ExternalSubmitResolver));
-        expect("display", result, displayEnabled);
-        assert(orderedBefore(result, FeatureId::DisplaySubmitGuard, FeatureId::DisplaySRD));
-        assert(orderedBefore(result, FeatureId::DisplaySRD, FeatureId::DisplayComputeScratch));
+    constexpr auto displayRequested = featureBit(FeatureId::DisplaySRD);
+    for (const UInt32 os : {OsDarwin23, OsDarwin24, OsDarwin25}) {
+        expect("display", plan(input(os, 0x1638, displayRequested, ExternalMetalBridge)), displayRequested);
     }
-    const auto legacy = plan(input(OsDarwin25, 0x1638,
-                                   displayRequested | featureBit(FeatureId::DisplayLegacyBlend),
-                                   ExternalMetalBridge | ExternalSubmitResolver));
-    expect("display legacy", legacy, displayEnabled | featureBit(FeatureId::DisplayLegacyBlend));
-    assert(orderedBefore(legacy, FeatureId::DisplaySRD, FeatureId::DisplayLegacyBlend));
-    const auto legacy24 = plan(input(OsDarwin24, 0x1638, displayRequested | featureBit(FeatureId::DisplayLegacyBlend),
-                                     ExternalMetalBridge | ExternalSubmitResolver));
-    expect("legacy darwin24", legacy24, displayEnabled | featureBit(FeatureId::DisplayLegacyBlend));
-    // 缺少 SubmitResolver 不阻止 SRD；SubmitGuard 单独拒绝。
-    const auto noSubmit = plan(input(OsDarwin25, 0x1638,
-                                     bits({FeatureId::DisplaySubmitGuard, FeatureId::DisplaySRD}),
-                                     ExternalMetalBridge));
-    expect("display no submit", noSubmit, featureBit(FeatureId::DisplaySRD),
-           featureBit(FeatureId::DisplaySubmitGuard));
     expect("display no metal", plan(input(OsDarwin25, 0x1638, displayRequested, 0)), 0);
 
     // 自定义环必须报告 cycle，而不是部分成功。
-    static constexpr FeatureId cycleA[] = {FeatureId::DisplaySubmitGuard};
+    static constexpr FeatureId cycleA[] = {FeatureId::DisplayOpenGLHwInfo};
     static constexpr FeatureId cycleB[] = {FeatureId::DisplaySRD};
     constexpr PlannerFeature cycleFeatures[] = {
         {FeatureId::DisplaySRD, OsAll, 0, 0, cycleA, 1, nullptr, 0},
-        {FeatureId::DisplaySubmitGuard, OsAll, 0, 0, cycleB, 1, nullptr, 0},
+        {FeatureId::DisplayOpenGLHwInfo, OsAll, 0, 0, cycleB, 1, nullptr, 0},
     };
     const auto cycle = evaluate(cycleFeatures, 2, nullptr, 0,
                                 input(OsDarwin25, 0, featureBit(FeatureId::DisplaySRD), 0));

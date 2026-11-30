@@ -38,12 +38,10 @@ Video 单模块路径按 `vm_map` 串行化；启用协调器后使用协调器�
 但保留独立的执行后端和证据要求：
 
 - `DisplayManifest.hpp` / `DisplayManifestData.hpp`：OpenGL 页内块、Metal 共享缓存站点、
-  SubmitGuard 跳板和内核描述条目。Metal 站点直接引用 `PatchManifestData.hpp`，不复制字节。
 - `DisplayPlan.hpp` / `DisplayPlanAdapters.hpp`：`VerifiedPagePlan` 只接受验证值 `1`/`0xF`、
   `tainted=0`、`nx=0`、精确 vnode 和页内完整块；`DisplayPlanView` 统一页计划与共享缓存计划。
 - `DisplayDependencyPlanner.hpp`：组闭包、依赖/冲突和拒绝原因；不读取 boot-args，不安装补丁。
 - `DisplayCapabilityState.hpp`：共享账本的组聚合视图，不另建地址空间账本。
-- `ExecutableTrampolineResource.hpp`：SubmitGuard 跳板生命周期；入口未恢复时保留页面。
 - `UserPatchCoordinator.hpp/.cpp`：在最外层 `_shared_region_check_np` Hook 中只调用原生一次，
   再以当前 `vm_map` 为租约键，先显示后视频执行回调；映射函数不可用时退回 task 身份。
 - `MetalTransactionExecutor.hpp`：从实际显示补丁构造 `VerifiedPatchPlan`，读回判定后
@@ -81,25 +79,6 @@ python3 tools/test_vpf_video_equivalence.py
 python3 tools/test_vpf_lifecycle.py
 python3 tools/test_vpf_semantic_variants.py
 python3 tools/test_vpf_patch_audit.py
-
-# Display
-python3 tools/dvpf/generate_display_manifest.py --check
-python3 tools/dvpf/freeze_display_baseline.py --check
-python3 tools/test_display_manifest.py
-python3 tools/test_display_plan_equivalence.py
-python3 tools/test_display_capability_state.py
-python3 tools/test_display_trampoline_lifecycle.py
-python3 tools/test_display_cross_module_gate.py
-python3 tools/test_display_transaction_executor.py
-python3 tools/test_display_baseline.py
-python3 tools/test_vpf_gl_page_adapter.py
-python3 tools/test_vpf_gl_dynamic_variants.py
-python3 tools/test_vpf_gl_mounted_evidence.py
-python3 tools/test_kernel_display_evidence.py
-python3 tools/test_vpf_display_semantic_variants.py
-python3 tools/vpf/build_gl_evidence.py --fixtures --check
-python3 tools/vpf/analyze_display_variants.py --fail-on-rejected
-```
 
 生成头必须通过 `python3 tools/vpf/generate_manifest.py --write` 更新；基线记录生成头、相关工具的哈希和合成补丁计划摘要，
 可通过 `tools/vpf/freeze_baseline.py` 重新生成。DVPF 生成头只通过

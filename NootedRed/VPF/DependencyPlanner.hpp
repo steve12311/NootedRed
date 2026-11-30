@@ -19,7 +19,6 @@ namespace VPF
     constexpr UInt32 ExternalVcnBridge         = 1U << 0;
     constexpr UInt32 ExternalMetalBridge      = 1U << 1;
     constexpr UInt32 ExternalFairPlay         = 1U << 2;
-    constexpr UInt32 ExternalSubmitResolver   = 1U << 3;
     constexpr UInt32 ExternalOpenGLPageHook   = 1U << 4;
     constexpr UInt32 ExternalKernelDisplay    = 1U << 5;
 
@@ -79,19 +78,10 @@ namespace VPF
     };
 
     inline constexpr FeatureId RequiresDecode[]      = {FeatureId::Vcn2Decode};
-    inline constexpr FeatureId RequiresSRD[]         = {FeatureId::DisplaySRD};
-    inline constexpr FeatureId BeforeSubmitGuard[]   = {FeatureId::DisplaySubmitGuard};
 
     // 运行时实际安装顺序由 required 与 before 共同表达；before 只排序，不构成硬依赖。
     inline constexpr PlannerFeature DefaultFeatures[] = {
-        {FeatureId::DisplaySubmitGuard, OsAll, DisplayDeviceMask, ExternalMetalBridge | ExternalSubmitResolver, nullptr,
-         0, nullptr, 0},
-        {FeatureId::DisplaySubmit, OsAll, DisplayDeviceMask, ExternalMetalBridge | ExternalSubmitResolver, nullptr, 0,
-         nullptr, 0},
-        {FeatureId::DisplayPipelineConstructor, OsAll, DisplayDeviceMask, ExternalMetalBridge, nullptr, 0, nullptr, 0},
-        {FeatureId::DisplaySRD, OsAll, DisplayDeviceMask, ExternalMetalBridge, nullptr, 0, BeforeSubmitGuard, 1},
-        {FeatureId::DisplayLegacyBlend, OsAll, DisplayDeviceMask, ExternalMetalBridge, RequiresSRD, 1, nullptr, 0},
-        {FeatureId::DisplayComputeScratch, OsAll, DisplayDeviceMask, ExternalMetalBridge, RequiresSRD, 1, nullptr, 0},
+        {FeatureId::DisplaySRD, OsAll, DisplayDeviceMask, ExternalMetalBridge, nullptr, 0, nullptr, 0},
         {FeatureId::Vcn2Decode, OsAll, VcnDeviceMask, ExternalVcnBridge, nullptr, 0, nullptr, 0},
         {FeatureId::Vcn2Encode, OsAll, VcnDeviceMask, ExternalVcnBridge, nullptr, 0, nullptr, 0},
         {FeatureId::AppleGVASelection, OsAll, VcnDeviceMask, ExternalVcnBridge, RequiresDecode, 1, nullptr, 0},
@@ -99,7 +89,6 @@ namespace VPF
         {FeatureId::Vcn2HEVCMain10, OsAll, VcnDeviceMask, ExternalVcnBridge, RequiresDecode, 1, nullptr, 0},
         // DVPF：OpenGL 页内组与内核显示组独立于 Metal 共享缓存事务。
         {FeatureId::DisplayOpenGLHwInfo, OsAll, DisplayDeviceMask, ExternalOpenGLPageHook, nullptr, 0, nullptr, 0},
-        {FeatureId::DisplayOpenGLDualQuad, OsAll, DisplayDeviceMask, ExternalOpenGLPageHook, nullptr, 0, nullptr, 0},
         {FeatureId::KernelGFX9Capabilities, OsAll, DisplayDeviceMask, ExternalKernelDisplay, nullptr, 0, nullptr, 0},
         {FeatureId::KernelDCNScanout, OsAll, DisplayDeviceMask, ExternalKernelDisplay, nullptr, 0, nullptr, 0},
         {FeatureId::KernelFramebuffer, OsAll, DisplayDeviceMask, ExternalKernelDisplay, nullptr, 0, nullptr, 0},

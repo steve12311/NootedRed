@@ -12,7 +12,6 @@ HEADERS = [
     'UserVideoDecodeData.hpp',
     'UserSequoiaVideoData.hpp',
     'UserSequoiaSurfaceData.hpp',
-    'UserSurfaceConstructorData.hpp',
     'UserSurfaceSyncData.hpp',
 ]
 
@@ -21,7 +20,6 @@ SOURCE = r'''
 #include <UserVideoDecodeData.hpp>
 #include <UserSequoiaVideoData.hpp>
 #include <UserSequoiaSurfaceData.hpp>
-#include <UserSurfaceConstructorData.hpp>
 #include <UserSurfaceSyncData.hpp>
 static unsigned long long counts[256];
 template <typename Function, size_t Count>
@@ -37,8 +35,6 @@ int main()
     collect(UserSequoiaVideoData::ResolverFunctions);
     collect(UserSequoiaSurfaceData::ResolverFunctions);
     collect(UserSequoiaSurfaceData::Submit::ResolverFunctions);
-    collect(UserSurfaceConstructorData::ResolverFunctions);
-    collect(UserSurfaceSyncData::ScratchResolverData::ResolverFunctions);
     for (unsigned i = 0; i < 256; ++i) { printf("%llu\n", counts[i]); }
     return 0;
 }

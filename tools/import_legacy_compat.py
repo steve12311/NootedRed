@@ -12,10 +12,8 @@ REVISION = '3b37dfc6282016608962b2746d7809765ad121f4'
 SOURCE_HASHES = {
     'VDAVADataSonoma.hpp': '597dd472a7ddc7cd9155d9632f1338558721a063e919d9bf57ac0f041d110f97',
     'VDAGVADataSonoma.hpp': 'cf68c9ad860d27bad23c6e2826f60c482dbe9dd424e8aba5d5e666c1d739330f',
-    'UserPatchesSonoma.inc': '5b26e9c8f93b4bb72cc071ccebdde79f5bc1a0d3c7e4a027813432348b9dc540',
     'VDAVADataSequoia.hpp': '2d15e97b0d30c75047c3fe49e18cf5995a3ea6fc6b6b52a85bc454de16639d2d',
     'VDAGVADataSequoia.hpp': '65e91908fb5e5f82631a8ce16c42c1ca7380cc5f573b62f1eb21477b2f9b2eb6',
-    'UserPatchesSequoia.inc': '27e2bcb3cfe71c35d565d6147d1f45f41a96b25bb6999958028ee5f6e198f34b',
     'VCNKernelData.hpp': 'de9e3b1313c64888f2c9baaaca1e3988999acde56763c79e64298f6eead61392',
 }
 
@@ -29,13 +27,13 @@ def extract(directory):
     profiles = []
     sources = {}
     for major, os in [(23, 'Sonoma'), (24, 'Sequoia')]:
-        names = [f'VDAVAData{os}.hpp', f'VDAGVAData{os}.hpp', f'UserPatches{os}.inc']
+        names = [f'VDAVAData{os}.hpp', f'VDAGVAData{os}.hpp']
         texts = [(directory / name).read_text() for name in names]
         for name, source in zip(names, texts):
             sources[name] = hashlib.sha256(source.encode()).hexdigest()
             if sources[name] != SOURCE_HASHES[name]:
                 raise ValueError(f'参考文件与固定提交不符：{name}')
-        va, gva, metal = map(arrays, texts)
+        va, gva = map(arrays, texts)
         pages = []
         for i in range(8):
             # 页面地址由实际补丁 VA 交叉核对，不能使用文件偏移代替共享缓存 VA。
@@ -52,14 +50,9 @@ def extract(directory):
             sites.append({'addresses': addresses, 'find': va[f'Find{i}'].hex(), 'replace': va[f'Replace{i}'].hex()})
         gva_address = int(re.search(r'patch site (0x[0-9a-f]+)', texts[1])[1], 16)
         uuid = re.search(r'char CacheUUID\[\] = "([^"]+)"', texts[0])[1].replace('-', '').lower()
-        gate = [0x7FFB0354D1BC, 0x7FFB087B3164][major - 23]
-        allow = [0x7FFB0354D1DB, 0x7FFB087B3185][major - 23]
         profiles.append({'major': major, 'uuid': uuid, 'pages': pages, 'sites': sites,
                          'gva': {'address': gva_address, 'page': gva['Page0'].hex(),
-                                 'find': gva['Find0'].hex(), 'replace': gva['Replace0'].hex()},
-                         'metal': {'gate': gate, 'allow': allow,
-                                   'page': metal[f'kMTLControlPage_{os}'].hex()},
-                         'submit': [0x30355E210, 0x3087C3580][major - 23]})
+                                 'find': gva['Find0'].hex(), 'replace': gva['Replace0'].hex()}})
     kernel = (directory / 'VCNKernelData.hpp').read_text()
     sources['VCNKernelData.hpp'] = hashlib.sha256(kernel.encode()).hexdigest()
     if sources['VCNKernelData.hpp'] != SOURCE_HASHES['VCNKernelData.hpp']:

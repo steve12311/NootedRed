@@ -79,13 +79,14 @@ int main(){
  }
  for(auto device:UserSurfaceSyncData::DevicePatches){
   UserSurfaceSyncResolver::Plan plan;
-  assert(UserSurfaceSyncResolver::resolve(reader,UserSurfaceSyncData::CacheBase,device,true,true,plan,true));
-  for(unsigned i=0;i<4;i++){
-   assert(plan.patches[i].offset==device.scratch[i].offset);
-   assert(memcmp(plan.patches[i].original,device.scratch[i].original,plan.patches[i].size)==0);
-   assert(memcmp(plan.patches[i].patched,device.scratch[i].patched,plan.patches[i].size)==0);
+  plan.input={reader,{}};plan.input.scanBuffer=plan.scan;
+  assert(UserSurfaceSyncResolver::resolveMetal(plan.input,UserSurfaceSyncData::CacheBase,device.deviceID,plan,OS_MAJOR));
+  for(unsigned i=0;i<2;i++){
+   assert(plan.patches[i].offset==device.shared[i].offset);
+   assert(memcmp(plan.patches[i].original,device.shared[i].original,plan.patches[i].size)==0);
+   assert(memcmp(plan.patches[i].patched,device.shared[i].patched,plan.patches[i].size)==0);
   }
-  printf("PASS real compute cache device=%x reads=%u\n",device.deviceID,plan.reads);
+  printf("PASS real SRD cache device=%x reads=%u\n",device.deviceID,plan.reads);
  }
  for(auto& m:mappings)if(m.fd>=0)close(m.fd);
 }
@@ -94,20 +95,11 @@ int main(){
         harness = harness.replace('UserVideoDecodeData::', 'UserSequoiaVideoData::')
         harness = harness.replace('device.patches,plan)', f'device.patches,plan,{23 if args.sonoma_cache else 24})')
         harness = harness.replace('UserSurfaceSyncData::DevicePatches', 'UserSequoiaSurfaceData::DevicePatches')
-        harness = harness.replace('UserSurfaceSyncResolver::resolve(reader,UserSurfaceSyncData::CacheBase,device,true,true,plan,true)',
-                                  'UserSurfaceSyncResolver::resolveSequoia(reader,UserSurfaceSyncData::CacheBase,device.deviceID,plan)')
-        harness = harness.replace('device.scratch', 'device.patches')
-        harness = harness.replace(' for(auto& m:mappings)if(m.fd>=0)',
-            f' uint64_t offset=0;assert(UserSurfaceSyncResolver::resolveSequoiaSubmit(reader,UserSurfaceSyncData::CacheBase,offset));'
-            f'assert(offset=={profile["metal"]["-[GFX9AMD_MtlCmdQueue submitCommandBuffers:count:]"]["address"] - 0x7ff800000000}ULL);'
-            '\n for(auto& m:mappings)if(m.fd>=0)')
+        harness = harness.replace('device.shared', 'device.patches')
     if args.sonoma_cache:
         harness = harness.replace('UserSequoiaVideoData::', 'UserSonomaVideoData::')
         harness = harness.replace('UserSequoiaSurfaceData::', 'UserSonomaSurfaceData::')
-        harness = harness.replace('UserSurfaceSyncResolver::resolveSequoia(reader,UserSurfaceSyncData::CacheBase,device.deviceID,plan)',
-            '([&]{plan.input={reader,{}};plan.input.scanBuffer=plan.scan;return UserSurfaceSyncResolver::resolveMetal(plan.input,UserSurfaceSyncData::CacheBase,device.deviceID,plan,23);}())')
-        harness = harness.replace('UserSurfaceSyncResolver::resolveSequoiaSubmit(reader,UserSurfaceSyncData::CacheBase,offset)',
-            '([&]{UserSharedCache::Input in{reader,{}};return UserSurfaceSyncResolver::resolveSubmitForOS(in,UserSurfaceSyncData::CacheBase,offset,23);}())')
+    harness = harness.replace('OS_MAJOR', '23' if args.sonoma_cache else '24' if profile else '25')
     source, exe = WORK/'test.cpp', WORK/'test'
     source.write_text(harness)
     subprocess.run(['clang++','-std=c++23','-O2','-I'+str(WORK/'stubs'),'-I'+str(ROOT/'NootedRed'),

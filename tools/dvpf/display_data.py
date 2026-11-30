@@ -15,7 +15,6 @@ import display_schema as schema
 ROOT = Path(__file__).resolve().parents[2]
 OPENGL_HEADER = ROOT / 'NootedRed/UserOpenGLData.hpp'
 OPENGL_FIXTURE = ROOT / 'tools/fixtures/opengl-compat.json'
-SUBMIT_GUARD_HEADER = ROOT / 'NootedRed/UserSubmitGuardData.hpp'
 NRed_SOURCE = ROOT / 'NootedRed/NRed.cpp'
 
 OPENGL_DRIVER_NAME = 'AMDRadeonX5000GLDriver'
@@ -85,7 +84,6 @@ def _feature(**values) -> dict:
     values.setdefault('cacheUUID', None)
     values.setdefault('sites', [])
     values.setdefault('sharedSites', [])
-    values.setdefault('trampoline', None)
     values.setdefault('refs', {})
     return values
 
@@ -97,86 +95,42 @@ def load_opengl() -> list[dict]:
     result = []
     for profile in fixture['profiles']:
         major = profile['major']
-        pages = [bytes.fromhex(page['bytes']) for page in profile['pages']]
-        for index, page in enumerate(pages):
-            name = f'Page{major}_{index}'
-            if arrays.get(name) != page:
-                raise ValueError(f'{name} 与 OpenGL 夹具不一致')
-        hw, dual = profile['hw'], profile['dual']
-        if arrays.get(f'NativeHw{major}') is None or arrays[f'NativeHw{major}'][0x128:] != pages[0][
-                hw['tailOffset']:hw['tailOffset'] + 256]:
-            raise ValueError(f'Darwin{major} HwInfo 原始尾部不一致')
-        if arrays.get(f'NativeDual{major}') != pages[1][dual['offset']:dual['offset'] + 142]:
-            raise ValueError(f'Darwin{major} DualQuad 原始函数不一致')
-        hw_offset = hw['address'] + 0x128
-        dual_offset = dual['address']
-        hw_page = hw_offset - hw['tailOffset']
-        dual_page = dual_offset - dual['offset']
-        if hw_page & 4095 or dual_page & 4095:
-            raise ValueError(f'Darwin{major} OpenGL 参考页未对齐')
+        page = bytes.fromhex(profile['pages'][0]['bytes'])
+        hw = profile['hw']
+        instruction = 0x10f
+        size = len(arrays[f'NativeHw{major}']) - instruction
+        page_offset = hw['tailOffset'] - (0x128 - instruction)
+        offset = hw['address'] + instruction
+        page_address = offset - page_offset
+        original = page[page_offset:page_offset + size]
+        if (arrays[f'Page{major}_0'] != page or arrays[f'NativeHw{major}'][instruction:] != original
+                or page_address & 4095):
+            raise ValueError(f'Darwin{major} OpenGL 参考数据不匹配')
         for device in supported_devices():
             table = f'OS{major}PCI{device:04X}'
-            for kind, feature_name, offset, page, page_offset, size, instruction in (
-                (0, 'OpenGLHwInfo', hw_offset, hw_page, hw['tailOffset'], 256, 0x128),
-                (1, 'OpenGLDualQuad', dual_offset, dual_page, dual['offset'], 142, 0),
-            ):
-                replacement = arrays.get(f'{table}{"Hw" if kind == 0 else "Dual"}')
-                if replacement is None or len(replacement) != size:
-                    raise ValueError(f'{table} 的 {feature_name} 载荷缺失或长度不符')
-                original = pages[kind][page_offset:page_offset + size]
-                original_refs = refs.get(f'Original{"Hw" if kind == 0 else "Dual"}Refs{major}', [])
-                patched_refs = refs.get(f'Patched{"Hw" if kind == 0 else "Dual"}Refs{major}', [])
-                result.append(
-                    _feature(
-                        key=f'{feature_name}_Darwin{major}_{device:04X}',
-                        feature=feature_name,
-                        domain='OpenGLValidatedPage',
-                        group='GLHwInfo' if kind == 0 else 'GLDualQuad',
-                        os=[f'Darwin{major}'],
-                        osMask=schema.OS_BITS[f'Darwin{major}'],
-                        deviceID=device,
-                        evidence='ExactKnownPage',
-                        maxSites=1,
-                        maxPatchedBytes=size,
-                        pageLocalFallback=True,
-                        installable=True,
-                        imagePath=OPENGL_DRIVER_NAME,
-                        source='UserOpenGLData.hpp',
-                        sites=[
-                            {
-                                'offset': offset,
-                                'size': size,
-                                'original': original,
-                                'replacement': replacement,
-                                'dynamicOffset': 0,
-                                'dynamicSize': 0,
-                                'functionIndex': kind,
-                                'instructionOffset': instruction,
-                                'functionRVA': hw['address'] if kind == 0 else dual['address'],
-                                'functionSize': 552 if kind == 0 else 142,
-                                'pageFileOffset': page,
-                                'pageOffset': page_offset,
-                                'pageHash': schema.format_digest(pages[kind]),
-                                'cppPatch': f'UserOpenGLData::{table}Patches[{kind}]',
-                                'cppLocation':
-                                    f'UserOpenGLData::Resolver{major}.locations[{kind}].offset',
-                            }
-                        ],
-                        refs={
-                            'original': original_refs,
-                            'patched': patched_refs,
-                        },
-                    )
-                )
+            replacement = arrays[f'{table}Hw']
+            if len(replacement) != size:
+                raise ValueError(f'{table} OpenGL 拓扑载荷长度不符')
+            result.append(_feature(
+                key=f'OpenGLHwInfo_Darwin{major}_{device:04X}',
+                feature='OpenGLHwInfo', domain='OpenGLValidatedPage', group='GLHwInfo',
+                os=[f'Darwin{major}'], osMask=schema.OS_BITS[f'Darwin{major}'], deviceID=device,
+                evidence='FullPageLocalBlock', maxSites=1, maxPatchedBytes=size, pageLocalFallback=True,
+                imagePath=OPENGL_DRIVER_NAME, source='UserOpenGLData.hpp',
+                sites=[dict(offset=offset, size=size, original=original, replacement=replacement,
+                            dynamicOffset=0, dynamicSize=0, functionIndex=0, instructionOffset=instruction,
+                            functionRVA=hw['address'], functionSize=len(arrays[f'NativeHw{major}']),
+                            pageFileOffset=page_address, pageOffset=page_offset, pageHash=schema.format_digest(page),
+                            cppPatch=f'UserOpenGLData::{table}Patches[0]',
+                            cppLocation=f'UserOpenGLData::Resolver{major}.locations[0].offset')],
+                refs={'original': refs[f'OriginalHwRefs{major}'], 'patched': refs[f'PatchedHwRefs{major}']},
+            ))
+
     return result
 
 
 _METAL = {
     'DisplaySRD': ('MetalSrdShared', 'MetalRenderCore'),
-    'DisplayLegacyBlend': ('MetalLegacyBlend', 'MetalRenderCore'),
-    'DisplayComputeScratch': ('MetalComputeScratch', 'MetalScratch'),
-    'DisplayPipelineConstructor': ('MetalPipelineConstructor', 'MetalRenderCore'),
-    'DisplaySubmit': ('MetalSubmit', 'MetalSubmitSafety'),
 }
 
 
@@ -204,15 +158,8 @@ def load_metal() -> list[dict]:
                     'dynamicSize': 0,
                 }
             )
-        max_sites = {
-            'MetalSrdShared': 4,
-            'MetalLegacyBlend': 3,
-            'MetalComputeScratch': 4,
-            'MetalPipelineConstructor': 1,
-            'MetalSubmit': 0,
-        }[display_feature]
-        max_bytes = max((site['size'] for site in shared_sites), default=512 if display_feature ==
-                        'MetalComputeScratch' else 0)
+        max_sites = len(shared_sites)
+        max_bytes = max(site['size'] for site in shared_sites)
         image = feature['images'][0]['path'] if feature['images'] else METAL_DRIVER_PATH
         result.append(
             _feature(
@@ -233,63 +180,6 @@ def load_metal() -> list[dict]:
                 source=feature['source'],
                 cacheUUID=feature['cacheUUID'],
                 sharedSites=shared_sites,
-            )
-        )
-    return result
-
-
-def load_submit_guard() -> list[dict]:
-    arrays = byte_arrays(SUBMIT_GUARD_HEADER)
-    values = scalars(SUBMIT_GUARD_HEADER)
-    original = arrays['MethodOriginal']
-    payload = arrays['Payload']
-    patch_size = values['MethodPatchSize']
-    payload_jump = values['PayloadJumpOffset']
-    if len(original) != patch_size or len(payload) < payload_jump + 8:
-        raise ValueError('SubmitGuard 原始入口或载荷长度不符')
-    template = bytes([0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x90])
-    if len(template) != patch_size:
-        raise ValueError('SubmitGuard 入口模板长度不符')
-    offsets = {23: 0, 24: 0, 25: 0}
-    result = []
-    for major in (23, 24, 25):
-        offset = offsets.get(major)
-        if offset is None:
-            raise ValueError(f'缺少 Darwin{major} SubmitGuard 入口偏移')
-        result.append(
-            _feature(
-                key=f'MetalSubmitGuard_Darwin{major}',
-                feature='MetalSubmitGuard',
-                domain='MetalSharedCache',
-                group='MetalSubmitSafety',
-                os=[f'Darwin{major}'],
-                osMask=schema.OS_BITS[f'Darwin{major}'],
-                deviceID=0,
-                evidence='RuntimeTrampoline',
-                sharedFeature='DisplaySubmitGuard',
-                maxSites=1,
-                maxPatchedBytes=patch_size,
-                installable=True,
-                imagePath=METAL_DRIVER_PATH,
-                source='UserSubmitGuardData.hpp',
-                sites=[
-                    {
-                        'offset': offset,
-                        'size': patch_size,
-                        'original': original,
-                        'replacement': template,
-                        'dynamicOffset': 6,
-                        'dynamicSize': 8,
-                        'functionIndex': 0xFFFFFFFF,
-                        'instructionOffset': 0,
-                    }
-                ],
-                trampoline={
-                    'bytes': payload,
-                    'size': len(payload),
-                    'dynamicOffset': payload_jump,
-                    'dynamicSize': 8,
-                },
             )
         )
     return result
@@ -373,9 +263,7 @@ def validate(features: list[dict]) -> None:
         if feature['domain'] == 'MetalSharedCache':
             if feature['sharedFeature'] is None:
                 raise ValueError(f'{feature["key"]}: Metal 缺少共享功能绑定')
-            if not feature['sharedSites'] and feature['feature'] not in (
-                'MetalComputeScratch', 'MetalSubmit', 'MetalSubmitGuard'
-            ):
+            if not feature['sharedSites']:
                 raise ValueError(f'{feature["key"]}: Metal 缺少静态站点')
         if feature['domain'] in ('KernelGraphics', 'KernelFramebuffer', 'GPUObservation'):
             if feature['sites'] or feature['sharedSites'] or feature['installable']:
@@ -396,18 +284,13 @@ def validate(features: list[dict]) -> None:
                     raise ValueError(f'{feature["key"]}: 页内站点跨页')
                 if site['functionIndex'] not in (0, 1):
                     raise ValueError(f'{feature["key"]}: OpenGL 函数索引非法')
-        if feature['trampoline'] is not None:
-            trampoline = feature['trampoline']
-            if len(trampoline['bytes']) != trampoline['size'] or trampoline['dynamicOffset'] + trampoline[
-                    'dynamicSize'] > trampoline['size']:
-                raise ValueError(f'{feature["key"]}: 跳板载荷长度不符')
     features.sort(key=lambda item: (schema.FEATURE_ORDER[item['feature']], item['osMask'], item['deviceID']))
     if len(features) != len(keys):
         raise ValueError('显示功能键重复')
 
 
 def build_all() -> list[dict]:
-    features = load_opengl() + load_metal() + load_submit_guard() + load_kernel()
+    features = load_opengl() + load_metal() + load_kernel()
     validate(features)
     # 排序后再次校验唯一性；validate 已保证无重复。
     features.sort(key=lambda item: (schema.FEATURE_ORDER[item['feature']], item['osMask'], item['deviceID']))

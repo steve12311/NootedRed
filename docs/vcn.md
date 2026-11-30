@@ -61,8 +61,6 @@ python3 tools/test_vcn_candidate.py
 python3 tools/test_vcn_addr_profile.py
 python3 tools/test_video_cache_dynamic.py
 python3 tools/test_video_cache_dynamic.py --sanitize
-python3 tools/test_compute_cache_dynamic.py
-python3 tools/test_compute_cache_dynamic.py --sanitize
 python3 tools/test_cache_resolver_reference.py
 python3 tools/test_vcn_native_load.py
 python3 tools/test_vcn_engine_bridge.py
@@ -70,7 +68,6 @@ python3 tools/test_vcn_kernel_abi.py
 python3 tools/test_vcn_kernel_abi.py --sanitize
 python3 tools/test_vcn_idle_calls.py
 python3 tools/test_vcn_gva_choice.py
-python3 tools/test_display_runtime_bridge.py
 python3 tools/test_compute_vtable.py
 ```
 

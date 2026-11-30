@@ -1,20 +1,5 @@
 {
   "metal": {
-    "-[GFX9_MtlRenderPipelineState initWithDevice:pipelineStateDescriptor:vertexVariant:fragmentVariant:]": {
-      "address": 140716155805600,
-      "size": 9428,
-      "sha256": "8072175bbebd34cde337d2c00f3676c84cdc921a3069aff1ef03599bfb48b37b"
-    },
-    "-[GFX9AMD_MtlCmdQueue submitCommandBuffers:count:]": {
-      "address": 140716155876736,
-      "size": 47,
-      "sha256": "679fce8030a9d43b5ae005669eff199ba3cd58f3535889939f5166a14e036fb9"
-    },
-    "__ZL33amdMtl_GFX9_AllocateScratchBufferP28GFX9_MtlComputePipelineStatej": {
-      "address": 140716156061553,
-      "size": 456,
-      "sha256": "71cf0143fe4fe704b06dffb459b4b8c2c6d720da47f4d7b4a6354c7fde10dc96"
-    },
     "__Z29amdMtl_OverrideDeviceSettingsP18AMD_DeviceSettings": {
       "address": 140716156544271,
       "size": 958,
@@ -135,6 +120,5 @@
       "e7d4ca36567f06e784dda6aeb0238fa9947d04ec562518f28e8c98628e1bf1e7"
     ]
   },
-  "blendGate": 140716155810148,
   "overrideContextSha256": "a13abd072bb29eb62c3cac0a42fdd5f469c7f593fd35ac9e278f3bb5a173588e"
 }

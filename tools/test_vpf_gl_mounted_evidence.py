@@ -50,13 +50,13 @@ def _copy_system_root(transform=None) -> tuple[Path, Path]:
 def _move_block(data: bytearray, profile: dict) -> None:
     block, _, block_offset, _ = gl_evidence._fixture_block(profile, 0)
     refs = gl_evidence._fixture_refs(0, profile['major'], False)
-    old_offset = profile['hw']['address'] + 0x128 - profile['hw']['tailOffset']
+    old_offset = profile['hw']['address'] + 0x10f
     new_block_offset = 0x900
     page = old_offset & ~4095
     absolute = page + new_block_offset
     moved = bytearray(block)
     for ref in refs:
-        relative = ref['offset'] - 0x128
+        relative = ref['offset'] - 0x10f
         displacement = ref['rva'] - (absolute + relative + 4)
         struct.pack_into('<i', moved, relative, displacement)
     data[page + (old_offset & 4095):page + (old_offset & 4095) + len(block)] = b'\0' * len(block)
@@ -65,7 +65,7 @@ def _move_block(data: bytearray, profile: dict) -> None:
 
 def _flip_block_byte(data: bytearray, profile: dict) -> None:
     block, _, _, _ = gl_evidence._fixture_block(profile, 0)
-    offset = profile['hw']['address'] + 0x128
+    offset = profile['hw']['address'] + 0x10f
     data[offset] ^= 0x01
 
 
@@ -96,7 +96,7 @@ class MountedEvidenceTests(unittest.TestCase):
         self.assertTrue(proof['source']['productVersion'].startswith('15.'))
         self.assertEqual(len(proof['source']['fileSHA256']), 64)
         self.assertTrue(proof['allReferenceBlocksFound'])
-        self.assertEqual([entry['status'] for entry in proof['evidence']], ['matched', 'matched'])
+        self.assertEqual([entry['status'] for entry in proof['evidence']], ['matched'])
         for entry in proof['evidence']:
             self.assertEqual(entry['candidateCount'], 1)
             self.assertTrue(entry['runtimeCompatible'])
@@ -104,7 +104,7 @@ class MountedEvidenceTests(unittest.TestCase):
             self.assertTrue(all(ref['referenceTargetMatched'] for ref in entry['refs']))
             self.assertTrue(all(ref['targetInFile'] for ref in entry['refs']))
         manifest = json.loads((first / 'gl-manifest-data.json').read_text())
-        self.assertEqual(len(manifest['entries']), 12)
+        self.assertEqual(len(manifest['entries']), 6)
         self.assertEqual({entry['deviceID'] for entry in manifest['entries']},
                          set(display_data.supported_devices()))
         expected = {(item['major'], item['deviceID'], item['kind']): item for item in self.evidence}
@@ -114,7 +114,7 @@ class MountedEvidenceTests(unittest.TestCase):
                 self.assertEqual(entry[key], reference[key], key)
         variants = json.loads((first / 'gl-variants.json').read_text())
         self.assertEqual(variants['emittedManifests'], 0)
-        self.assertEqual(len(variants['oldNewEquivalence']), 12)
+        self.assertEqual(len(variants['oldNewEquivalence']), 6)
 
     @unittest.skipUnless(SEQUOIA is not None, '需要设置 NRED_GL_SYSTEM_ROOT')
     def test_moved_block_is_still_a_dynamic_candidate(self):
@@ -124,13 +124,11 @@ class MountedEvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         proof = json.loads((out / 'gl-proof.json').read_text())
         hw = next(entry for entry in proof['evidence'] if entry['kind'] == 0)
-        dual = next(entry for entry in proof['evidence'] if entry['kind'] == 1)
         self.assertEqual(hw['status'], 'matched')
         self.assertTrue(hw['runtimeCompatible'])
         self.assertFalse(hw['referencePageMatched'])
         self.assertEqual(hw['blockOffsetInPage'], 0x900)
         self.assertEqual(hw['candidateCount'], 1)
-        self.assertEqual(dual['status'], 'matched')
         self.assertTrue(proof['allReferenceBlocksFound'])
 
     @unittest.skipUnless(SEQUOIA is not None, '需要设置 NRED_GL_SYSTEM_ROOT')

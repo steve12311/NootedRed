@@ -56,19 +56,19 @@ class PageAdapterTests(unittest.TestCase):
         self.assertIn('PASS', result.stdout)
 
     def test_manifest_covers_every_supported_page(self):
-        self.assertEqual(len(self.opengl), 36)
+        self.assertEqual(len(self.opengl), 18)
         groups = {}
         for feature in self.opengl:
             key = (feature['feature'], feature['deviceID'])
             groups.setdefault(key, []).append(feature['os'])
             self.assertEqual(len(feature['sites']), 1)
             self.assertTrue(feature['pageLocalFallback'])
-            self.assertEqual(feature['evidence'], 'ExactKnownPage')
+            self.assertEqual(feature['evidence'], 'FullPageLocalBlock')
             site = feature['sites'][0]
             self.assertIn(site['functionIndex'], (0, 1))
             self.assertGreater(site['size'], 0)
             self.assertLessEqual(site['size'], feature['maxPatchedBytes'])
-        for feature in ('OpenGLHwInfo', 'OpenGLDualQuad'):
+        for feature in ('OpenGLHwInfo',):
             self.assertEqual(len(groups[(feature, 0x15D8)]), 3)
             self.assertEqual(len(groups[(feature, 0x15E7)]), 3)
 

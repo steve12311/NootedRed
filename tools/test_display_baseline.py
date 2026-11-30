@@ -33,9 +33,9 @@ class DisplayBaselineTests(unittest.TestCase):
         self.assertEqual(self.baseline['schemaVersion'], schema.SCHEMA_VERSION)
         self.assertEqual(self.baseline['baselineCommit'], freeze.BASELINE_COMMIT)
         self.assertEqual(self.baseline['designBaselineCommit'], freeze.DESIGN_COMMIT)
-        self.assertEqual(len(self.baseline['features']), 62)
+        self.assertEqual(len(self.baseline['features']), 34)
         self.assertEqual(sum(len(feature['sites']) + len(feature['sharedSites'])
-                             for feature in self.baseline['features']), 94)
+                             for feature in self.baseline['features']), 44)
 
     def test_sources_unchanged(self):
         for relative, digest in self.baseline['sources'].items():
@@ -61,8 +61,8 @@ class DisplayBaselineTests(unittest.TestCase):
         self.assertEqual(self.baseline['bootArgs']['enabled'], [schema.DISPLAY_FIX_ARG])
         self.assertEqual(tuple(self.baseline['bootArgs']['inactive']), schema.INACTIVE_ARGS)
         self.assertIn('NRedDisplayFixVersion', self.baseline['properties'])
-        self.assertIn('NRedOpenGLSEApplied', self.baseline['properties'])
-        self.assertIn('NRedSubmitGuardWindowServerApplied', self.baseline['properties'])
+        self.assertIn('NRedOpenGLTopologyApplied', self.baseline['properties'])
+        self.assertIn('NRedMetalTopologyApplied', self.baseline['properties'])
         self.assertEqual(self.baseline['deviceWhitelist'], display_data.supported_devices())
 
     def test_hardware_validation_boundary(self):

@@ -1,4 +1,4 @@
-// 对照 CPU 检查原生 Metal Transfer；默认只检查补丁，不提交 GPU 工作。
+// 对照 CPU 检查原生 Metal Transfer；默认只读取拓扑，不提交 GPU 工作。
 // 编译：clang++ -std=c++17 -fobjc-arc -I NootedRed -framework Foundation -framework Metal \
 //       -framework VideoToolbox -framework CoreVideo -framework Accelerate \
 //       tools/test_metal_transfer.mm -o /tmp/test-metal-transfer
@@ -8,7 +8,6 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
-#include <UserSurfaceSyncData.hpp>
 #include <dlfcn.h>
 #include <mach/mach_vm.h>
 #include <cstring>
@@ -41,56 +40,18 @@ static bool readBytes(uint64_t address, void* output, size_t size)
         && copied == size;
 }
 
-static bool validHost(id<MTLDevice> device)
+static bool readTopology(id<MTLDevice> device, uint32_t& pci, uint32_t& engines, uint32_t& units)
 {
-    const auto os = NSProcessInfo.processInfo.operatingSystemVersion;
-    if (os.majorVersion != 26 || os.minorVersion != 7 || os.patchVersion != 1 || !device) { return false; }
+    const auto major = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+    if ((major != 14 && major != 15 && major != 26) || !device) { return false; }
     SEL infoSelector = sel_registerName("amdMtl_HWL_GetHwInfo");
     SEL sizeSelector = sel_registerName("amdMtl_HWL_GetHwInfoSize");
     if (![device respondsToSelector:infoSelector] || ![device respondsToSelector:sizeSelector]) { return false; }
-    auto size = reinterpret_cast<uint32_t (*)(id, SEL)>(objc_msgSend)(device, sizeSelector);
-    auto info = reinterpret_cast<const uint8_t* (*)(id, SEL)>(objc_msgSend)(device, infoSelector);
-    uint32_t deviceID{0};
-    return size == 180 && readBytes(reinterpret_cast<uint64_t>(info) + 12, &deviceID, sizeof(deviceID))
-        && deviceID == 0x1638;
-}
-
-static int patchState(uint64_t base)
-{
-    using namespace UserSurfaceSyncData;
-    unsigned original{0}, patched{0};
-    for (size_t i = 3; i < sizeof(ComputeScratchPatches) / sizeof(ComputeScratchPatches[0]); ++i) {
-        const auto& p = ComputeScratchPatches[i];
-        uint8_t bytes[MaxPatchSize];
-        if (!readBytes(base + p.offset, bytes, p.size)) { return -1; }
-        if (!memcmp(bytes, p.original, p.size)) { ++original; }
-        else if (!memcmp(bytes, p.patched, p.size)) { ++patched; }
-        else { return -1; }
-    }
-    return original == 1 ? 0 : (patched == 1 ? 1 : -1);
-}
-
-static bool patchOwnProcess(uint64_t base)
-{
-    using namespace UserSurfaceSyncData;
-    // 原生函数预检已完成；失败退出测试进程，不在失败后提交 GPU 工作。
-    uint64_t pages[1];
-    for (unsigned i = 0; i < 1; ++i) {
-        pages[i] = (base + ComputeScratchPatches[i + 3].offset) & ~4095ULL;
-        if (mach_vm_protect(mach_task_self(), pages[i], 4096, FALSE,
-                            VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) { return false; }
-    }
-    for (unsigned i = 0; i < 1; ++i) {
-        const auto& p = ComputeScratchPatches[i + 3];
-        memcpy(reinterpret_cast<void*>(base + p.offset), p.patched, p.size);
-    }
-    bool restored = true;
-    for (auto page : pages) {
-        if (mach_vm_protect(mach_task_self(), page, 4096, FALSE, VM_PROT_READ | VM_PROT_EXECUTE) != KERN_SUCCESS) {
-            restored = false;
-        }
-    }
-    return restored && patchState(base) == 1;
+    const auto size = reinterpret_cast<uint32_t (*)(id, SEL)>(objc_msgSend)(device, sizeSelector);
+    const auto info = reinterpret_cast<const uint8_t* (*)(id, SEL)>(objc_msgSend)(device, infoSelector);
+    const auto address = reinterpret_cast<uint64_t>(info);
+    return size == 180 && address != 0 && readBytes(address + 0x0c, &pci, sizeof(pci))
+        && readBytes(address + 0x78, &engines, sizeof(engines)) && readBytes(address + 0x64, &units, sizeof(units));
 }
 
 static bool runImage(Sessions& sessions, TransferImage transfer, int width, int height, int outWidth, int outHeight,
@@ -193,29 +154,19 @@ int main(int argc, char** argv)
     @autoreleasepool {
         setbuf(stdout, nullptr);
         const bool render = argc == 2 && !strcmp(argv[1], "--render");
-        const bool candidate = argc == 2 && !strcmp(argv[1], "--candidate-render");
-        if (argc > 1 && !render && !candidate && !(argc == 2 && !strcmp(argv[1], "--inspect-only"))) {
-            fprintf(stderr, "用法：%s [--inspect-only|--render|--candidate-render]\n", argv[0]); return 2;
+        if (argc > 1 && !render && !(argc == 2 && !strcmp(argv[1], "--inspect-only"))) {
+            fprintf(stderr, "用法：%s [--inspect-only|--render]\n", argv[0]); return 2;
         }
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        if (!validHost(device)) { fprintf(stderr, "GPU 或系统版本未核实，拒绝测试\n"); return 3; }
-        // 核实的 Metal 方法锚点和缓存 UUID 必须同时匹配；不使用固定 ASLR 地址。
+        uint32_t pci{}, engines{}, units{};
+        if (!readTopology(device, pci, engines, units)) {
+            fprintf(stderr, "无法读取 Metal 拓扑\n"); return 3;
+        }
+        printf("device=%s pci=0x%04x SE=%u CU=%u\n", device.name.UTF8String, pci, engines, units);
+        if (!render) { return 0; }
+        if (engines != 1 || units == 0) { return 5; }
         void* library = dlopen("/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox", RTLD_NOW);
         if (!library) { return 4; }
-        Method method = class_getInstanceMethod(objc_getClass("GFX9_MtlComputePipelineState"),
-                                                sel_registerName("initHwShRegs:"));
-        if (!method) { return 4; }
-        auto anchor = method_getImplementation(method);
-        uint64_t base = reinterpret_cast<uint64_t>(anchor) - (0x7FFB10C7EAC6ULL - UserSurfaceSyncData::CacheBase);
-        uint8_t header[104];
-        if (!readBytes(base, header, sizeof(header)) || memcmp(header, UserSurfaceSyncData::CacheMagic, 16)
-            || memcmp(header + 88, UserSurfaceSyncData::CacheUUID, 16)) { fprintf(stderr, "缓存版本不匹配\n"); return 4; }
-        int state = patchState(base);
-        printf("device=%s computeScratch=%d\n", device.name.UTF8String, state);
-        if (state < 0) { return 4; }
-        if (!render && !candidate) { return 0; }
-        if (candidate && state == 0 && !patchOwnProcess(base)) { return 5; }
-        if (patchState(base) != 1) { fprintf(stderr, "补丁未生效，拒绝提交 GPU 工作\n"); return 5; }
         auto create = reinterpret_cast<CreateTransfer>(dlsym(library, "VTMetalTransferSessionCreate"));
         auto transfer = reinterpret_cast<TransferImage>(dlsym(library, "VTMetalTransferSessionTransferImageSync"));
         if (!create || !transfer) { return 6; }

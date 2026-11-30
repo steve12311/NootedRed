@@ -88,10 +88,8 @@ def main():
         targets[key] = value
 
     try:
-        for filename in ['UserSurfaceSyncData.hpp', 'UserVideoDecodeData.hpp']:
+        for filename in ['UserVideoDecodeData.hpp']:
             source = (ROOT / 'NootedRed' / filename).read_text()
-            if filename == 'UserSurfaceSyncData.hpp':
-                source = source.split('namespace ScratchResolverData {', 1)[1]
             images, functions = metadata(source)
             for image, rva, original, refs in functions:
                 address = bases[images[image]] + rva
@@ -110,57 +108,6 @@ def main():
                 evidence.append({'source': filename, 'rva': rva, 'size': len(native),
                                  'sha256': hashlib.sha256(native).hexdigest()})
 
-        source = (ROOT / 'NootedRed/UserSurfaceSyncData.hpp').read_text()
-        ctor_name = '-[GFX9_MtlRenderPipelineState initWithDevice:pipelineStateDescriptor:vertexVariant:fragmentVariant:]'
-        address, native = cache.function(ctor_name)
-        original = byte_array(source, 'BlendConstructor')
-        refs = resolver.references(native, address, 'constructor')
-        ignored = {offset + k for offset, _, _, _ in refs for k in range(4)}
-        if len(native) != len(original) or any(a != b for i, (a, b) in enumerate(zip(original, native)) if i not in ignored):
-            raise ValueError('构造函数存在真实指令变化')
-        ctor = ResolverData(cache, WORK)
-        patched = bytearray(native)
-        gate = int(re.search(r'BlendGateInConstructor = (\d+)', source)[1])
-        if native[gate:gate + 2] != b'\x74\x28':
-            raise ValueError('混合能力分支变化')
-        patched[gate:gate + 2] = b'\x90\x90'
-        ctor.add(address, native, bytes(patched))
-        # 构造函数以新采样布局作为参考，节内坐标仍对其他缓存重排有效。
-        for _, image, rva, _ in ctor.functions[0][3]:
-            path, base = ctor.images[image]
-            key = path, rva
-            segment, section, start, _, hint, index = next(s for s in sections(cache, base) if s[2] <= base + rva < s[2] + s[3])
-            value = segment, section, base + rva - start, hint, index
-            if segment == "__TEXT":
-                continue
-            if key in targets and targets[key] != value:
-                # 两套参考 RVA 相撞时不能用一份字典解释两种不同布局。
-                raise ValueError(f'构造函数参考目标冲突：{path} {rva:#x}')
-            targets[key] = value
-        ctor_header = ('// 由 tools/build_cache_section_targets.py 生成，不手工编辑。\n#pragma once\n'
-                       '#include <UserSurfaceSyncData.hpp>\nnamespace UserSurfaceConstructorData {\n')
-        ctor_header += array('Original', b'\x74\x28') + array('Patched', b'\x90\x90')
-        ctor_header += f'inline constexpr UserSurfaceSyncData::Patch Patches[] = {{{{0, Original, Patched, 2}}}};\n'
-        ctor_header += ctor.header([(0, gate)]) + '}\n'
-        submit_address, submit_native = cache.function('-[GFX9AMD_MtlCmdQueue submitCommandBuffers:count:]')
-        submit_source = (ROOT / 'NootedRed/UserSequoiaSurfaceData.hpp').read_text().split('namespace Submit {', 1)[1]
-        submit_images, submit_functions = metadata(submit_source)
-        _, _, submit_original, submit_refs = submit_functions[0]
-        ignored = {offset + k for offset, _, _, _ in submit_refs for k in range(4)}
-        if len(submit_native) != len(submit_original) or any(
-                a != b for i, (a, b) in enumerate(zip(submit_original, submit_native)) if i not in ignored):
-            raise ValueError('提交方法存在真实指令变化')
-        submit = ResolverData(cache, WORK)
-        submit.add(submit_address, submit_native, submit_native)
-        for _, image, rva, _ in submit.functions[0][3]:
-            path, base = submit.images[image]
-            segment, section, start, _, hint, index = next(s for s in sections(cache, base) if s[2] <= base + rva < s[2] + s[3])
-            if segment != '__TEXT':
-                value = segment, section, base + rva - start, hint, index
-                if (path, rva) in targets and targets[path, rva] != value:
-                    raise ValueError('提交方法参考目标冲突')
-                targets[path, rva] = value
-        ctor_header = ctor_header[:-2] + 'namespace Submit {\n' + submit.header([]) + '}\n}\n'
         header = ('// 由 tools/build_cache_section_targets.py 生成，不手工编辑。\n#pragma once\n'
                   'namespace UserCacheSectionData {\nstruct Target {\n'
                   ' const char* path; unsigned long long rva; const char* segment; const char* section;\n'
@@ -169,13 +116,12 @@ def main():
         for (path, rva), (segment, section, offset, hint, index) in sorted(targets.items()):
             header += f'    {{"{path}", 0x{rva:X}ULL, "{segment}", "{section}", 0x{offset:X}ULL, {hint}, {index}}},\n'
         header += '};\n}\n'
-        for name, content in [('UserCacheSectionData.hpp', header), ('UserSurfaceConstructorData.hpp', ctor_header)]:
-            path = ROOT / 'NootedRed' / name
-            if args.check:
-                if path.read_text() != content:
-                    raise ValueError(f'生成结果不一致：{name}')
-            else:
-                path.write_text(content)
+        path = ROOT / 'NootedRed/UserCacheSectionData.hpp'
+        if args.check:
+            if path.read_text() != header:
+                raise ValueError(f'生成结果不一致：{path}')
+        else:
+            path.write_text(header)
         (WORK / 'evidence.json').write_text(json.dumps({'cacheUUID': uuid, 'functions': evidence,
                                                       'targets': len(targets), 'layouts': len(layouts)}, indent=2) + '\n')
         print(f'PASS complete code and reference boundaries; {len(targets)} section targets; {len(layouts)} layouts')

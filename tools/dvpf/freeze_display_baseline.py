@@ -24,6 +24,8 @@ BASELINE_COMMIT = '31fcc872807ae06f59d99016dd5ef80d8996e8ec'
 DESIGN_COMMIT = '6fb1aa6df07243c44541cbd3ccf5371804c4a804'
 
 TRACKED = (
+    'NootedRed/MetalTopology.cpp',
+    'NootedRed/MetalTopologyPayload.s',
     'NootedRed/UserOpenGL.cpp',
     'NootedRed/UserOpenGLResolver.hpp',
     'NootedRed/UserOpenGLData.hpp',
@@ -33,8 +35,6 @@ TRACKED = (
     'NootedRed/VPF/ResolutionIdentity.hpp',
     'NootedRed/UserSurfaceSyncData.hpp',
     'NootedRed/UserSequoiaSurfaceData.hpp',
-    'NootedRed/UserSurfaceConstructorData.hpp',
-    'NootedRed/UserSubmitGuardData.hpp',
     'NootedRed/UserSonomaSurfaceData.hpp',
     'NootedRed/UserSharedCache.hpp',
     'NootedRed/UserCacheResolver.hpp',
@@ -51,7 +51,6 @@ TRACKED = (
     'NootedRed/VPF/DisplayManifestData.hpp',
     'NootedRed/VPF/GLManifestData.hpp',
     'NootedRed/VPF/ValidatedPageBackend.hpp',
-    'NootedRed/VPF/ExecutableTrampolineResource.hpp',
     'NootedRed/KernelDisplayEvidence.hpp',
     'NootedRed/KernelDisplayEvidence.cpp',
     'NootedRed/X5000.cpp',
@@ -59,7 +58,6 @@ TRACKED = (
     'NootedRed/AMDGFX9DCNDisplay.cpp',
     'tools/build_opengl_patch.py',
     'tools/build_surface_sync_patch.py',
-    'tools/build_submit_guard.py',
     'tools/build_sequoia_surface.py',
     'tools/build_cache_section_targets.py',
     'tools/import_legacy_compat.py',
@@ -86,7 +84,6 @@ TEST_COMMANDS = (
     'python3 tools/test_display_manifest.py',
     'python3 tools/test_display_plan_equivalence.py',
     'python3 tools/test_display_capability_state.py',
-    'python3 tools/test_display_trampoline_lifecycle.py',
     'python3 tools/test_display_cross_module_gate.py',
     'python3 tools/test_display_transaction_executor.py',
     'python3 tools/test_vpf_gl_page_adapter.py',
@@ -127,7 +124,7 @@ _KERNEL_PROPERTIES = (
 def _properties() -> list[str]:
     values = set(_KERNEL_PROPERTIES)
     for relative in ('NootedRed/UserSurfaceSync.cpp', 'NootedRed/UserOpenGL.cpp',
-                     'NootedRed/UserPatchCoordinator.cpp'):
+                     'NootedRed/UserPatchCoordinator.cpp', 'NootedRed/MetalTopology.cpp', 'NootedRed/X5000.cpp'):
         values.update(_PROPERTY.findall((ROOT / relative).read_text()))
     return sorted(values)
 
@@ -197,11 +194,9 @@ def render_markdown(baseline: dict) -> str:
         '',
         '## 1. 不变量',
         '',
-        '- 唯一显示总开关是 `-NRedDisplayFix`；`-NRedImmediateSync`、`-NRedSrdShared`、`-NRedLegacyBlend`、',
-        '  `-NRedComputeScratch` 保持停用。',
+        '- 显示修复由 `-NRedDisplayFix` 启用。',
         '- OpenGL 只修改当前已验证的 4 KiB 页内完整块；Metal 只使用当前 task 的 `vm_map` 和私有 COW 页；',
         '  内核 GFX/DCN 不套用用户态事务。',
-        '- SubmitGuard 的入口跳板和守卫页生命周期独立于普通渲染组；入口无法确认恢复时保留目标页。',
         '- 本基线中的 `Applied` 标记不等同于 GPU 执行或 HDR 显示已验收。',
         '',
         '## 2. 源码与夹具快照',

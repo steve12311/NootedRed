@@ -54,7 +54,6 @@ log show --last boot --style compact --predicate 'eventMessage CONTAINS[c] "GPU 
 - 未修改 `getDisplayInfo` 的格式选择或 `writeFlipParameters` 的返回语义；
 - 未给 `isFlipPending()` 增加超时或跳过；
 - 未启用 HDRIntegerFilter，未修改 DCN/DMCUB 寄存器；
-- 未把 GFXOFF/Compute 现象归因于 SubmitGuard 或共享缓存协调器；
 - 未在实机上验证属性发布频率和 IORegistry 开销。
 
 ## 主机验证

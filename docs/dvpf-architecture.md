@@ -20,8 +20,6 @@ Display Verified Patch Framework（DVPF）为显示补丁提供清单、核验�
   页计划要求验证成功、`tainted=0`、`nx=0`、目标 vnode 和页内完整块。
 - `DisplayDependencyPlanner.hpp` 计算组依赖和拒绝原因；`DisplayCapabilityState.hpp`
   使用共享账本提供显示组视图，不创建第二套地址空间账本。
-- `ExecutableTrampolineResource.hpp` 跟踪 SubmitGuard 跳板生命周期；入口无法确认恢复时
-  保留目标页。
 
 ## 共享缓存事务
 
@@ -30,9 +28,7 @@ Display Verified Patch Framework（DVPF）为显示补丁提供清单、核验�
 映射函数无法解析时退回 task 身份；映射结果为空时跳过。相同租约键串行，不同键可并行；
 单模块或协调器安装失败时保留已有路径，重入与容量不足按现有拒绝策略处理。
 
-Metal 补丁由 `MetalTransactionExecutor` 从核验后的站点构造 `VerifiedPatchPlan`，
-读回判定后交给共享事务执行器处理 COW、写入、RX 恢复和失败回滚。SubmitGuard 先于
-普通渲染组执行，并保留独立的失败和跳板页生命周期。
+Metal 拓扑与 SRD 同步都先构造 `VerifiedPatchPlan`，再由 `MetalTransactionExecutor` 写入私有页。协调器保存两项核验结果。
 
 ## OpenGL 页面处理
 

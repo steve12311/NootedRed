@@ -155,9 +155,9 @@ int main(int argc,char** argv){
     configureDisplay(false,25);
     assert(displayTestGroups()==0 && videoTestGroups()==0);
     configureDisplay(true,25);
-    assert(displayTestGroups()==127 && videoTestGroups()==127);
+    assert(displayTestGroups()==15 && videoTestGroups()==15);
     configureDisplay(true,23);
-    assert(displayTestGroups()==127 && videoTestGroups()==127);
+    assert(displayTestGroups()==15 && videoTestGroups()==15);
     configureDisplay(false,25);
     assert(displayTestGroups()==0 && videoTestGroups()==0);
     KernelPatcher patcher;

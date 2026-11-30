@@ -45,7 +45,6 @@ ioreg -lw0 -r -c IOPCIDevice | rg 'NRedDRMVideo|NRedVCNFairPlay|NRedVCNUserLastE
 python3 tools/build_video_decode_patch.py
 python3 tools/import_legacy_compat.py --check
 python3 tools/test_vcn_cp_factory.py
-python3 tools/test_display_runtime_bridge.py --sanitize
 python3 tools/test_video_cache_dynamic.py --sonoma --sanitize
 python3 tools/test_video_cache_dynamic.py --sequoia --sanitize
 python3 tools/test_video_cache_dynamic.py --sanitize

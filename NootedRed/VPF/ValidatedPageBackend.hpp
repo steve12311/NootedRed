@@ -51,12 +51,8 @@ namespace VPF
         if (!UserOpenGLResolver::resolvePage(device, bytes, fileOffset, kind, workspace.resolved)) { return false; }
         if (!adaptOpenGLPage(workspace.plan, manifest, device, workspace.resolved, context)) { return false; }
         const auto* evidence = GLManifestData::find(device.major, device.deviceID, kind);
-        if (evidence == nullptr || evidence->page == nullptr || evidence->original == nullptr
-            || evidence->patched == nullptr || evidence->blockSize != workspace.resolved.size
-            || evidence->functionIndex != kind || evidence->instructionOffset != manifest.pageSites[0].instructionOffset
-            || (!workspace.resolved.dynamic
-                && (fileOffset != evidence->pageFileOffset
-                    || workspace.resolved.offset != evidence->blockOffsetInPage)))
+        if (evidence == nullptr || evidence->blockSize != workspace.resolved.size || evidence->functionIndex != kind
+            || evidence->instructionOffset != manifest.pageSites[0].instructionOffset)
         {
             return false;
         }

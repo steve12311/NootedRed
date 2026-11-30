@@ -41,18 +41,12 @@ def _site_array(feature: dict) -> str:
     name = f"PageSites_{_sanitize(feature['key'])}"
     lines = [f'inline constexpr DisplaySiteTemplate {name}[] = {{']
     for site in feature['sites']:
-        if feature['feature'] == 'MetalSubmitGuard':
-            lines.append(
-                f'    {{0x{site["offset"]:X}ULL, {site["size"]}, UserSubmitGuardData::MethodOriginal, '
-                f'SubmitGuardEntryTemplate, 6, 8, NoFunction, 0}},'
-            )
-        else:
-            patch = site['cppPatch']
-            location = site['cppLocation']
-            lines.append(
-                f'    {{{patch}.offset, {patch}.size, {patch}.original, {patch}.patched,\n'
-                f'     0, 0, {site["functionIndex"]}, {location}}},'
-            )
+        patch = site['cppPatch']
+        location = site['cppLocation']
+        lines.append(
+            f'    {{{patch}.offset, {patch}.size, {patch}.original, {patch}.patched,\n'
+            f'     0, 0, {site["functionIndex"]}, {location}}},'
+        )
     lines.append('};')
     return '\n'.join(lines)
 
@@ -64,14 +58,6 @@ def _shared_sites(feature: dict) -> tuple[str, int]:
     return name, len(feature['sharedSites'])
 
 
-def _trampoline(feature: dict) -> str:
-    trampoline = feature['trampoline']
-    if trampoline is None:
-        return 'nullptr, 0, 0, 0'
-    return (f"UserSubmitGuardData::Payload, {trampoline['size']}, {trampoline['dynamicOffset']}, "
-            f"{trampoline['dynamicSize']}")
-
-
 def emit_cpp(features: list[dict]) -> str:
     lines = [
         '// 由 tools/dvpf/generate_display_manifest.py 生成，不手工编辑。',
@@ -79,7 +65,6 @@ def emit_cpp(features: list[dict]) -> str:
         '#include <VPF/DisplayManifest.hpp>',
         '#include <VPF/PatchManifestData.hpp>',
         '#include <UserOpenGLData.hpp>',
-        '#include <UserSubmitGuardData.hpp>',
         '',
         'namespace VPF',
         '{',
@@ -87,12 +72,6 @@ def emit_cpp(features: list[dict]) -> str:
         '{',
         '',
     ]
-
-    if any(feature['feature'] == 'MetalSubmitGuard' for feature in features):
-        lines.append('inline constexpr UInt8 SubmitGuardEntryTemplate[] = {')
-        lines.append('    0xFF, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90,')
-        lines.append('};')
-        lines.append('')
 
     for feature in features:
         text = _site_array(feature)
@@ -117,8 +96,7 @@ def emit_cpp(features: list[dict]) -> str:
             f'     {"true" if feature["pageLocalFallback"] else "false"}, '
             f'{"true" if feature["installable"] else "false"}, {_cstr(feature["imagePath"])}, '
             f'{_cstr(feature["source"])}, {_cstr(feature["cacheUUID"])},\n'
-            f'     {shared_sites}, {shared_count}, {page_sites}, {page_count},\n'
-            f'     {_trampoline(feature)}}},'
+            f'     {shared_sites}, {shared_count}, {page_sites}, {page_count}}},'
         )
     lines += [
         '};',
@@ -133,8 +111,8 @@ def emit_cpp(features: list[dict]) -> str:
         '',
         'inline constexpr const DisplayManifest* findOpenGL(UInt32 major, UInt32 deviceID, UInt32 kind)',
         '{',
-        '    const auto feature = kind == 0 ? DisplayFeature::OpenGLHwInfo : DisplayFeature::OpenGLDualQuad;',
-        '    return find(feature, displayOsMask(major), deviceID);',
+        '    if (kind != 0) { return nullptr; }',
+        '    return find(DisplayFeature::OpenGLHwInfo, displayOsMask(major), deviceID);',
         '}',
         '',
         '}    // namespace DisplayManifestData',

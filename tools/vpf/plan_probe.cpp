@@ -191,7 +191,7 @@ static void testSectionSurface(const char* os, UInt32 osMask, UInt32 major, cons
 {
     const auto& functions = Data::SurfaceFunctions;
     for (const auto& device : devices) {
-        cache(Data::SurfaceImages, functions, true, Data::SurfaceTargets, Data::SurfaceTargetCount);
+        cache(Data::SurfaceImages, functions, true);
         const auto constant = imageAddresses[0] + 0x71064;
         rel(functionAddresses[0], functions[0].originalRefs[0].offset, constant);
         word32(constant, 0x40400000);
@@ -209,48 +209,12 @@ static void testSectionSurface(const char* os, UInt32 osMask, UInt32 major, cons
         check(manifest != nullptr, label);
         if (!manifest) { continue; }
         VerifiedPatchPlan plan;
-        check(VPF::adaptSurface(plan, *manifest, base, legacy.input.cache, legacy, 4, PlanState::AllOriginal), label);
-        checkPlan(plan, legacy.patches, 4, legacy.reads, label);
+        check(VPF::adaptSurface(plan, *manifest, base, legacy.input.cache, legacy, 2, PlanState::AllOriginal), label);
+        checkPlan(plan, legacy.patches, 2, legacy.reads, label);
         emitPlan("DisplaySRD", os, device.deviceID, PlanState::AllOriginal, plan);
     }
 }
 
-static void testScratch()
-{
-    using namespace UserSurfaceSyncData;
-    for (const auto& device : DevicePatches) {
-        cache(ScratchResolverData::ResolverImages, ScratchResolverData::ResolverFunctions, true);
-        const auto image            = imageAddresses[0];
-        const auto initAddress      = image + 0x21f80;
-        const auto overrideAddress  = image + 0x23ff8;
-        const auto constructorAddress = image + 0x28fe5;
-        const auto settingsAddress  = image + 0x26000;
-        const auto dumpAddress      = image + 0x27000;
-        put(initAddress, Original0, sizeof(Original0));
-        put(overrideAddress, Original1, sizeof(Original1));
-        put(constructorAddress, BlendConstructor, sizeof(BlendConstructor));
-        put(settingsAddress, NativeOverride, sizeof(NativeOverride));
-        put(dumpAddress, NativeDump, sizeof(NativeDump));
-        word32(image + 0x71064, 0x40400000);
-        const UInt64 targets[] = {image + 0x71064, settingsAddress, dumpAddress};
-        for (const auto link : OriginalInitLinks) { rel(initAddress, link.offset, targets[link.target]); }
-        rel(overrideAddress, 6, settingsAddress);
-
-        UserSurfaceSyncResolver::Plan legacy;
-        char                                label[128];
-        std::snprintf(label, sizeof(label), "scratch device %04X", device.deviceID);
-        check(UserSurfaceSyncResolver::resolve(reader, base, device, true, true, legacy, true), label);
-        const auto* manifest = VPF::ManifestData::find(VPF::FeatureId::DisplayComputeScratch, VPF::OsDarwin25, 0);
-        check(manifest != nullptr, label);
-        if (!manifest) { continue; }
-        VerifiedPatchPlan plan;
-        check(VPF::adaptSurface(plan, *manifest, base, legacy.input.cache, legacy, 4, PlanState::AllOriginal), label);
-        checkPlan(plan, legacy.patches, 4, legacy.reads, label);
-        emitPlan("DisplayComputeScratch", "Darwin25", device.deviceID, PlanState::AllOriginal, plan);
-    }
-}
-
-// 站点按半开区间 [address, address + size) 判定重叠：部分重叠、包含和重复均拒绝，相邻允许。
 static void testSiteOverlap()
 {
     static const UInt8 bytes[16]{};
@@ -279,7 +243,6 @@ int main(int argc, char** argv)
                                                    UserSequoiaSurfaceData::DevicePatches);
     testSectionSurface<UserPatchProfiles::Sonoma>("Darwin23", VPF::OsDarwin23, 23,
                                                   UserSonomaSurfaceData::DevicePatches);
-    testScratch();
     testSiteOverlap();
     if (jsonMode) { std::printf("]}\n"); }
     if (failures) {

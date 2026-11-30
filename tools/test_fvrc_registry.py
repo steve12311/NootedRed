@@ -30,7 +30,7 @@ inline void IOLockUnlock(IOLock* lock){ pthread_mutex_unlock(&lock->mutex); }
 #include <VPF/VerifiedResolutionCache.hpp>
 using namespace VPF;
 static ResolutionKey makeKey(uint32_t group,uint32_t profile,uint64_t seed){
- ResolutionKey key{};for(unsigned i=0;i<16;i++)key.uuid[i]=uint8_t((seed>>((i%8)*8))^(i*7+1));
+ ResolutionKey key{};
  key.darwinMajor=25;key.arch=ResolutionArchX86_64h;key.manifestRevision=ResolutionVerifierRevision;
  key.profileId=profile;key.functionGroupId=group;key.imageSet={seed,seed*0x9E3779B97F4A7C15ULL^(seed<<1)};return key;
 }
@@ -44,7 +44,7 @@ static CachedResolution makeValue(const ResolutionKey& key,uint64_t rva=0x11000,
 static void basic(){
  const auto key=makeKey(uint32_t(FunctionGroup::VideoDecode),0,7);
  assert(key.valid());
- auto changed=key;changed.uuid[3]^=1;assert(changed!=key);changed=key;changed.darwinMajor=24;assert(changed!=key);
+ auto changed=key;changed.darwinMajor=24;assert(changed!=key);
  changed=key;changed.arch=2;assert(changed!=key);changed=key;changed.manifestRevision=9;assert(changed!=key);
  changed=key;changed.profileId=3;assert(changed!=key);changed=key;changed.functionGroupId=uint32_t(FunctionGroup::VideoGuard);assert(changed!=key);
  changed=key;changed.imageSet.high^=1;assert(changed!=key);
@@ -93,18 +93,18 @@ static void basic(){
  assert(resolutionCache.publish(makeValue(upgradeKey,0x11000,ProofClass::ReusableImmutableIdentity))==PublishResult::Published);
  assert(resolutionCache.lookup(upgradeKey,snapshot)&&snapshot.proof==ProofClass::ReusableImmutableIdentity);
  // 两个不同来源都宣称可复用时不得静默选择。
- const auto evidenceKey=makeKey(uint32_t(FunctionGroup::DisplaySubmit),2,12);
+ const auto evidenceKey=makeKey(uint32_t(FunctionGroup::DisplayTopology),2,12);
  auto first=makeValue(evidenceKey);first.images[0].mappingObjectId=1;
  auto second=makeValue(evidenceKey);second.images[0].mappingObjectId=2;
  assert(resolutionCache.publish(first)==PublishResult::Published);
  assert(resolutionCache.publish(second)==PublishResult::Conflict);
  assert(!resolutionCache.lookup(evidenceKey,snapshot));
- const auto keepKey=makeKey(uint32_t(FunctionGroup::DisplayScratch),3,13);
+ const auto keepKey=makeKey(uint32_t(FunctionGroup::VideoGuard),3,13);
  assert(resolutionCache.publish(makeValue(keepKey))==PublishResult::Published);
  assert(resolutionCache.publish(makeValue(keepKey,0x11000,ProofClass::HintOnly))==PublishResult::Duplicate);
  assert(resolutionCache.lookup(keepKey,snapshot)&&snapshot.proof==ProofClass::ReusableImmutableIdentity);
  // 已补丁进程的 HintOnly（不同变体/位置）不能禁用干净证明；干净证明可取代不同布局的提示。
- const auto dirtyKey=makeKey(uint32_t(FunctionGroup::DisplayConstructor),4,14);
+ const auto dirtyKey=makeKey(uint32_t(FunctionGroup::DisplayCore),4,14);
  assert(resolutionCache.publish(makeValue(dirtyKey))==PublishResult::Published);
  assert(resolutionCache.publish(makeValue(dirtyKey,0x12000,ProofClass::HintOnly))==PublishResult::Duplicate);
  assert(resolutionCache.lookup(dirtyKey,snapshot)&&snapshot.proof==ProofClass::ReusableImmutableIdentity);

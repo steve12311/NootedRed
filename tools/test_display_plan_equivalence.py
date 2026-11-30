@@ -53,7 +53,7 @@ class DisplayPlanTests(unittest.TestCase):
 
     def test_plan_schema_and_features(self):
         plans = self.document['plans']
-        self.assertEqual(len(plans), 108)
+        self.assertEqual(len(plans), 54)
         keys = set()
         for plan in plans:
             key = compare_display_plan.plan_key(plan)
@@ -61,12 +61,11 @@ class DisplayPlanTests(unittest.TestCase):
             keys.add(key)
             self.assertIn(plan['mode'], ('exact', 'moved', 'patched'))
             self.assertIn(plan['state'], ('AllOriginal', 'AllPatched'))
-            self.assertIn(plan['feature'], ('OpenGLHwInfo', 'OpenGLDualQuad'))
-            self.assertTrue(plan['exact'] or plan['dynamic'])
+            self.assertIn(plan['feature'], ('OpenGLHwInfo',))
+            self.assertTrue(plan['dynamic'])
+            self.assertFalse(plan['exact'])
             self.assertEqual(len(plan['original']), plan['size'] * 2)
             self.assertEqual(len(plan['replacement']), plan['size'] * 2)
-            if plan['mode'] == 'moved':
-                self.assertTrue(plan['dynamic'] and not plan['exact'])
             if plan['mode'] == 'patched':
                 self.assertEqual(plan['state'], 'AllPatched')
             if plan['mode'] != 'patched':
@@ -119,12 +118,9 @@ class DisplayPlanTests(unittest.TestCase):
         keys = {(plan['feature'], plan['os'], plan['deviceID']) for plan in plans}
         for device in display_data.supported_devices():
             self.assertIn(('DisplaySRD', 'Darwin24', device), keys)
-            self.assertIn(('DisplayComputeScratch', 'Darwin25', device), keys)
         for plan in plans:
             if plan['feature'] == 'DisplaySRD':
-                self.assertEqual(len(plan['sites']), 4)
-            if plan['feature'] == 'DisplayComputeScratch':
-                self.assertEqual(len(plan['sites']), 4)
+                self.assertEqual(len(plan['sites']), 2)
 
     def test_compare_identical(self):
         self.assertEqual(compare_display_plan.compare(self.document, copy.deepcopy(self.document)), [])

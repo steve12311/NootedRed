@@ -2,7 +2,6 @@
 #pragma once
 #include <UserPatchProfiles.hpp>
 #include <UserSharedCache.hpp>
-#include <UserSurfaceConstructorData.hpp>
 #include <UserSurfaceSyncData.hpp>
 #include <VPF/FastResolution.hpp>
 #include <string.h>
@@ -25,9 +24,9 @@ namespace UserSurfaceSyncResolver
         static constexpr UInt32 BufferSize = UserSequoiaSurfaceData::MaxPatchSize;
         static_assert(BufferSize >= UserSonomaSurfaceData::MaxPatchSize);
         static_assert(BufferSize >= UserSurfaceSyncData::MaxPatchSize && BufferSize <= 512);
-        UserSurfaceSyncData::Patch patches[4]{};
-        UInt8                      original[4][BufferSize]{};
-        UInt8                      patched[4][BufferSize]{};
+        UserSurfaceSyncData::Patch patches[2]{};
+        UInt8                      original[2][BufferSize]{};
+        UInt8                      patched[2][BufferSize]{};
         UInt32                     reads{0};
         Input                      input{nullptr, {}};
         Image                      image;
@@ -38,8 +37,7 @@ namespace UserSurfaceSyncResolver
                                            / sizeof(UserPatchProfiles::Tahoe::SurfaceImages[0]));
         static_assert(ImageCapacity >= sizeof(UserPatchProfiles::Sonoma::SurfaceImages)
                                            / sizeof(UserPatchProfiles::Sonoma::SurfaceImages[0]));
-        UserCacheResolver::ImageBounds scratchImages[ImageCapacity]{};
-        UserCacheResolver::ImageBounds constructorImages[ImageCapacity]{};
+        UserCacheResolver::ImageBounds surfaceImages[ImageCapacity]{};
     };
 
     struct InputBudget
@@ -86,20 +84,18 @@ namespace UserSurfaceSyncResolver
     }
 
     inline bool matches(Input& input, UInt64 address, const UInt8* expected, UInt32 size,
-                        const RelativeField* fields = nullptr, UInt32 fieldCount = 0, bool blend = false,
-                        UInt32 blendOffset = BlendGateInConstructor)
+                        const RelativeField* fields = nullptr, UInt32 fieldCount = 0)
     {
         return UserCacheResolver::matchBytes(input, address, size,
                                              [&](UInt32 index, UInt8 value)
                                              {
                                                  return skipped(index, fields, fieldCount)
-                                                        || (blend && index >= blendOffset && index - blendOffset < 2)
                                                         || value == expected[index];
                                              });
     }
 
     inline bool findFunction(Input& input, const Range& text, const UInt8* expected, UInt32 size, UInt64& found,
-                             bool blend = false, UInt64 hint = 0, UInt32 blendOffset = BlendGateInConstructor)
+                             UInt64 hint = 0)
     {
         if (size < 32) { return false; }
         UserCacheResolver::Prefix prefix;
@@ -108,59 +104,8 @@ namespace UserSurfaceSyncResolver
         const bool                    anchored = prefix.commonAnchor(prefix, anchor);
         return UserCacheResolver::scanFunction(
             input, text, size, 32, [&](const UInt8* bytes) { return memcmp(bytes, expected, 32) == 0; },
-            [&](UInt64 address) { return matches(input, address, expected, size, nullptr, 0, blend, blendOffset); },
+            [&](UInt64 address) { return matches(input, address, expected, size); },
             found, hint, anchored ? &anchor : nullptr);
-    }
-
-    template<size_t Images, size_t Functions, size_t Locations>
-    inline bool resolvePart(Input& input, UInt64 base, const UserCacheResolver::ImageReference (&images)[Images],
-                            const UserCacheResolver::Function (&functions)[Functions],
-                            const UserCacheResolver::Location (&locations)[Locations],
-                            const UserSurfaceSyncData::Patch* patches, Plan& plan, UInt32 slot,
-                            UserCacheResolver::ImageBounds (&bounds)[Plan::ImageCapacity], VPF::FunctionGroup group,
-                            VPF::FastResolution* fast, const UserCacheSectionData::Target* sectionTargets,
-                            UInt32 sectionTargetCount)
-    {
-        static_assert(Locations == 1 && Functions <= 32);
-        if (slot >= 4 || !UserCacheResolver::resolveImages(input, base, images, bounds)) { return false; }
-        UInt32 functionImages[Functions]{};
-        for (UInt32 i = 0; i < Functions; ++i) { functionImages[i] = functions[i].image; }
-        UserCacheResolver::KnownLocation known[Functions]{}, located[Functions]{};
-        const auto                       budget = saveBudget(input);
-        if (fast) {
-            fast->restart();
-            if (fast->observeImages(input.cache.address, input.cache.size, bounds, images, Images)
-                && fast->lookup(group, functionImages, Functions, known))
-            {
-                if (UserCacheResolver::resolveFunctions(input, base, images, functions, patches, locations,
-                                                        plan.patches + slot, &plan.original[slot][0],
-                                                        &plan.patched[slot][0], Plan::BufferSize, bounds, true,
-                                                        sectionTargets, sectionTargetCount, known, nullptr))
-                {
-                    return true;
-                }
-                restoreBudget(input, budget);
-                fast->rejectHot();
-            }
-        }
-        if (!UserCacheResolver::resolveFunctions(input, base, images, functions, patches, locations,
-                                                 plan.patches + slot, &plan.original[slot][0], &plan.patched[slot][0],
-                                                 Plan::BufferSize, bounds, true, sectionTargets, sectionTargetCount,
-                                                 nullptr, located))
-        {
-            return false;
-        }
-        if (fast) { fast->publish(group, located, functionImages, Functions); }
-        return true;
-    }
-
-    template<typename Data>
-    inline bool resolveConstructor(Input& input, UInt64 base, Plan& plan, VPF::FastResolution* fast)
-    {
-        return resolvePart(input, base, Data::ConstructorImages, Data::ConstructorFunctions, Data::ConstructorLocations,
-                           Data::ConstructorPatches, plan, 2, plan.constructorImages,
-                           VPF::FunctionGroup::DisplayConstructor, fast, Data::SurfaceTargets,
-                           Data::SurfaceTargetCount);
     }
 
     template<typename Data>
@@ -173,10 +118,9 @@ namespace UserSurfaceSyncResolver
             UInt64      actual, expected;
             if (!input.read(address + ref.offset, field, sizeof(field))
                 || !relativeTarget(address + ref.offset, 0, field, actual)
-                || !UserCacheResolver::target(input, ref, plan.scratchImages,
+                || !UserCacheResolver::target(input, ref, plan.surfaceImages,
                                               sizeof(Data::SurfaceImages) / sizeof(Data::SurfaceImages[0]),
-                                              Data::SurfaceImages, nullptr, nullptr, 0, expected, true,
-                                              Data::SurfaceTargets, Data::SurfaceTargetCount)
+                                              Data::SurfaceImages, nullptr, nullptr, 0, expected, true)
                 || (ref.indirect ? !UserCacheResolver::binding(input, actual, ref.indirect, expected) :
                                    actual != expected))
             {
@@ -187,32 +131,21 @@ namespace UserSurfaceSyncResolver
     }
 
     template<typename Data>
-    inline bool resolveCore(Input& input, UInt64 base, const DevicePatchSet& device, bool shared, bool blend,
-                            Plan& plan, bool scratchMode = false, VPF::FastResolution* fast = nullptr)
+    inline bool resolveCore(Input& input, UInt64 base, const DevicePatchSet& device, Plan& plan, VPF::FastResolution* fast)
     {
         static_assert(sizeof(Data::Original0) <= Plan::BufferSize && sizeof(Data::Original1) == 10);
         auto& image = plan.image;
         memset(&image, 0, sizeof(image));
-        // Scratch 按完整函数和实际相对引用核验。
-        if (scratchMode
-            && !resolvePart(input, base, Data::SurfaceImages, Data::ScratchFunctions, Data::ScratchLocations,
-                            device.scratch + 3, plan, 3, plan.scratchImages, VPF::FunctionGroup::DisplayScratch, fast,
-                            Data::SurfaceTargets, Data::SurfaceTargetCount))
-        {
-            return false;
+        if constexpr (Data::FullDisplayReferences) {
+            if (!UserCacheResolver::resolveImages(input, base, Data::SurfaceImages, plan.surfaceImages)) {
+                return false;
+            }
         }
         if (!imageForCache(input, base, image)) { return false; }
 
-        constexpr UInt32 MaxCoreFunctions       = 5;
-        const UInt32     TotalFunctions         = scratchMode ? 4 : 5;
-        const UInt32     SettingsIndex          = 0;
-        const UInt32     StandaloneScratchIndex = 1;
-        const UInt32     InitIndex              = scratchMode ? 1 : 2;
-        const UInt32     OverrideIndex          = scratchMode ? 2 : 3;
-        const UInt32     ConstructorIndex       = scratchMode ? 3 : 4;
-
-        UInt64               settings{0}, scratch{0}, constructor{0}, init{0}, overrideAddress{0}, targets[3]{};
-        bool                 constructorDirect{false};
+        constexpr UInt32 TotalFunctions = 3;
+        constexpr UInt32 SettingsIndex = 0, InitIndex = 1, OverrideIndex = 2;
+        UInt64 settings{0}, init{0}, overrideAddress{0}, targets[3]{};
         const UInt8* const   variants[]  = {Data::Original0, device.immediate[0].patched, device.shared[0].patched};
         const RelativeField* links[]     = {Data::OriginalInitLinks, Data::ImmediateInitLinks, Data::SharedInitLinks};
         const auto           matchInitAt = [&](UInt64 address, UInt64* result)
@@ -246,7 +179,7 @@ namespace UserSurfaceSyncResolver
         const auto matchSettingsAt = [&](UInt64 address)
         {
             if constexpr (Data::FullDisplayReferences) {
-                const auto& fn = Data::SurfaceFunctions[4];
+                const auto& fn = Data::SurfaceFunctions[2];
                 using Patch    = UserSurfaceSyncData::Patch;
                 return UserCacheResolver::matches(input, address, fn, 0, false, static_cast<const Patch*>(nullptr),
                                                   nullptr, 0)
@@ -257,7 +190,7 @@ namespace UserSurfaceSyncResolver
         const auto findSettings = [&]
         {
             if constexpr (Data::FullDisplayReferences) {
-                const auto&               fn = Data::SurfaceFunctions[4];
+                const auto&               fn = Data::SurfaceFunctions[2];
                 UserCacheResolver::Prefix prefix;
                 for (UInt32 i = 0; i < 32; ++i) {
                     prefix.set(i, fn.original[i], UserCacheResolver::skipped(i, fn.originalRefs, fn.originalCount));
@@ -268,7 +201,7 @@ namespace UserSurfaceSyncResolver
                     matchSettingsAt, settings, image.address + Data::NativeOverrideRVA,
                     prefix.commonAnchor(prefix, anchor) ? &anchor : nullptr);
             }
-            return findFunction(input, image.text, Data::NativeOverride, sizeof(Data::NativeOverride), settings, false,
+            return findFunction(input, image.text, Data::NativeOverride, sizeof(Data::NativeOverride), settings,
                                 image.address + Data::NativeOverrideRVA);
         };
         const auto matchOverrideAt = [&](UInt64 address)
@@ -300,8 +233,8 @@ namespace UserSurfaceSyncResolver
             return true;
         };
 
-        UInt32                           functionImages[MaxCoreFunctions]{};
-        UserCacheResolver::KnownLocation known[MaxCoreFunctions]{};
+        UInt32                           functionImages[TotalFunctions]{};
+        UserCacheResolver::KnownLocation known[TotalFunctions]{};
         const auto                       budget = saveBudget(input);
         bool                             hot    = false;
         if (fast) {
@@ -323,18 +256,6 @@ namespace UserSurfaceSyncResolver
                 else {
                     settings = settingsKnown.address;
                 }
-                if (hot && !scratchMode) {
-                    const auto& scratchKnown = known[StandaloneScratchIndex];
-                    if (scratchKnown.address == 0 || scratchKnown.patched
-                        || !image.text.contains(scratchKnown.address, sizeof(ScratchOriginal))
-                        || !matches(input, scratchKnown.address, ScratchOriginal, sizeof(ScratchOriginal)))
-                    {
-                        hot = false;
-                    }
-                    else {
-                        scratch = scratchKnown.address;
-                    }
-                }
                 if (hot) {
                     const auto& initKnown = known[InitIndex];
                     init                  = initKnown.address;
@@ -355,22 +276,6 @@ namespace UserSurfaceSyncResolver
                         hot = false;
                     }
                 }
-                if (hot && !Data::FullDisplayReferences) {
-                    const auto& constructorKnown = known[ConstructorIndex];
-                    if (constructorKnown.address != 0) {
-                        if (constructorKnown.patched
-                            || !image.text.contains(constructorKnown.address, sizeof(Data::BlendConstructor))
-                            || !matches(input, constructorKnown.address, Data::BlendConstructor,
-                                        sizeof(Data::BlendConstructor), nullptr, 0, true, Data::BlendGateInConstructor))
-                        {
-                            hot = false;
-                        }
-                        else {
-                            constructor       = constructorKnown.address;
-                            constructorDirect = true;
-                        }
-                    }
-                }
                 if (!hot) {
                     restoreBudget(input, budget);
                     fast->rejectHot();
@@ -379,13 +284,7 @@ namespace UserSurfaceSyncResolver
         }
 
         if (!hot) {
-            if (!findSettings()
-                || (!scratchMode
-                    && !findFunction(input, image.text, ScratchOriginal, sizeof(ScratchOriginal), scratch, false,
-                                     image.address + ScratchRVA)))
-            {
-                return false;
-            }
+            if (!findSettings()) { return false; }
             if (!UserCacheResolver::scanFunction(
                     input, image.text, sizeof(Data::Original0), 32,
                     [&](const UInt8* bytes)
@@ -410,29 +309,16 @@ namespace UserSurfaceSyncResolver
             {
                 return false;
             }
-            constructorDirect =
-                !Data::FullDisplayReferences
-                && findFunction(input, image.text, Data::BlendConstructor, sizeof(Data::BlendConstructor), constructor,
-                                true, image.address + Data::ConstructorRVA, Data::BlendGateInConstructor);
             if (fast) {
-                UserCacheResolver::KnownLocation locations[MaxCoreFunctions]{};
+                UserCacheResolver::KnownLocation locations[TotalFunctions]{};
                 locations[SettingsIndex] = {settings, false};
-                if (!scratchMode) { locations[StandaloneScratchIndex] = {scratch, false}; }
                 locations[InitIndex]     = {init, false};
                 locations[OverrideIndex] = {overrideAddress, false};
-                const UInt32 count       = constructorDirect ? TotalFunctions : TotalFunctions - 1;
-                if (constructorDirect) { locations[ConstructorIndex] = {constructor, false}; }
-                fast->publish(VPF::FunctionGroup::DisplayCore, locations, functionImages, count);
+                fast->publish(VPF::FunctionGroup::DisplayCore, locations, functionImages, TotalFunctions);
             }
         }
-        if (!constructorDirect) {
-            if (!resolveConstructor<Data>(input, base, plan, fast)) { return false; }
-            constructor = base + plan.patches[2].offset - Data::BlendGateInConstructor;
-        }
-
-        const auto* source =
-            scratchMode ? device.scratch : (blend ? device.blend : (shared ? device.shared : device.immediate));
-        const auto* patchedLinks = shared || blend ? Data::SharedInitLinks : Data::ImmediateInitLinks;
+        const auto* source = device.shared;
+        const auto* patchedLinks = Data::SharedInitLinks;
         memcpy(plan.original[0], Data::Original0, sizeof(Data::Original0));
         memcpy(plan.patched[0], source[0].patched, sizeof(Data::Original0));
         for (UInt32 k = 0; k < 3; ++k) {
@@ -450,31 +336,15 @@ namespace UserSurfaceSyncResolver
         {
             return false;
         }
-        memcpy(plan.original[2], Data::BlendGateOriginal, sizeof(Data::BlendGateOriginal));
-        memcpy(plan.patched[2], Data::BlendGatePatched, sizeof(Data::BlendGatePatched));
-        const UInt64 addresses[] = {init, overrideAddress, constructor + Data::BlendGateInConstructor};
-        for (UInt32 i = 0; i < 3; ++i) {
-            const auto length =
-                i == 0 ? sizeof(Data::Original0) : (i == 1 ? sizeof(Data::Original1) : sizeof(Data::BlendGateOriginal));
+        const UInt64 addresses[] = {init, overrideAddress};
+        const UInt32 lengths[] = {sizeof(Data::Original0), sizeof(Data::Original1)};
+        for (UInt32 i = 0; i < 2; ++i) {
+            const auto length = lengths[i];
             if (!input.cache.contains(addresses[i], length)) { return false; }
             plan.patches[i] = {addresses[i] - base, plan.original[i], plan.patched[i], static_cast<UInt32>(length)};
         }
         plan.reads = input.reads;
         return true;
-    }
-
-    inline bool resolve(Input& input, UInt64 base, const DevicePatchSet& device, bool shared, bool blend, Plan& plan,
-                        bool scratchMode = false, VPF::FastResolution* fast = nullptr)
-    {
-        return resolveCore<UserPatchProfiles::Tahoe>(input, base, device, shared, blend, plan, scratchMode, fast);
-    }
-
-    inline bool resolve(Reader reader, UInt64 base, const DevicePatchSet& device, bool shared, bool blend, Plan& plan,
-                        bool scratchMode = false, VPF::FastResolution* fast = nullptr)
-    {
-        plan.input            = {reader, {}};
-        plan.input.scanBuffer = plan.scan;
-        return resolve(plan.input, base, device, shared, blend, plan, scratchMode, fast);
     }
 
     inline bool selectMetalImages(Input& input, UInt64 base, UInt32 major)
@@ -499,8 +369,7 @@ namespace UserSurfaceSyncResolver
                                                using Data = decltype(profile);
                                                DevicePatchSet device{};
                                                return Data::surfaceDevice(deviceID, device)
-                                                      && resolveCore<Data>(input, base, device, true, true, plan, true,
-                                                                           fast);
+                                                      && resolveCore<Data>(input, base, device, plan, fast);
                                            });
     }
 
@@ -518,130 +387,4 @@ namespace UserSurfaceSyncResolver
         return resolveSequoia(plan.input, base, deviceID, plan, fast);
     }
 
-    inline bool resolveSubmitProfile(Input& input, UInt64 base, UInt64& offset, const UserCacheResolver::Function& fn,
-                                     const UserCacheResolver::ImageReference* ResolverImages, bool sectionRelative,
-                                     VPF::FastResolution*                fast,
-                                     const UserCacheSectionData::Target* sectionTargets     = nullptr,
-                                     UInt32                              sectionTargetCount = 0)
-    {
-        Image image;
-        if (!imageForCache(input, base, image)) { return false; }
-        if (image.segmentCount > 8 || fn.size < 32) { return false; }
-        UserCacheResolver::ImageBounds bounds{};
-        if (!imageBounds(image, bounds)) { return false; }
-        const UserCacheResolver::ImageReference refs[1]           = {{DriverPath, sizeof(DriverPath)}};
-        UInt32                                  functionImages[1] = {0};
-        UserCacheResolver::KnownLocation        known[1]{};
-        const auto                              budget = saveBudget(input);
-        UserCacheResolver::Prefix               prefixes[2];
-        for (UInt32 variant = 0; variant < 2; ++variant) {
-            for (UInt32 i = 0; i < 32; ++i) {
-                static constexpr UInt8 jump[6]   = {0xFF, 0x25, 0, 0, 0, 0};
-                const bool             entryByte = variant && i < 15;
-                const bool relocated = i >= 15 && UserCacheResolver::skipped(i, fn.originalRefs, fn.originalCount);
-                const bool masked    = entryByte ? i >= 6 && i < 14 : relocated;
-                prefixes[variant].set(i, entryByte ? (i < 6 ? jump[i] : 0x90) : fn.original[i], masked);
-            }
-        }
-        UserCacheResolver::ScanAnchor anchor{};
-        const bool                    anchored = prefixes[0].commonAnchor(prefixes[1], anchor);
-        UInt64                        found{0};
-        const auto                    candidate = [&](UInt64 address)
-        {
-            UInt8 entry[15];
-            if (!input.read(address, entry, sizeof(entry))) { return false; }
-            const bool installed = memcmp(entry, "\xff\x25\0\0\0\0", 6) == 0 && entry[14] == 0x90;
-            if (!UserCacheResolver::matchBytes(input, address, fn.size,
-                                               [&](UInt32 i, UInt8 value)
-                                               {
-                                                   return (installed && i < sizeof(entry))
-                                                          || UserCacheResolver::skipped(i, fn.originalRefs,
-                                                                                        fn.originalCount)
-                                                          || value == fn.original[i];
-                                               }))
-            {
-                return false;
-            }
-            for (UInt32 r = 0; r < fn.originalCount; ++r) {
-                const auto& ref = fn.originalRefs[r];
-                UInt8       field[4];
-                UInt64      target{0}, expected{0};
-                if (ref.indirect || ref.image != 0 || !input.read(address + ref.offset, field, 4)
-                    || !relativeTarget(address + ref.offset, 0, field, target) || !image.contains(target, 4)
-                    || !UserCacheResolver::target(input, ref, &bounds, 1, ResolverImages, &fn, &address, 1, expected,
-                                                  sectionRelative, sectionTargets, sectionTargetCount)
-                    || target != expected)
-                {
-                    return false;
-                }
-            }
-            return true;
-        };
-        bool hot = false;
-        if (fast) {
-            fast->restart();
-            hot = fast->observeImages(input.cache.address, input.cache.size, &bounds, refs, 1)
-                  && fast->lookup(VPF::FunctionGroup::DisplaySubmit, functionImages, 1, known);
-        }
-        if (hot) {
-            if (known[0].address != 0 && !known[0].patched && image.text.contains(known[0].address, fn.size)
-                && candidate(known[0].address))
-            {
-                offset = known[0].address - base;
-                return true;
-            }
-            restoreBudget(input, budget);
-            fast->rejectHot();
-        }
-        if (!UserCacheResolver::scanFunction(
-                input, image.text, fn.size, 32,
-                [&](const UInt8* bytes) { return prefixes[0].matches(bytes) || prefixes[1].matches(bytes); }, candidate,
-                found, 0, anchored ? &anchor : nullptr))
-        {
-            return false;
-        }
-        offset = found - base;
-        if (fast) {
-            UserCacheResolver::KnownLocation located[1] = {{found, false}};
-            fast->publish(VPF::FunctionGroup::DisplaySubmit, located, functionImages, 1);
-        }
-        return true;
-    }
-
-    inline bool resolveSubmitForOS(Input& input, UInt64 base, UInt64& offset, UInt32 major,
-                                   VPF::FastResolution* fast = nullptr)
-    {
-        return UserPatchProfiles::dispatch(major,
-                                           [&](auto profile)
-                                           {
-                                               using Data = decltype(profile);
-                                               return resolveSubmitProfile(
-                                                   input, base, offset, Data::SubmitFunction, Data::SubmitImages, true,
-                                                   fast, Data::SubmitTargets, Data::SubmitTargetCount);
-                                           });
-    }
-
-    inline bool resolveSubmit(Input& input, UInt64 base, UInt64& offset, bool tahoe,
-                              VPF::FastResolution* fast = nullptr)
-    {
-        return resolveSubmitForOS(input, base, offset, tahoe ? 25 : 24, fast);
-    }
-
-    inline bool resolveSubmit(Reader reader, UInt64 base, UInt64& offset, bool tahoe,
-                              VPF::FastResolution* fast = nullptr)
-    {
-        Input input{reader, {}};
-        return resolveSubmit(input, base, offset, tahoe, fast);
-    }
-
-    inline bool resolveSequoiaSubmit(Reader reader, UInt64 base, UInt64& offset)
-    {
-        return resolveSubmit(reader, base, offset, false);
-    }
-
-    inline bool resolveTahoeSubmit(Reader reader, UInt64 base, UInt64& offset)
-    {
-        return resolveSubmit(reader, base, offset, true);
-    }
-
-}    // namespace UserSurfaceSyncResolver
+} // namespace UserSurfaceSyncResolver

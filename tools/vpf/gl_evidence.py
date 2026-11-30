@@ -55,10 +55,6 @@ def _feature_major(feature: dict) -> int:
     return int(feature['os'][0].replace('Darwin', ''))
 
 
-def _ref_name(feature: dict) -> str:
-    return 'Hw' if feature['feature'] == 'OpenGLHwInfo' else 'Dual'
-
-
 def load_fixture_profiles() -> dict[int, dict]:
     document = json.loads(OPENGL_FIXTURE.read_text())
     return {profile['major']: profile for profile in document['profiles']}
@@ -78,13 +74,12 @@ def build_fixture_evidence() -> list[dict]:
         profile = profiles[major]
         site = feature['sites'][0]
         kind = site['functionIndex']
-        name = _ref_name(feature)
         page = bytes.fromhex(profile['pages'][kind]['bytes'])
         original = site['original']
         patched = site['replacement']
         start = site['instructionOffset']
-        original_refs = refs[f'Original{name}Refs{major}']
-        patched_refs = refs[f'Patched{name}Refs{major}']
+        original_refs = refs[f'OriginalHwRefs{major}']
+        patched_refs = refs[f'PatchedHwRefs{major}']
         result.append(
             {
                 'major': major,
@@ -108,8 +103,8 @@ def build_fixture_evidence() -> list[dict]:
             }
         )
     result.sort(key=lambda item: (item['major'], item['deviceID'], item['kind']))
-    if len(result) != 36 or len({(item['major'], item['deviceID'], item['kind']) for item in result}) != 36:
-        raise EvidenceError('生产 GL 证据表必须覆盖 3 个 Darwin × 6 个设备 × 2 个功能')
+    if len(result) != 18 or len({(item['major'], item['deviceID'], item['kind']) for item in result}) != 18:
+        raise EvidenceError('生产 GL 证据表必须覆盖 3 个 Darwin × 6 个设备')
     return result
 
 
@@ -160,7 +155,7 @@ def emit_cpp(evidence: list[dict]) -> str:
     lines += [
         '};',
         'inline constexpr UInt32 EvidenceCount = sizeof(Evidence) / sizeof(Evidence[0]);',
-        'static_assert(EvidenceCount == 36);',
+        'static_assert(EvidenceCount == 18);',
         '',
         'constexpr const PageEvidence* find(const UInt32 major, const UInt32 deviceID, const UInt32 kind)',
         '{',
@@ -301,16 +296,9 @@ def masked_positions(data: bytes, pattern: bytes, mask: list[bool]) -> list[int]
 
 def _fixture_block(profile: dict, kind: int) -> tuple[bytes, int, int, int]:
     page = bytes.fromhex(profile['pages'][kind]['bytes'])
-    if kind == 0:
-        block_offset = profile['hw']['tailOffset']
-        size = 256
-        start = 0x128
-        page_file_offset = profile['hw']['address'] + 0x128 - block_offset
-    else:
-        block_offset = profile['dual']['offset']
-        size = 142
-        start = 0
-        page_file_offset = profile['dual']['address'] - block_offset
+    block_offset = profile['hw']['tailOffset'] - (0x128 - 0x10f)
+    size = 0x228 - 0x10f
+    page_file_offset = profile['hw']['address'] + 0x10f - block_offset
     return page[block_offset:block_offset + size], page, block_offset, page_file_offset
 
 
@@ -318,8 +306,7 @@ def _fixture_refs(kind: int, major: int, patched: bool) -> list[dict]:
     import display_data
 
     refs = display_data.reference_arrays(OPENGL_HEADER)
-    name = 'Hw' if kind == 0 else 'Dual'
-    return refs[f'{"Patched" if patched else "Original"}{name}Refs{major}']
+    return refs[f'{"Patched" if patched else "Original"}HwRefs{major}']
 
 
 def _ref_layout(refs: list[dict], start: int, size: int) -> list[bool]:
@@ -388,11 +375,11 @@ def inspect_system_root(root: Path, darwin: int | None = None) -> dict:
         ],
     }
     all_blocks = True
-    for kind, feature in ((0, 'OpenGLHwInfo'), (1, 'OpenGLDualQuad')):
+    for kind, feature in ((0, 'OpenGLHwInfo'),):
         block, page, block_offset, page_file_offset = _fixture_block(profile, kind)
         original_refs = _fixture_refs(kind, major, False)
         patched_refs = _fixture_refs(kind, major, True)
-        mask = _ref_layout(original_refs, 0x128 if kind == 0 else 0, len(block))
+        mask = _ref_layout(original_refs, 0x10f, len(block))
         positions = masked_positions(data, block, mask)
         entry = {'feature': feature, 'major': major, 'kind': kind, 'blockSize': len(block),
                  'blockOffsetInPage': block_offset, 'pageFileOffset': page_file_offset,
@@ -402,7 +389,7 @@ def inspect_system_root(root: Path, darwin: int | None = None) -> dict:
             pos = positions[0]
             page_base = pos & ~4095
             page_bytes = data[page_base:page_base + 4096]
-            start = 0x128 if kind == 0 else 0
+            start = 0x10f
             refs = []
             for ref in original_refs:
                 relative = ref['offset'] - start

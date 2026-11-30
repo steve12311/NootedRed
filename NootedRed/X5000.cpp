@@ -63,6 +63,56 @@ static const UInt8 kCreateAccelChannelsPatched10_14[]  = {0x8D, 0x04, 0x09, 0x8D
 
 static X5000 moduleInstance;
 
+namespace
+{
+    mach_vm_address_t orgGetHardwareInfo{0};
+    UInt32 rbPlusReported{0};
+
+    IOReturn getHardwareInfoForRBPlus(void* self, UInt8* output)
+    {
+        using GetHardwareInfo = IOReturn (*)(void*, UInt8*);
+        const auto result = reinterpret_cast<GetHardwareInfo>(orgGetHardwareInfo)(self, output);
+        if (result != kIOReturnSuccess || !output) { return result; }
+
+        UInt16 pciID;
+        UInt64 revision;
+        UInt32 shaderEngines, shaderArrays;
+        memcpy(&pciID, output, sizeof(pciID));
+        memcpy(&revision, output + 8, sizeof(revision));
+        memcpy(&shaderEngines, output + 0x88, sizeof(shaderEngines));
+        memcpy(&shaderArrays, output + 0x90, sizeof(shaderArrays));
+        if (pciID != NRed::singleton().getDeviceID() || (revision != 1 && revision != 2)
+            || shaderEngines != 1 || shaderArrays != 1) {
+            return result;
+        }
+
+        // 改写用户态 ABI 的修订值，保留内核硬件分类。
+        const UInt64 candidate = 0x27;
+        memcpy(output + 8, &candidate, sizeof(candidate));
+        if (__atomic_exchange_n(&rbPlusReported, 1U, __ATOMIC_RELAXED) == 0) {
+            NRed::singleton().setProp32("NRedRBPlusABIOriginal", static_cast<UInt32>(revision));
+            NRed::singleton().setProp32("NRedRBPlusABIRevision", static_cast<UInt32>(candidate));
+        }
+        return result;
+    }
+
+    void installNativeRBPlusBlend(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
+    {
+        if (!checkKernelArgument("-NRedDisplayFix")) { return; }
+        const auto major = currentKernelVersion().major();
+        if (major < 23 || major > 25) { return; }
+        KernelPatcher::RouteRequest request{
+            "__ZN29AMDRadeonX5000_AMDAccelDevice15getHardwareInfoEP24_sAMD_GET_HW_INFO_VALUES",
+            getHardwareInfoForRBPlus, orgGetHardwareInfo};
+        if (!patcher.routeMultipleLong(id, &request, 1, slide, size)) {
+            patcher.clearError();
+            NRed::singleton().setProp32("NRedRBPlusABIState", 2);
+            return;
+        }
+        NRed::singleton().setProp32("NRedRBPlusABIState", 4);
+    }
+}
+
 X5000& X5000::singleton() { return moduleInstance; }
 
 X5000::X5000()
@@ -149,6 +199,7 @@ void X5000::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_a
     NRed::singleton().hwLateInit();
     KernelDisplayEvidence::captureKext(KernelDisplayEvidence::Kext::X5000, slide, size);
     KernelDisplayEvidence::publish();
+    installNativeRBPlusBlend(patcher, id, slide, size);
 
     UInt32*           orgChannelTypes;
     mach_vm_address_t orgStartHWEngines;

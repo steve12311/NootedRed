@@ -19,11 +19,6 @@ GROUPS = {
     'AppleGVASelection': 'vcn-applegva',
     'FairPlayNativeDecodeSubset': 'vcn-applegva',
     'DisplaySRD': 'metal-display',
-    'DisplayLegacyBlend': 'metal-display',
-    'DisplayComputeScratch': 'metal-display',
-    'DisplayPipelineConstructor': 'metal-display',
-    'DisplaySubmit': 'metal-display',
-    'DisplaySubmitGuard': 'submit-guard',
     'Vcn2HEVCMain10': 'vcn-main10',
 }
 

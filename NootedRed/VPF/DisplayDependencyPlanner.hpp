@@ -17,18 +17,9 @@ namespace VPF
         bool         installable;
     };
 
-    // Metal 组由 SRD/LegacyBlend/Pipeline/Scratch/Submit 细分，SubmitGuard 独立成组。
     inline constexpr DisplayGroupSpec DefaultDisplayGroups[] = {
         {DisplayGroup::GLHwInfo, "GL_HwInfo", featureBit(FeatureId::DisplayOpenGLHwInfo), 0, 0, true},
-        {DisplayGroup::GLDualQuad, "GL_DualQuad", featureBit(FeatureId::DisplayOpenGLDualQuad), 0, 0, true},
-        {DisplayGroup::MetalRenderCore, "Metal_RenderCore",
-         featureBit(FeatureId::DisplaySRD) | featureBit(FeatureId::DisplayLegacyBlend)
-             | featureBit(FeatureId::DisplayPipelineConstructor),
-         0, displayGroupBit(DisplayGroup::MetalSubmitSafety), true},
-        {DisplayGroup::MetalScratch, "Metal_Scratch", featureBit(FeatureId::DisplayComputeScratch),
-         displayGroupBit(DisplayGroup::MetalRenderCore), 0, true},
-        {DisplayGroup::MetalSubmitSafety, "Metal_SubmitSafety",
-         featureBit(FeatureId::DisplaySubmitGuard) | featureBit(FeatureId::DisplaySubmit), 0, 0, true},
+        {DisplayGroup::MetalRenderCore, "Metal_RenderCore", featureBit(FeatureId::DisplaySRD), 0, 0, true},
         {DisplayGroup::KernelGFX9, "Kernel_GFX9", featureBit(FeatureId::KernelGFX9Capabilities), 0, 0, true},
         {DisplayGroup::KernelScanout, "Kernel_Scanout",
          featureBit(FeatureId::KernelDCNScanout) | featureBit(FeatureId::KernelFramebuffer), 0, 0, true},
@@ -92,11 +83,10 @@ namespace VPF
     constexpr UInt32 requestedGroupsForDisplayFix(const bool displayFix, const UInt32 major)
     {
         if (!displayFix) { return 0; }
-        UInt32 groups = displayGroupBit(DisplayGroup::GLHwInfo) | displayGroupBit(DisplayGroup::GLDualQuad)
+        UInt32 groups = displayGroupBit(DisplayGroup::GLHwInfo)
                         | displayGroupBit(DisplayGroup::KernelGFX9) | displayGroupBit(DisplayGroup::KernelScanout);
         if (major >= 23 && major <= 25) {
-            groups |= displayGroupBit(DisplayGroup::MetalRenderCore) | displayGroupBit(DisplayGroup::MetalScratch)
-                      | displayGroupBit(DisplayGroup::MetalSubmitSafety);
+            groups |= displayGroupBit(DisplayGroup::MetalRenderCore);
         }
         return groups;
     }
@@ -148,7 +138,7 @@ namespace VPF
             return 7;
         }
 
-        // 组闭包：请求 Scratch 会拉入 RenderCore；环直接失败闭合。
+        // 组依赖存在环时，拒绝整个闭包。
         struct GroupClosure
         {
             const DisplayGroupSpec* groups;

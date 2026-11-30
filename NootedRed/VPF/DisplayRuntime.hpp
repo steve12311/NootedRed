@@ -5,11 +5,8 @@
 namespace VPF
 {
 
-    constexpr UInt32 MetalDisplayGroups = displayGroupBit(DisplayGroup::MetalRenderCore)
-                                          | displayGroupBit(DisplayGroup::MetalScratch)
-                                          | displayGroupBit(DisplayGroup::MetalSubmitSafety);
-    constexpr UInt32 OpenGLDisplayGroups =
-        displayGroupBit(DisplayGroup::GLHwInfo) | displayGroupBit(DisplayGroup::GLDualQuad);
+    constexpr UInt32 MetalDisplayGroups = displayGroupBit(DisplayGroup::MetalRenderCore);
+    constexpr UInt32 OpenGLDisplayGroups = displayGroupBit(DisplayGroup::GLHwInfo);
 
     inline UInt32 displayFeaturesForGroups(const UInt32 groups, const UInt32 osMask, const UInt32 deviceID)
     {

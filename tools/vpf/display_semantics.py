@@ -116,29 +116,8 @@ def load_sites() -> list[Site]:
                     installable=feature['installable'],
                 )
             )
-        elif feature['feature'] == 'MetalSubmitGuard':
-            site = feature['sites'][0]
-            result.append(
-                Site(
-                    key=feature['key'],
-                    feature=feature['feature'],
-                    domain=feature['domain'],
-                    os=tuple(feature['os']),
-                    deviceID=feature['deviceID'],
-                    group=feature['group'],
-                    evidence=feature['evidence'],
-                    size=site['size'],
-                    original=site['original'],
-                    replacement=site['replacement'],
-                    references=(),
-                    dynamic_offset=site['dynamicOffset'],
-                    dynamic_size=site['dynamicSize'],
-                    installable=feature['installable'],
-                )
-            )
     for feature in generate_manifest.build_all():
-        if feature['feature'] not in ('DisplaySRD', 'DisplayLegacyBlend', 'DisplayComputeScratch',
-                                      'DisplayPipelineConstructor', 'DisplaySubmit'):
+        if feature['feature'] != 'DisplaySRD':
             continue
         for index, patch in enumerate(feature['patches']):
             if patch['function'] is None:
@@ -191,8 +170,7 @@ def diff_runs(site: Site) -> list[dict]:
 
 
 def immediate_candidate(site: Site) -> dict | None:
-    if site.size < 8 or site.evidence in ('DescriptiveOnly', 'KernelSymbolAndABI', 'ExactStaticPayload',
-                                         'RuntimeTrampoline'):
+    if site.size < 8 or site.evidence in ('DescriptiveOnly', 'KernelSymbolAndABI', 'ExactStaticPayload'):
         return None
     runs = diff_runs(site)
     if not runs or any(run['size'] > MAX_IMMEDIATE_BYTES for run in runs):
@@ -266,7 +244,7 @@ def build_report(sites: list[Site] | None = None) -> dict:
                            for ref in site.references],
             'diffRuns': runs,
             'smallDiffRuns': sum(1 for run in runs if run['size'] <= MAX_IMMEDIATE_BYTES),
-            'staticPayload': site.size < 8 and site.evidence in ('ExactStaticPayload', 'RuntimeTrampoline'),
+            'staticPayload': site.size < 8 and site.evidence in ('ExactStaticPayload',),
             'immediateCandidate': candidate is not None,
         }
         exact = {

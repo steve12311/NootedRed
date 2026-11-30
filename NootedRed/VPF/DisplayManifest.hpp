@@ -19,31 +19,21 @@ namespace VPF
     enum class DisplayFeature : UInt16
     {
         OpenGLHwInfo,
-        OpenGLDualQuad,
         MetalSrdShared,
-        MetalLegacyBlend,
-        MetalComputeScratch,
-        MetalPipelineConstructor,
-        MetalSubmit,
-        MetalSubmitGuard,
         KernelGFX9Capabilities,
         KernelDCNScanout,
         KernelFramebuffer,
     };
 
-    // 安装和回滚的组边界；SubmitGuard 不并入普通渲染核心组。
     enum class DisplayGroup : UInt8
     {
         GLHwInfo,
-        GLDualQuad,
         MetalRenderCore,
-        MetalScratch,
-        MetalSubmitSafety,
         KernelGFX9,
         KernelScanout,
     };
 
-    constexpr UInt32 DisplayGroupCount = 7;
+    constexpr UInt32 DisplayGroupCount = 4;
 
     constexpr UInt32 displayGroupBit(const DisplayGroup group) { return 1U << static_cast<UInt32>(group); }
 
@@ -57,7 +47,6 @@ namespace VPF
         FullFunctionWithRefs,
         FullFunctionWithScopedSections,
         ExactStaticPayload,
-        RuntimeTrampoline,
         KernelSymbolAndABI,
         DescriptiveOnly,
     };
@@ -88,19 +77,15 @@ namespace VPF
         UInt32                     conflictGroupMask;
         UInt32                     maxSites;
         UInt32                     maxPatchedBytes;
-        bool                       pageLocalFallback;    // OpenGL：整页快速路径失败后允许页内完整块
+        bool                       pageLocalFallback;    // OpenGL：支持参考位置以外的完整页内块
         bool                       installable;          // 是否可由用户态计划器纳入安装
         const char*                imagePath;
         const char*                source;
         const char*                cacheUUID;
         const PatchSite*           sharedSites;    // Metal 共享缓存站点
         UInt32                     sharedSiteCount;
-        const DisplaySiteTemplate* pageSites;    // OpenGL/SubmitGuard 站点
+        const DisplaySiteTemplate* pageSites;    // OpenGL 站点
         UInt32                     pageSiteCount;
-        const UInt8*               trampoline;    // SubmitGuard 载荷模板
-        UInt32                     trampolineSize;
-        UInt32                     trampolineDynamicOffset;
-        UInt32                     trampolineDynamicSize;
     };
 
     constexpr UInt32 displayOsMask(const UInt32 major)
@@ -157,9 +142,7 @@ namespace VPF
                            || manifest.evidence == DisplayEvidence::FullPageLocalBlock);
             case DisplayDomain::MetalSharedCache:
                 return manifest.sharedFeature != FeatureId::Count
-                       && (manifest.sharedSites != nullptr || manifest.feature == DisplayFeature::MetalComputeScratch
-                           || manifest.feature == DisplayFeature::MetalSubmit
-                           || manifest.feature == DisplayFeature::MetalSubmitGuard);
+                       && manifest.sharedSites != nullptr;
             case DisplayDomain::KernelGraphics:
             case DisplayDomain::KernelFramebuffer:
                 return manifest.sharedSites == nullptr && manifest.pageSites == nullptr

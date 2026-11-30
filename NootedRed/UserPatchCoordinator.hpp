@@ -84,15 +84,18 @@ namespace UserPatchCoordinator
 
     // 完整保存全部站点，包括原地核验区域；超出边界或分配失败时保持 Pending。
     template<typename Plan>
-    inline void settlePatched(Participant& participant, const Plan& plan)
+    inline void settlePatched(Participant& participant, const Plan& plan, const Plan* additional = nullptr)
     {
         releaseProof(participant.proof);
         participant      = {};
-        const auto count = plan.siteCount();
+        const auto primaryCount = plan.siteCount();
+        const auto count = primaryCount + (additional ? additional->siteCount() : 0);
+        const auto siteAt = [&](const UInt32 i) -> const auto&
+        { return i < primaryCount ? plan.site(i) : additional->site(i - primaryCount); };
         if (count == 0 || count > MaxProofSites) { return; }
         bool differs = false;
         for (UInt32 i = 0; i < count; ++i) {
-            const auto& site = plan.site(i);
+            const auto& site = siteAt(i);
             if (!site.original || !site.replacement || site.address == 0 || site.size == 0 || site.size > MaxProofBytes
                 || site.address >= UserSharedCache::UserLimit || site.size > UserSharedCache::UserLimit - site.address)
             {
@@ -105,7 +108,7 @@ namespace UserPatchCoordinator
         if (!proof) { return; }
         proof->siteCount = count;
         for (UInt32 i = 0; i < count; ++i) {
-            const auto& site        = plan.site(i);
+            const auto& site        = siteAt(i);
             proof->sites[i].address = site.address;
             proof->sites[i].size    = site.size;
             memcpy(proof->sites[i].bytes, site.replacement, site.size);

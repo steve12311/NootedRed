@@ -37,8 +37,7 @@ class ManifestTests(unittest.TestCase):
         self.assertGreater(len(self.features), 0)
         self.assertEqual(
             {feature['feature'] for feature in self.features},
-            {'Vcn2Decode', 'DisplaySRD', 'DisplayLegacyBlend', 'DisplayComputeScratch',
-             'DisplayPipelineConstructor', 'DisplaySubmit'},
+            {'Vcn2Decode', 'DisplaySRD'},
         )
         for feature in self.features:
             generate_manifest.validate(feature)

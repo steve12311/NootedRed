@@ -17,7 +17,7 @@ namespace UserPhaseTiming
         SkipCheck,            // ricerca della mappa completata + verifica delle proof
         Display,              // callback display intero
         DisplayResolve,       // ricerca Submit + Metal (con cache FVRC)
-        DisplayPrepare,       // adattamento, lettura e verifica dei siti, SubmitGuard
+        DisplayPrepare,       // adattamento, lettura e verifica dei siti
         DisplayWrite,         // commit: COW, permessi, scrittura, rilettura, ripristino RX
         Video,                // callback video intero
         VideoResolve,         // ricerca video (con cache FVRC)

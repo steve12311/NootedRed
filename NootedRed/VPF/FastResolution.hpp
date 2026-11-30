@@ -11,7 +11,6 @@ namespace VPF
     // 由调用方在每个功能组开始时重置；所有证据只对当前 map 的本次调用有效。
     struct FastResolution
     {
-        const UInt8* uuid;
         UInt32       darwinMajor;
         UInt32       profileId;
         UInt32       flags;
@@ -32,21 +31,19 @@ namespace VPF
         bool             hot;
         bool             enabled;
 
-        void begin(const UInt8* cacheUUID, const UInt32 major, const UInt32 profile, const UInt32 policyFlags,
+        void begin(const UInt32 major, const UInt32 profile, const UInt32 policyFlags,
                    const MappingProbe mappingProbe, void* mappingContext)
         {
-            uuid         = cacheUUID;
             darwinMajor  = major;
             profileId    = profile;
             flags        = policyFlags;
             probe        = mappingProbe;
             probeContext = mappingContext;
-            enabled =
-                ResolutionDiagnostics::enabled() && resolutionCache.ready != 0 && uuid != nullptr && probe != nullptr;
+            enabled      = ResolutionDiagnostics::enabled() && resolutionCache.ready != 0 && probe != nullptr;
             restart();
         }
 
-        // 同一调用内切换功能组时保留 uuid/profile/探针，只清除当前映像证据。
+        // 同一调用内切换功能组时保留策略和映射探针，只清除当前映像证据。
         void restart()
         {
             cacheBase = cacheSize = 0;
@@ -107,7 +104,6 @@ namespace VPF
         ResolutionKey key(const FunctionGroup group) const
         {
             ResolutionKey value{};
-            memcpy(value.uuid, uuid, sizeof(value.uuid));
             value.darwinMajor      = darwinMajor;
             value.arch             = ResolutionArchX86_64h;
             value.manifestRevision = ResolutionVerifierRevision;

@@ -151,9 +151,9 @@ INIT
 
 static void reset(unsigned os=25,unsigned id=0x1638){
  if(Actual::reportCall)thread_call_free(Actual::reportCall);
- Actual::reportCall=nullptr;Actual::device=nullptr;Actual::manifests[0]=Actual::manifests[1]=nullptr;
+ Actual::reportCall=nullptr;Actual::device=nullptr;Actual::manifests[0]=nullptr;
  Actual::appliedMask=Actual::dynamicMask=Actual::errorMask=Actual::planMask=Actual::evidenceMask=0;
- Actual::groupStates[0]=Actual::groupStates[1]=0;Actual::originalVerify=0;Actual::verifyMask=0;registrations=0;
+ Actual::groupStates[0]=0;Actual::originalVerify=0;Actual::verifyMask=0;registrations=0;
  properties.clear();failedWrites.clear();onEnable=nullptr;pending=locked=inHook=false;
  flag=allocateOK=true;major=os;pci=id;allocated=freed=writeAccess=queued=validCalls=0;
  validValue=rangeResult=1;taintValue=nxValue=0;vnodeName="AMDRadeonX5000GLDriver";names=putnames=0;
@@ -167,8 +167,8 @@ static void start(KernelPatcher& patcher){
 }
 static void init(){KernelPatcher patcher;start(patcher);assert(registrations==1);
  assert(patcher.routes==3&&properties.at("NRedOpenGLBackends")==3);
- assert(!pending&&queued==0&&properties.at("NRedOpenGLRevision")==7&&properties.at("NRedOpenGLPageLocal")==1);
- assert(properties.at("NRedOpenGLVPFRevision")==1&&properties.at("NRedOpenGLVPFManifestMask")==3);
+ assert(!pending&&queued==0&&properties.at("NRedOpenGLRevision")==8&&properties.at("NRedOpenGLPageLocal")==1);
+ assert(properties.at("NRedOpenGLVPFRevision")==1&&properties.at("NRedOpenGLVPFManifestMask")==1);
  assert(!properties.contains("NRedOpenGLDynamicPending"));
  auto routes=patcher.routes;UserOpenGL::processKext(patcher,77,0x100000,0x200000);assert(patcher.routes==routes);}
 static void page(void* data,bool validPointer=true){
@@ -183,15 +183,15 @@ static void range(void* data,uint64_t size){
 }
 int main(){
  unsigned cases=0;
- for(auto& d:UserOpenGLData::Devices)for(unsigned index=0;index<2;index++){
+ for(auto& d:UserOpenGLData::Devices)for(unsigned index=0;index<1;index++){
   auto& p=d.pages[index];std::array<uint8_t,4096> bytes,expected;
   const auto setup=[&]{reset(d.major,d.deviceID);init();memcpy(bytes.data(),p.original,4096);expected=bytes;
    expectedOffset=d.patches[index].offset-p.offset;memcpy(expected.data()+p.offset,p.patched,p.size);};
   setup();page(bytes.data());assert(bytes==expected&&writeAccess==2&&names==putnames&&Actual::appliedMask==(1U<<index));
-  assert(!properties.contains("NRedOpenGLSEApplied"));flush();
-  assert(properties.at(index?"NRedOpenGLDualQuadApplied":"NRedOpenGLSEApplied")==1);
-  assert(properties.at("NRedOpenGLVPFPlanVerified")==0);assert(Actual::evidenceMask==(1U<<index));
-  assert(properties.at(index?"NRedOpenGLDualQuadGroupState":"NRedOpenGLHwInfoGroupState")
+  assert(!properties.contains("NRedOpenGLTopologyApplied"));flush();
+  assert(properties.at("NRedOpenGLTopologyApplied")==1);
+  assert(properties.at("NRedOpenGLVPFPlanVerified")==1);assert(Actual::evidenceMask==(1U<<index));
+  assert(properties.at("NRedOpenGLHwInfoGroupState")
          ==unsigned(VPF::DisplayGroupState::Installed));
   // 解压页入会复用已缓存的补丁页；文件系统仍必须校验原始字节，且不能改写执行页。
   verifyExpected=p.original;auto execution=bytes;
@@ -261,21 +261,21 @@ int main(){
    range(invalid==3?nullptr:bytes.data(),invalid==4?4095:4096);assert(bytes==old&&writeAccess==0);cases++;
   }
  }
- // 两个动态块放在同一页，检查页内定位、相对重建及两项诊断。
+ // 在新页内位置检查拓扑块定位、相对重建与诊断。
  for(auto& d:UserOpenGLData::Devices){
   reset(d.major,d.deviceID);init();expectedOffset=0x40000;
   std::array<uint8_t,4096> bytes;bytes.fill(0xcc);
-  const unsigned positions[]={300,2000};
-  for(unsigned k=0;k<2;k++){
+  const unsigned positions[]={300};
+  for(unsigned k=0;k<1;k++){
    const auto& p=d.patches[k];const auto& f=d.resolver->functions[k];auto start=d.resolver->locations[k].offset;
    memcpy(bytes.data()+positions[k],p.original,p.size);
    for(unsigned r=0;r<f.originalCount;r++)assert(UserSharedCache::setRelative(bytes.data()+positions[k],f.originalRefs[r].offset-start,
         expectedOffset+positions[k],f.originalRefs[r].rva));
   }
   auto original=bytes;page(bytes.data());flush();
-  assert(Actual::appliedMask==3&&Actual::dynamicMask==3&&properties.at("NRedOpenGLDynamicApplied")==1&&writeAccess==4);
-  assert(Actual::planMask==3&&Actual::evidenceMask==3&&properties.at("NRedOpenGLVPFPlanVerified")==1);
-  assert(properties.at("NRedOpenGLVPFEvidenceMask")==3);
+  assert(Actual::appliedMask==1&&Actual::dynamicMask==1&&properties.at("NRedOpenGLDynamicApplied")==1&&writeAccess==2);
+  assert(Actual::planMask==1&&Actual::evidenceMask==1&&properties.at("NRedOpenGLVPFPlanVerified")==1);
+  assert(properties.at("NRedOpenGLVPFEvidenceMask")==1);
   verifyExpected=original.data();auto execution=bytes;
   assert(verify(bytes.data(),bytes.size(),0,expectedOffset)==0&&bytes==execution);cases++;
   // 一个较大校验块同时包含已缓存补丁页与新解压的原始页。
@@ -283,9 +283,9 @@ int main(){
   memcpy(mixed.data(),bytes.data(),4096);unmodified=mixed;
   memcpy(unmodified.data(),original.data(),4096);verifyExpected=unmodified.data();
   assert(verify(mixed.data(),mixed.size(),0,expectedOffset)==0&&memcmp(mixed.data(),bytes.data(),4096)==0);cases++;
-  for(unsigned i=0;i<4096;i++)if(!(i>=300&&i<556)&&!(i>=2000&&i<2142))assert(bytes[i]==original[i]);cases++;
+  for(unsigned i=0;i<4096;i++)if(!(i>=positions[0]&&i<positions[0]+d.patches[0].size))assert(bytes[i]==original[i]);cases++;
   // 重复校验不写入、不重复排队；另一个 CPU 已写入的页面也能识别。
-  auto before=queued;page(bytes.data());assert(writeAccess==4&&queued==before);cases++;
+  auto before=queued;page(bytes.data());assert(writeAccess==2&&queued==before);cases++;
  }
  for(unsigned bits=0;bits<4;bits++){
   reset();KernelPatcher p;p.pageOK=bits&1;p.rangeOK=bits&2;start(p);

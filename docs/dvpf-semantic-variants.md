@@ -6,12 +6,9 @@
 ## 结论
 
 - 当前生成数据显示 **69 个站点**（36 个 OpenGL 页块、30 个 Metal SRD/Blend/Scratch 站点、
-  3 个 SubmitGuard 入口）。
 - 69 个站点全部通过“完整原始/替换字节 + 显式引用范围 + 动态字段边界”校验。
 - 6 个 Darwin 24 `DisplaySRD` 站点带有全部差异段均不超过 8 字节的立即数字段，列为
   **人工复核候选**；`emittedManifests` 恒为 0。
-- 没有站点使用通配 mask、短签名或截断字节；报告对 2 字节 LegacyBlend/PipelineConstructor/
-  SubmitGuard 精确载荷单独标记为静态载荷，而不是把它当作可扫描短签名。
 
 ## 规则
 

@@ -83,7 +83,7 @@ tempi e ciclo del VCN dopo gli aggiornamenti di macOS; costano qualche contatore
 **Obiettivo:** sapere con precisione dove vanno i ~26 ms prima di ottimizzare la scrittura.
 
 - In `UserPatchCoordinator::coordinate` e nei due `patchSharedRegion` misurare con `mach_absolute_time()`:
-  lettura header, ricerca (Submit, Metal, video), preparazione della transazione, scrittura, ripristino permessi.
+  lettura header, ricerca (Metal, video), preparazione della transazione, scrittura, ripristino permessi.
 - Accumulare in contatori atomici (somma e massimo per fase, numero di campioni) e pubblicare in `ioreg`
   solo ogni 256 campioni, come già fanno `NRedFVRCHotTotal` e il filtro, per non tenere il lock del registro.
 - Proprietà proposte: `NRedPhaseResolveUs`, `NRedPhasePrepareUs`, `NRedPhaseWriteUs`, `NRedPhaseSamples`.
@@ -172,7 +172,6 @@ programma vuoto patchato da ~31 a circa 20 ms.
 
 ## Fase 2 — Ricordare le cache rifiutate
 
-`NRedImmediateSyncDynamicRejected=1` e `NRedSubmitGuardDynamicRejected=1` indicano che alcuni processi
 vengono scansionati e poi rifiutati.
 
 1. **Prima capire chi è:** pubblicare (solo in debug) PID e UUID della cache dell'ultimo rifiuto
@@ -197,7 +196,6 @@ vengono scansionati e poi rifiutati.
   `-NRedRejectTrace` (tolto dai boot-args dopo la diagnosi) registra pid, nome, base e UUID dei primi 32 rifiuti;
   le righe vanno lette con `dmesg` (non arrivano a `log show`) e il buffer si riempie in fretta.
 - Test: `tools/test_rejected_caches.py` (conferma, accettazione, ricontrollo, evizione, concorrenza con TSan).
-- **Misurato:** scansioni a vuoto per avvio da 9 a 2 (display/SubmitGuard) e da 4 a 2 (video); 7 + 2 salti nel primo
   minuto. Beneficio piccolo (~0,05–0,2 s di CPU all'avvio, stimato), nessun effetto sull'apertura delle app;
   utile soprattutto se un dext va in crash e viene riavviato in loop.
 
@@ -303,5 +301,4 @@ nei log, nessuna modifica necessaria.
 - **Allargare il filtro processi** ai servizi in `/System/Library/...`: guadagno potenzialmente grande,
   ma richiede di valutare dipendenze da framework privati. Dopo la fase 0 il guadagno è ~1 ms per processo saltato,
   non ~10: poco interesse. Nella PR #11 steve12311 ha anzi ristretto il filtro a 81 percorsi esatti.
-- **OpenGL:** controllare `NRedOpenGLDualQuadApplied` dopo aver aperto un'app OpenGL; è una verifica,
   non un miglioramento.

@@ -9,11 +9,6 @@ namespace VPF
     enum class FeatureId : UInt32
     {
         DisplaySRD,
-        DisplayLegacyBlend,
-        DisplayComputeScratch,
-        DisplaySubmitGuard,
-        DisplayPipelineConstructor,
-        DisplaySubmit,
         Vcn2Decode,
         Vcn2Encode,
         AppleGVASelection,
@@ -21,7 +16,6 @@ namespace VPF
         Vcn2HEVCMain10,
         // DVPF 显示功能组；不改变上面视频功能的序号。
         DisplayOpenGLHwInfo,
-        DisplayOpenGLDualQuad,
         KernelGFX9Capabilities,
         KernelDCNScanout,
         KernelFramebuffer,
@@ -95,7 +89,7 @@ namespace VPF
         return result;
     }
 
-    // 没有完整函数证据的静态表（例如 SRD / LegacyBlend）只记录补丁位置。
+    // 没有完整函数证据的静态表（例如 SRD）只记录补丁位置。
     template<typename Patch, size_t N>
     constexpr SiteArray<Patch, N> makeSites(const Patch (&patches)[N])
     {
@@ -118,7 +112,7 @@ namespace VPF
         {
             return false;
         }
-        // Scratch/Submit 只有函数证据、没有静态补丁表；其余功能组的站点不能多于位置表。
+        // 完整函数模式下，补丁站点数量受位置表限制。
         if (view.locations != nullptr && view.sites != nullptr && view.siteCount > view.locationCount) { return false; }
         return true;
     }

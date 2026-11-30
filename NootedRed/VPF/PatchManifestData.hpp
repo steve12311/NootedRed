@@ -5,7 +5,6 @@
 #include <UserSequoiaVideoData.hpp>
 #include <UserSonomaVideoData.hpp>
 #include <UserSurfaceSyncData.hpp>
-#include <UserSurfaceConstructorData.hpp>
 #include <UserSequoiaSurfaceData.hpp>
 #include <UserSonomaSurfaceData.hpp>
 
@@ -38,11 +37,7 @@ inline constexpr auto Sites_DisplaySRD_Darwin24_15DD = makeSites(UserSequoiaSurf
 inline constexpr auto Sites_DisplaySRD_Darwin24_15E7 = makeSites(UserSequoiaSurfaceData::Patches15E7, UserSequoiaSurfaceData::ResolverLocations);
 inline constexpr auto Sites_DisplaySRD_Darwin24_1636 = makeSites(UserSequoiaSurfaceData::Patches1636, UserSequoiaSurfaceData::ResolverLocations);
 inline constexpr auto Sites_DisplaySRD_Darwin24_164C = makeSites(UserSequoiaSurfaceData::Patches164C, UserSequoiaSurfaceData::ResolverLocations);
-inline constexpr SiteArray<PatchSite, 1> Sites_DisplayPipelineConstructor_Darwin23 = {{makeSites(UserSonomaSurfaceData::Patches1638, UserSonomaSurfaceData::ResolverLocations).sites[2]}};
-inline constexpr UserCacheResolver::Location Locations_Sites_DisplayPipelineConstructor_Darwin23[] = {UserSonomaSurfaceData::ResolverLocations[2]};
-inline constexpr auto Sites_DisplayPipelineConstructor_Darwin24_25 = makeSites(UserSurfaceConstructorData::Patches, UserSurfaceConstructorData::ResolverLocations);
 inline constexpr auto Sites_DisplaySRD_Darwin25 = makeSites(UserSurfaceSyncData::SrdSharedPatches);
-inline constexpr auto Sites_DisplayLegacyBlend_Darwin25 = makeSites(UserSurfaceSyncData::LegacyBlendPatches);
 
 inline constexpr FeatureManifest Features[] = {
     {FeatureId::Vcn2Decode, OsDarwin23, 0x15E7, EvidenceKind::RelocationAwareFullFunction,
@@ -82,64 +77,43 @@ inline constexpr FeatureManifest Features[] = {
      {UserVideoDecodeData::ResolverImages, 3, UserVideoDecodeData::ResolverFunctions, 19, UserVideoDecodeData::ResolverLocations, 23, Sites_Vcn2Decode_Darwin25_164C.sites, 23},
      "UserVideoDecodeData.hpp", "21FB8708FC8E3765BE8C65D612CDF049"},
     {FeatureId::DisplaySRD, OsDarwin23, 0x1638, EvidenceKind::RelocationAwareFullFunction,
-     {UserSonomaSurfaceData::ResolverImages, 5, UserSonomaSurfaceData::ResolverFunctions, 5, UserSonomaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin23_1638.sites, 4},
+     {UserSonomaSurfaceData::ResolverImages, 1, UserSonomaSurfaceData::ResolverFunctions, 3, UserSonomaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin23_1638.sites, 2},
      "UserSonomaSurfaceData.hpp", "4C1441FD8A543DC2863D49110B946A25"},
     {FeatureId::DisplaySRD, OsDarwin23, 0x15D8, EvidenceKind::RelocationAwareFullFunction,
-     {UserSonomaSurfaceData::ResolverImages, 5, UserSonomaSurfaceData::ResolverFunctions, 5, UserSonomaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin23_15D8.sites, 4},
+     {UserSonomaSurfaceData::ResolverImages, 1, UserSonomaSurfaceData::ResolverFunctions, 3, UserSonomaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin23_15D8.sites, 2},
      "UserSonomaSurfaceData.hpp", "4C1441FD8A543DC2863D49110B946A25"},
     {FeatureId::DisplaySRD, OsDarwin23, 0x15DD, EvidenceKind::RelocationAwareFullFunction,
-     {UserSonomaSurfaceData::ResolverImages, 5, UserSonomaSurfaceData::ResolverFunctions, 5, UserSonomaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin23_15DD.sites, 4},
+     {UserSonomaSurfaceData::ResolverImages, 1, UserSonomaSurfaceData::ResolverFunctions, 3, UserSonomaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin23_15DD.sites, 2},
      "UserSonomaSurfaceData.hpp", "4C1441FD8A543DC2863D49110B946A25"},
     {FeatureId::DisplaySRD, OsDarwin23, 0x15E7, EvidenceKind::RelocationAwareFullFunction,
-     {UserSonomaSurfaceData::ResolverImages, 5, UserSonomaSurfaceData::ResolverFunctions, 5, UserSonomaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin23_15E7.sites, 4},
+     {UserSonomaSurfaceData::ResolverImages, 1, UserSonomaSurfaceData::ResolverFunctions, 3, UserSonomaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin23_15E7.sites, 2},
      "UserSonomaSurfaceData.hpp", "4C1441FD8A543DC2863D49110B946A25"},
     {FeatureId::DisplaySRD, OsDarwin23, 0x1636, EvidenceKind::RelocationAwareFullFunction,
-     {UserSonomaSurfaceData::ResolverImages, 5, UserSonomaSurfaceData::ResolverFunctions, 5, UserSonomaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin23_1636.sites, 4},
+     {UserSonomaSurfaceData::ResolverImages, 1, UserSonomaSurfaceData::ResolverFunctions, 3, UserSonomaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin23_1636.sites, 2},
      "UserSonomaSurfaceData.hpp", "4C1441FD8A543DC2863D49110B946A25"},
     {FeatureId::DisplaySRD, OsDarwin23, 0x164C, EvidenceKind::RelocationAwareFullFunction,
-     {UserSonomaSurfaceData::ResolverImages, 5, UserSonomaSurfaceData::ResolverFunctions, 5, UserSonomaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin23_164C.sites, 4},
+     {UserSonomaSurfaceData::ResolverImages, 1, UserSonomaSurfaceData::ResolverFunctions, 3, UserSonomaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin23_164C.sites, 2},
      "UserSonomaSurfaceData.hpp", "4C1441FD8A543DC2863D49110B946A25"},
     {FeatureId::DisplaySRD, OsDarwin24, 0x1638, EvidenceKind::RelocationAwareFullFunction,
-     {UserSequoiaSurfaceData::ResolverImages, 5, UserSequoiaSurfaceData::ResolverFunctions, 5, UserSequoiaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin24_1638.sites, 4},
+     {UserSequoiaSurfaceData::ResolverImages, 1, UserSequoiaSurfaceData::ResolverFunctions, 3, UserSequoiaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin24_1638.sites, 2},
      "UserSequoiaSurfaceData.hpp", "0FAEE1E17A093A16922ED6E1663C715F"},
     {FeatureId::DisplaySRD, OsDarwin24, 0x15D8, EvidenceKind::RelocationAwareFullFunction,
-     {UserSequoiaSurfaceData::ResolverImages, 5, UserSequoiaSurfaceData::ResolverFunctions, 5, UserSequoiaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin24_15D8.sites, 4},
+     {UserSequoiaSurfaceData::ResolverImages, 1, UserSequoiaSurfaceData::ResolverFunctions, 3, UserSequoiaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin24_15D8.sites, 2},
      "UserSequoiaSurfaceData.hpp", "0FAEE1E17A093A16922ED6E1663C715F"},
     {FeatureId::DisplaySRD, OsDarwin24, 0x15DD, EvidenceKind::RelocationAwareFullFunction,
-     {UserSequoiaSurfaceData::ResolverImages, 5, UserSequoiaSurfaceData::ResolverFunctions, 5, UserSequoiaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin24_15DD.sites, 4},
+     {UserSequoiaSurfaceData::ResolverImages, 1, UserSequoiaSurfaceData::ResolverFunctions, 3, UserSequoiaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin24_15DD.sites, 2},
      "UserSequoiaSurfaceData.hpp", "0FAEE1E17A093A16922ED6E1663C715F"},
     {FeatureId::DisplaySRD, OsDarwin24, 0x15E7, EvidenceKind::RelocationAwareFullFunction,
-     {UserSequoiaSurfaceData::ResolverImages, 5, UserSequoiaSurfaceData::ResolverFunctions, 5, UserSequoiaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin24_15E7.sites, 4},
+     {UserSequoiaSurfaceData::ResolverImages, 1, UserSequoiaSurfaceData::ResolverFunctions, 3, UserSequoiaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin24_15E7.sites, 2},
      "UserSequoiaSurfaceData.hpp", "0FAEE1E17A093A16922ED6E1663C715F"},
     {FeatureId::DisplaySRD, OsDarwin24, 0x1636, EvidenceKind::RelocationAwareFullFunction,
-     {UserSequoiaSurfaceData::ResolverImages, 5, UserSequoiaSurfaceData::ResolverFunctions, 5, UserSequoiaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin24_1636.sites, 4},
+     {UserSequoiaSurfaceData::ResolverImages, 1, UserSequoiaSurfaceData::ResolverFunctions, 3, UserSequoiaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin24_1636.sites, 2},
      "UserSequoiaSurfaceData.hpp", "0FAEE1E17A093A16922ED6E1663C715F"},
     {FeatureId::DisplaySRD, OsDarwin24, 0x164C, EvidenceKind::RelocationAwareFullFunction,
-     {UserSequoiaSurfaceData::ResolverImages, 5, UserSequoiaSurfaceData::ResolverFunctions, 5, UserSequoiaSurfaceData::ResolverLocations, 4, Sites_DisplaySRD_Darwin24_164C.sites, 4},
+     {UserSequoiaSurfaceData::ResolverImages, 1, UserSequoiaSurfaceData::ResolverFunctions, 3, UserSequoiaSurfaceData::ResolverLocations, 2, Sites_DisplaySRD_Darwin24_164C.sites, 2},
      "UserSequoiaSurfaceData.hpp", "0FAEE1E17A093A16922ED6E1663C715F"},
-    {FeatureId::DisplayComputeScratch, OsDarwin23, 0x0000, EvidenceKind::RelocationAwareFullFunction,
-     {UserSonomaSurfaceData::ResolverImages, 5, UserSonomaSurfaceData::ResolverFunctions, 5, UserSonomaSurfaceData::ResolverLocations, 4, nullptr, 0},
-     "UserSonomaSurfaceData.hpp", "4C1441FD8A543DC2863D49110B946A25"},
-    {FeatureId::DisplayPipelineConstructor, OsDarwin23, 0x0000, EvidenceKind::RelocationAwareFullFunction,
-     {UserSonomaSurfaceData::ResolverImages, 5, UserSonomaSurfaceData::ResolverFunctions, 5, Locations_Sites_DisplayPipelineConstructor_Darwin23, 1, Sites_DisplayPipelineConstructor_Darwin23.sites, 1},
-     "UserSonomaSurfaceData.hpp", "4C1441FD8A543DC2863D49110B946A25"},
-    {FeatureId::DisplaySubmit, OsDarwin23, 0x0000, EvidenceKind::RelocationAwareFullFunction,
-     {UserSonomaSurfaceData::Submit::ResolverImages, 1, UserSonomaSurfaceData::Submit::ResolverFunctions, 1, nullptr, 0, nullptr, 0},
-     "UserSonomaSurfaceData.hpp", "4C1441FD8A543DC2863D49110B946A25"},
-    {FeatureId::DisplayComputeScratch, OsDarwin24 | OsDarwin25, 0x0000, EvidenceKind::RelocationAwareFullFunction,
-     {UserSurfaceSyncData::ScratchResolverData::ResolverImages, 4, UserSurfaceSyncData::ScratchResolverData::ResolverFunctions, 1, UserSurfaceSyncData::ScratchResolverData::ResolverLocations, 1, nullptr, 0},
-     "UserSurfaceSyncData.hpp", "21FB8708FC8E3765BE8C65D612CDF049"},
-    {FeatureId::DisplayPipelineConstructor, OsDarwin24 | OsDarwin25, 0x0000, EvidenceKind::RelocationAwareFullFunction,
-     {UserSurfaceConstructorData::ResolverImages, 4, UserSurfaceConstructorData::ResolverFunctions, 1, UserSurfaceConstructorData::ResolverLocations, 1, Sites_DisplayPipelineConstructor_Darwin24_25.sites, 1},
-     "UserSurfaceConstructorData.hpp", nullptr},
-    {FeatureId::DisplaySubmit, OsDarwin24 | OsDarwin25, 0x0000, EvidenceKind::RelocationAwareFullFunction,
-     {UserSurfaceConstructorData::Submit::ResolverImages, 1, UserSurfaceConstructorData::Submit::ResolverFunctions, 1, nullptr, 0, nullptr, 0},
-     "UserSurfaceConstructorData.hpp", nullptr},
     {FeatureId::DisplaySRD, OsDarwin25, 0x0000, EvidenceKind::ExactValidatedBuild,
      {nullptr, 0, nullptr, 0, nullptr, 0, Sites_DisplaySRD_Darwin25.sites, 2},
-     "UserSurfaceSyncData.hpp", "21FB8708FC8E3765BE8C65D612CDF049"},
-    {FeatureId::DisplayLegacyBlend, OsDarwin25, 0x0000, EvidenceKind::ExactValidatedBuild,
-     {nullptr, 0, nullptr, 0, nullptr, 0, Sites_DisplayLegacyBlend_Darwin25.sites, 3},
      "UserSurfaceSyncData.hpp", "21FB8708FC8E3765BE8C65D612CDF049"},
 };
 inline constexpr UInt32 FeatureCount = sizeof(Features) / sizeof(Features[0]);

@@ -43,10 +43,10 @@ namespace
                                  KernelPatcher::KextInfo::Unloaded};
     mach_vm_address_t             originalPage{0}, originalRange{0}, originalVerify{0};
     const UserOpenGLData::Device* device{nullptr};
-    const VPF::DisplayManifest*   manifests[2]{nullptr, nullptr};
+    const VPF::DisplayManifest*   manifests[1]{nullptr};
     thread_call_t                 reportCall{nullptr};
     UInt32                        appliedMask{0}, dynamicMask{0}, errorMask{0}, planMask{0}, evidenceMask{0};
-    UInt32                        groupStates[2]{}, verifyMask{0};
+    UInt32                        groupStates[1]{}, verifyMask{0};
     constexpr UInt32              PageSize = UserOpenGLResolver::PageSize;
 
     // 仅在命中或写入失败后排队发布诊断；初始化不启动工作线程。
@@ -63,15 +63,13 @@ namespace
         nred.setProp32("NRedOpenGLVerifyRestored", (checks & 2) != 0);
         nred.setProp32("NRedOpenGLVerifyRejected", (checks & 4) != 0);
         nred.setProp32("NRedOpenGLVerifyAllocationFailed", (checks & 8) != 0);
-        nred.setProp32("NRedOpenGLSEApplied", (applied & 1) != 0);
-        nred.setProp32("NRedOpenGLDualQuadApplied", (applied & 2) != 0);
-        nred.setProp32("NRedOpenGLDynamicApplied", dynamic == 3);
+        nred.setProp32("NRedOpenGLTopologyApplied", (applied & 1) != 0);
+        nred.setProp32("NRedOpenGLDynamicApplied", dynamic == 1);
         nred.setProp32("NRedOpenGLWriteRejected", (errors & 1) != 0);
         nred.setProp32("NRedOpenGLRestoreFailed", (errors & 2) != 0);
-        nred.setProp32("NRedOpenGLVPFPlanVerified", plans == 3);
+        nred.setProp32("NRedOpenGLVPFPlanVerified", plans == 1);
         nred.setProp32("NRedOpenGLVPFEvidenceMask", proofs);
         nred.setProp32("NRedOpenGLHwInfoGroupState", __atomic_load_n(&groupStates[0], __ATOMIC_RELAXED));
-        nred.setProp32("NRedOpenGLDualQuadGroupState", __atomic_load_n(&groupStates[1], __ATOMIC_RELAXED));
     }
 
     void report(UInt32& mask, UInt32 bits)
@@ -94,7 +92,7 @@ namespace
         VPF::DisplayRuntime<1> runtime;
         runtime.reset(reinterpret_cast<UInt64>(bytes), device->major, device->deviceID,
                       UserPatchCoordinator::requestedDisplayGroups() & VPF::displayGroupBit(group));
-        const auto feature = kind == 0 ? VPF::FeatureId::DisplayOpenGLHwInfo : VPF::FeatureId::DisplayOpenGLDualQuad;
+        const auto feature = VPF::FeatureId::DisplayOpenGLHwInfo;
         if (!runtime.verify(workspace.evidenceVerified ? VPF::featureBit(feature) : 0, VPF::ExternalOpenGLPageHook)
             || !runtime.begin())
         {
@@ -135,7 +133,7 @@ namespace
     __attribute__((noinline)) void patchBlock(const VPF::OpenGLPageContext& context, const UInt8* bytes, UInt64 offset,
                                               UInt32 kind)
     {
-        if (kind >= 2 || manifests[kind] == nullptr) { return; }
+        if (kind != 0 || manifests[kind] == nullptr) { return; }
         VPF::ValidatedPageWorkspace workspace;
         if (!VPF::inspectValidatedPage(*manifests[kind], *device, kind, bytes, offset, context, workspace)) { return; }
         deliverBlock(workspace, bytes, kind);
@@ -166,7 +164,7 @@ namespace
         const auto* bytes = static_cast<const UInt8*>(data);
         UInt8*      copy{nullptr};
         for (size_t position = 0; PageSize <= size - position; position += PageSize) {
-            for (UInt32 kind = 0; kind < 2; ++kind) {
+            for (UInt32 kind = 0; kind < 1; ++kind) {
                 if ((__atomic_load_n(&appliedMask, __ATOMIC_RELAXED) & (1U << kind)) == 0) { continue; }
                 UserOpenGLResolver::Resolved resolved;
                 const auto                   fileOffset = static_cast<UInt64>(offset) + position;
@@ -233,7 +231,7 @@ namespace
         }
         for (vm_size_t position = 0; PageSize <= size - position; position += PageSize) {
             const VPF::OpenGLPageContext context{validated, tainted, nx, offset + position, true};
-            for (UInt32 kind = 0; kind < 2; ++kind) { patchBlock(context, data + position, offset + position, kind); }
+            for (UInt32 kind = 0; kind < 1; ++kind) { patchBlock(context, data + position, offset + position, kind); }
         }
     }
 
@@ -275,11 +273,9 @@ void UserOpenGL::registerKext()
 void UserOpenGL::init(KernelPatcher&)
 {
     if ((UserPatchCoordinator::requestedDisplayGroups() & VPF::OpenGLDisplayGroups) == 0) { return; }
-    manifests[0] = manifests[1] = nullptr;
     device = UserOpenGLData::findDevice(currentKernelVersion().major(), NRed::singleton().getDeviceID());
     if (!device) { return; }
     manifests[0] = VPF::DisplayManifestData::findOpenGL(device->major, device->deviceID, 0);
-    manifests[1] = VPF::DisplayManifestData::findOpenGL(device->major, device->deviceID, 1);
     reportCall =
         thread_call_allocate_with_options(publish, nullptr, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
     if (!reportCall) {
@@ -312,12 +308,12 @@ void UserOpenGL::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_
         NRed::singleton().setProp32("NRedOpenGLRejected", 2);
         return;
     }
-    NRed::singleton().setProp32("NRedOpenGLRevision", 7);
+    NRed::singleton().setProp32("NRedOpenGLRevision", 8);
     NRed::singleton().setProp32("NRedOpenGLVerifyEnabled", 1);
     NRed::singleton().setProp32("NRedOpenGLPageLocal", 1);
     NRed::singleton().setProp32("NRedOpenGLEnabled", 1);
     NRed::singleton().setProp32("NRedOpenGLBackends", backends);
     NRed::singleton().setProp32("NRedOpenGLVPFRevision", 1);
     NRed::singleton().setProp32("NRedOpenGLVPFManifestMask",
-                                (manifests[0] != nullptr ? 1U : 0U) | (manifests[1] != nullptr ? 2U : 0U));
+                                (manifests[0] != nullptr ? 1U : 0U));
 }

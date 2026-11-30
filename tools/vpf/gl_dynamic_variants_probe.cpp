@@ -43,7 +43,7 @@ namespace
     void testDevice(const UserOpenGLData::Device& device)
     {
         if (device.major != 24) { return; }
-        for (UInt32 kind = 0; kind < 2; ++kind) {
+        for (UInt32 kind = 0; kind < 1; ++kind) {
             const auto* manifest = VPF::DisplayManifestData::findOpenGL(device.major, device.deviceID, kind);
             const auto* evidence = VPF::GLManifestData::find(device.major, device.deviceID, kind);
             check(manifest != nullptr && evidence != nullptr, "manifest/evidence lookup");
@@ -59,9 +59,9 @@ namespace
             VPF::OpenGLPageContext      context{1, 0, 0, fileOffset, true};
             check(VPF::inspectValidatedPage(*manifest, device, kind, exact.data(), fileOffset, context, workspace),
                   "exact evidence plan");
-            check(workspace.plan.exactPage() && !workspace.plan.dynamic() && workspace.evidenceVerified,
+            check(!workspace.plan.exactPage() && workspace.plan.dynamic() && workspace.evidenceVerified,
                   "exact plan identity");
-            check(workspace.plan.evidence() == VPF::DisplayEvidence::ExactKnownPage, "exact evidence kind");
+            check(workspace.plan.evidence() == VPF::DisplayEvidence::FullPageLocalBlock, "reference page evidence kind");
             check(VPF::GLManifestData::digest(workspace.resolved.original, workspace.resolved.size, fn.originalRefs,
                                               fn.originalCount, start)
                       == evidence->originalDigest,

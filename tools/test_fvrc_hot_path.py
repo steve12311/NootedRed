@@ -200,14 +200,13 @@ static void resolver(){
 }
 static void fast(){
  pattern();
- const uint8_t uuid[16]={1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
  ResolutionDiagnostics::setEnabled(true);resolutionCache.init();assert(resolutionCache.ready);
  const UserCacheResolver::ImageReference imagesRef[1]={{"/x",3}};
  const uint32_t functionImages[1]={0};
  const uint64_t firstImage=build(base);resetMapping(firstImage+0x1000);
  UserSharedCache::Input input{reader,{}};uint8_t scan[UserSharedCache::Input::ScanSize];input.scanBuffer=scan;
  UserCacheResolver::ImageBounds bounds[1]{};
- FastResolution fast;fast.begin(uuid,25,0x1234,0,probe,nullptr);
+ FastResolution fast;fast.begin(25,0x1234,0,probe,nullptr);
  assert(UserCacheResolver::resolveImages(input,base,imagesRef,bounds));
  assert(fast.observeImages(base,0x40000000,bounds,imagesRef,1)&&fast.mappingClean);
  UserCacheResolver::KnownLocation located[1]{};uint8_t originals[16]{},replacements[16]{};TestPatch output[1]{};
@@ -223,7 +222,7 @@ static void fast(){
  UserSharedCache::Input hot{reader,{}};uint8_t hotScan[UserSharedCache::Input::ScanSize];hot.scanBuffer=hotScan;
  UserCacheResolver::ImageBounds hotBounds[1]{};
  assert(UserCacheResolver::resolveImages(hot,secondBase,imagesRef,hotBounds));
- FastResolution hotFast;hotFast.begin(uuid,25,0x1234,0,probe,nullptr);
+ FastResolution hotFast;hotFast.begin(25,0x1234,0,probe,nullptr);
  assert(hotFast.observeImages(secondBase,0x40000000,hotBounds,imagesRef,1)&&hotFast.mappingClean);
  UserCacheResolver::KnownLocation known[1]{};
  assert(hotFast.lookup(FunctionGroup::VideoDecode,functionImages,1,known)&&hotFast.hot);
@@ -236,36 +235,36 @@ static void fast(){
  assert(coldTextBytes>=TextSize&&textBytes<512);
  // 私有页、不同对象身份与布局变化都不得命中。
  mapShareMode=2;
- FastResolution dirty;dirty.begin(uuid,25,0x1234,0,probe,nullptr);
+ FastResolution dirty;dirty.begin(25,0x1234,0,probe,nullptr);
  assert(dirty.observeImages(secondBase,0x40000000,hotBounds,imagesRef,1)&&!dirty.mappingClean);
  UserCacheResolver::KnownLocation dirtyLocated[1]={{secondImage+rva,false}};
  dirty.publish(FunctionGroup::VideoGuard,dirtyLocated,functionImages,1);
  assert(!dirty.lookup(FunctionGroup::VideoGuard,functionImages,1,known));
  mapShareMode=5;mapObjectId=0x9999;
- FastResolution other;other.begin(uuid,25,0x1234,0,probe,nullptr);
+ FastResolution other;other.begin(25,0x1234,0,probe,nullptr);
  assert(other.observeImages(secondBase,0x40000000,hotBounds,imagesRef,1)&&other.mappingClean);
  assert(!other.lookup(FunctionGroup::VideoDecode,functionImages,1,known));
  mapObjectId=0x1234;
  const uint64_t shifted=build(secondBase,0x1000);resetMapping(shifted+0x1000);
  UserSharedCache::Input shiftedInput{reader,{}};UserCacheResolver::ImageBounds shiftedBounds[1]{};
  assert(UserCacheResolver::resolveImages(shiftedInput,secondBase,imagesRef,shiftedBounds));
- FastResolution shiftedFast;shiftedFast.begin(uuid,25,0x1234,0,probe,nullptr);
+ FastResolution shiftedFast;shiftedFast.begin(25,0x1234,0,probe,nullptr);
  assert(shiftedFast.observeImages(secondBase,0x40000000,shiftedBounds,imagesRef,1));
  assert(!shiftedFast.lookup(FunctionGroup::VideoDecode,functionImages,1,known));
  // 伪造的错误 RVA 必须被完整核验拒绝，并允许回退到冷扫描。
  build(secondBase);resetMapping(secondImage+0x1000);
  resolutionCache.init();
- FastResolution forged;forged.begin(uuid,25,0x1234,0,probe,nullptr);
+ FastResolution forged;forged.begin(25,0x1234,0,probe,nullptr);
  assert(forged.observeImages(secondBase,0x40000000,hotBounds,imagesRef,1));
  CachedResolution tampered{};
- tampered.key=forged.key(FunctionGroup::DisplaySubmit);tampered.proof=ProofClass::ReusableImmutableIdentity;
+ tampered.key=forged.key(FunctionGroup::DisplayTopology);tampered.proof=ProofClass::ReusableImmutableIdentity;
  tampered.imageCount=1;tampered.functionCount=1;tampered.resolverRevision=ResolutionVerifierRevision;
  tampered.cacheSize=0x40000000;
  tampered.images[0]={0,0x1234,UInt8(5),secondImage-secondBase,secondImage+0x1000-secondBase,UInt32(TextSize)};
  tampered.functions[0]={0,0,0,0x1000};
  assert(resolutionCache.publish(tampered)==PublishResult::Published);
  UserCacheResolver::KnownLocation forgedKnown[1]{};
- assert(forged.lookup(FunctionGroup::DisplaySubmit,functionImages,1,forgedKnown));
+ assert(forged.lookup(FunctionGroup::DisplayTopology,functionImages,1,forgedKnown));
  uint8_t forgedOriginals[16]{},forgedReplacements[16]{};TestPatch forgedOutput[1]{};
  assert(!UserCacheResolver::verifyAtKnownRVA(hot,secondBase,imagesRef,functions,patches,locations,forgedKnown,
         forgedOutput,forgedOriginals,forgedReplacements,16,hotBounds));

@@ -1,4 +1,4 @@
-// OpenGL 的 SE/CU 与条件 DualQuad 修复，统一由显示开关启用。
+// OpenGL 在硬件拓扑初始化时采用匹配核显的物理 SE 数。
 #pragma once
 #include <Headers/kern_patcher.hpp>
 

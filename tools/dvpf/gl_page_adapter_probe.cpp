@@ -154,7 +154,7 @@ namespace
 
     void testDevice(const UserOpenGLData::Device& device)
     {
-        for (UInt32 kind = 0; kind < 2; ++kind) {
+        for (UInt32 kind = 0; kind < 1; ++kind) {
             const auto* manifest = VPF::DisplayManifestData::findOpenGL(device.major, device.deviceID, kind);
             check(manifest != nullptr, "manifest lookup");
             if (!manifest) { continue; }

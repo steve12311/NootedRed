@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		40B932002F20000100000004 /* MetalTopologyPayload.s in Sources */ = {isa = PBXBuildFile; fileRef = 40B932002F20000100000002 /* MetalTopologyPayload.s */; };
+		40B932002F20000100000003 /* MetalTopology.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 40B932002F20000100000001 /* MetalTopology.cpp */; };
 		ECB100010000000000000001 /* ECBacklight.cpp in Sources */ = {isa = PBXBuildFile; fileRef = ECB100020000000000000001 /* ECBacklight.cpp */; };
 		EF0400010000000000000005 /* UserVideoDecode.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000005 /* UserVideoDecode.cpp */; };
 		EF0400010000000000000002 /* VCN.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000002 /* VCN.cpp */; };
@@ -118,6 +120,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		40B932002F20000100000002 /* MetalTopologyPayload.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = MetalTopologyPayload.s; sourceTree = "<group>"; };
+		40B932002F20000100000001 /* MetalTopology.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = MetalTopology.cpp; sourceTree = "<group>"; };
 		ECB100020000000000000001 /* ECBacklight.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ECBacklight.cpp; sourceTree = "<group>"; };
 		ECB100020000000000000002 /* ECBacklight.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = ECBacklight.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000007 /* UserVideoDecodeData.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = UserVideoDecodeData.hpp; sourceTree = "<group>"; };
@@ -384,6 +388,8 @@
 				CEA03B5C20EE825A00BA842F /* NRed.cpp */,
 				1C748C2C1C21952C0024EED2 /* Plugin.cpp */,
 				40FC5FD829BF995E00367F9D /* X5000.hpp */,
+				40B932002F20000100000001 /* MetalTopology.cpp */,
+				40B932002F20000100000002 /* MetalTopologyPayload.s */,
 				40FC5FD729BF995E00367F9D /* X5000.cpp */,
 				40FC5FD429BF995000367F9D /* X6000FB.hpp */,
 				40FC5FD329BF995000367F9D /* X6000FB.cpp */,
@@ -820,6 +826,8 @@
 				405430992E6DF75B000AEB46 /* AMDGFX9DCN1Display.cpp in Sources */,
 				4054309B2E6DF772000AEB46 /* AMDGFX9DCN2Display.cpp in Sources */,
 				4059A1132E6DECA600F20858 /* DriverInjector.cpp in Sources */,
+				40B932002F20000100000003 /* MetalTopology.cpp in Sources */,
+				40B932002F20000100000004 /* MetalTopologyPayload.s in Sources */,
 				40FC5FD929BF995E00367F9D /* X5000.cpp in Sources */,
 				40AF79773030BCC00005EFAB /* AmdAtomPspDirectoryDummy.cpp in Sources */,
 				CEA03B5E20EE825A00BA842F /* NRed.cpp in Sources */,

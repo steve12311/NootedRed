@@ -1,10 +1,11 @@
-"""只读真实共享缓存，验证显示、视频和提交守卫计划，不创建 Metal 设备。"""
+"""只读真实共享缓存，验证SRD 与视频计划，不创建 Metal 设备。"""
 import argparse
 from pathlib import Path
 import struct
 import subprocess
 
 from metal_cache import CacheReader
+from test_metal_topology import write_stubs
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / 'build/cache-section-targets/live'
@@ -15,7 +16,8 @@ def main():
     parser.add_argument('--cache', type=Path, default=Path('/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld'))
     parser.add_argument('--major',type=int,choices=[23,24,25],default=25)
     parser.add_argument('--rdd-only', action='store_true', help='仅核验 VideoToolbox 解码候选')
-    parser.add_argument('--display-only', action='store_true', help='仅验证显示与提交守卫，不加载视频版本数据')
+    parser.add_argument('--topology-only', action='store_true', help='仅核验 Metal 拓扑初始化')
+    parser.add_argument('--display-only', action='store_true', help='仅验证 SRD，不加载视频版本数据')
     parser.add_argument('--repeat', type=int, default=1, choices=range(1, 21))
     parser.add_argument('--label', default='result')
     parser.add_argument('--kernel-memchr', action='store_true')
@@ -23,8 +25,8 @@ def main():
     parser.add_argument('--kernel-codegen', action='store_true', help='禁用 SIMD 编译，使用整数微秒报告 CPU 耗时')
     parser.add_argument('--baseline-ref', help='从指定本地提交读取解析器源码，供相同缓存的 CPU 对照测量')
     args = parser.parse_args()
-    if args.rdd_only and args.baseline_ref:
-        parser.error('--rdd-only 需要当前解析器')
+    if (args.rdd_only or args.topology_only) and args.baseline_ref:
+        parser.error('此模式需要当前解析器')
     WORK.mkdir(parents=True, exist_ok=True)
     with (args.cache / 'dyld_shared_cache_x86_64h').open('rb') as handle:
         handle.seek(88)
@@ -67,6 +69,11 @@ static void* kernelMemchr(const void* source,int value,size_t count){
 #endif
 #include <UserSurfaceSyncResolver.hpp>
 #include <UserVideoDecodeResolver.hpp>
+#if TOPOLOGY_ONLY
+#include <MetalTopology.hpp>
+#include <NRed.hpp>
+#include <PenguinWizardry/KernelVersion.hpp>
+#endif
 struct Mapping {uint64_t start,end,offset,mask,add;const char* path;int fd=-1;};
 static Mapping mappings[]={MAPPINGS};
 static unsigned calls=0;static uint64_t bytesRead=0;
@@ -105,7 +112,21 @@ template<class Plan>static void originals(const Plan& plan,unsigned count){
 }
 int main(){
  auto base=UserSurfaceSyncData::CacheBase;
-#if RDD_ONLY
+#if TOPOLOGY_ONLY
+ hostMajor = MAJOR;
+ NRed::singleton().device = 0x1638;
+ assert(MetalTopology::prepare());
+ UserSharedCache::Input input{reader, {}};
+ UInt8 scan[UserSharedCache::Input::ScanSize];
+ input.scanBuffer = scan;
+ VPF::FastResolution fast{};
+ MetalTopology::Plan plan{};
+ assert(MetalTopology::resolve(input, base, fast, plan));
+ UInt8 original[MetalTopology::TailSize]{};
+ assert(reader(base + plan.patch.offset, original, sizeof(original)) == 0);
+ assert(memcmp(original, plan.patch.original, sizeof(original)) == 0);
+ printf("PASS real Metal topology Darwin %u offset=0x%llx reads=%u\n", MAJOR, plan.patch.offset, input.reads);
+#elif RDD_ONLY
  UserVideoDecodeResolver::RDDPlan candidates;
  UserSharedCache::Input input{reader,{}};
  uint8_t scan[UserSharedCache::Input::ScanSize];
@@ -141,7 +162,7 @@ int main(){
   plan.input={reader,{}};plan.input.scanBuffer=plan.scan;
   assert(UserSurfaceSyncResolver::resolveMetal(plan.input,base,device.deviceID,plan,MAJOR));
   printf("PERF surface device=%x calls=%u bytes=%llu cpu_ms=%.3f\n",device.deviceID,calls,bytesRead,1000.0*(clock()-start)/CLOCKS_PER_SEC);
-  originals(plan,4);printf("PASS real surface device=%x reads=%u\n",device.deviceID,plan.reads);
+  originals(plan,2);printf("PASS real surface device=%x reads=%u\n",device.deviceID,plan.reads);
  }
  if(!DISPLAY_ONLY)for(auto&device:VIDEO_DATA::DevicePatches){
   calls=0;bytesRead=0;auto start=clock();
@@ -155,31 +176,13 @@ int main(){
   printf("PASS real video device=%x reads=%u bytes=%u\n",device.deviceID,plan.reads,input.bytes);
   printf("PERF video device=%x calls=%u bytes=%llu cpu_ms=%.3f\n",device.deviceID,calls,bytesRead,1000.0*(clock()-start)/CLOCKS_PER_SEC);
  }
- {calls=0;bytesRead=0;auto start=clock();uint64_t offset=0;UserSharedCache::Input input{reader,{}};
- assert(UserSurfaceSyncResolver::resolveSubmitForOS(input,base,offset,MAJOR));
- printf("PASS real full submit method offset=%llx\n",offset);
- printf("PERF submit calls=%u bytes=%llu cpu_ms=%.3f\n",calls,bytesRead,1000.0*(clock()-start)/CLOCKS_PER_SEC);}
-#if OPTIMIZED
- {
-  calls=0;bytesRead=0;auto start=clock();uint64_t offset=0;
-  UserSurfaceSyncResolver::Plan plan;auto& input=plan.input;input.reader=reader;input.scanBuffer=plan.scan;
-  using namespace RESOLVER_DATA;
-  input.selectImages(base,ResolverImages,sizeof(ResolverImages)/sizeof(ResolverImages[0]));
-  assert(UserSurfaceSyncResolver::resolveSubmitForOS(input,base,offset,MAJOR));
-  assert(UserSurfaceSyncResolver::resolveMetal(input,base,SURFACE_DATA::DevicePatches[0].deviceID,plan,MAJOR));
-  printf("PERF display+submit calls=%u bytes=%llu cpu_ms=%.3f\n",calls,bytesRead,1000.0*(clock()-start)/CLOCKS_PER_SEC);
-  assert(input.reads<32768&&input.bytes<32*1024*1024);originals(plan,4);
- }
-#endif
  }
 #endif
  for(auto&m:mappings)if(m.fd>=0)close(m.fd);
 }
 '''.replace('MAPPINGS', ',\n'.join(mappings)).replace('MAJOR',str(args.major)).replace('REPEAT', str(args.repeat)).replace('VIDEO_DATA',{23: 'UserSonomaVideoData', 24: 'UserSequoiaVideoData', 25: 'UserVideoDecodeData'}[args.major])
     source = source.replace('SURFACE_DATA', {23: 'UserSonomaSurfaceData', 24: 'UserSequoiaSurfaceData', 25: 'UserSurfaceSyncData'}[args.major])
-    source = source.replace('RESOLVER_DATA', {23: 'UserSonomaSurfaceData', 24: 'UserSequoiaSurfaceData',
-                                               25: 'UserSurfaceSyncData::ScratchResolverData'}[args.major])
-    source = source.replace('DISPLAY_ONLY', str(int(args.display_only))).replace('RDD_ONLY', str(int(args.rdd_only)))
+    source = source.replace('DISPLAY_ONLY', str(int(args.display_only))).replace('RDD_ONLY', str(int(args.rdd_only))).replace('TOPOLOGY_ONLY', str(int(args.topology_only)))
     if args.memory_reader:
         source = source.replace('#include <ctime>', '#include <ctime>\n#include <sys/mman.h>\n#include <sys/stat.h>')
         source = source.replace('int fd=-1;', 'int fd=-1;void* memory=nullptr;size_t fileSize=0;')
@@ -201,7 +204,11 @@ int main(){
             'static_cast<unsigned long long>(1000000ULL*(clock()-start)/CLOCKS_PER_SEC)')
     stub = WORK / 'stubs/IOKit'
     stub.mkdir(parents=True, exist_ok=True)
-    (stub / 'IOTypes.h').write_text('#pragma once\n#include <cstdint>\nusing UInt8=uint8_t;using UInt32=uint32_t;using UInt64=uint64_t;\n')
+    (stub / 'IOTypes.h').write_text('#pragma once\n#include <cstdint>\nusing UInt8=uint8_t;using UInt16=uint16_t;using UInt32=uint32_t;using UInt64=uint64_t;\n')
+    sources = []
+    if args.topology_only:
+        write_stubs(WORK / 'stubs')
+        sources = [str(ROOT / 'NootedRed' / name) for name in ('MetalTopology.cpp', 'MetalTopologyPayload.s')]
     if Path(args.label).name != args.label:
         raise ValueError('label 必须为文件名')
     file, executable = WORK / f'{args.label}.cpp', WORK / args.label
@@ -220,7 +227,7 @@ int main(){
     codegen_flags = ['-mno-sse', '-mno-sse2', '-mno-mmx', '-fno-vectorize', '-fno-slp-vectorize'] if args.kernel_codegen else []
     subprocess.run(['clang++', '-std=c++23', '-O2', *codegen_flags, '-DTEST_KERNEL_MEMCHR=' + str(int(args.kernel_memchr)),
                     *baseline_flags, '-I' + str(WORK / 'stubs'),
-                    '-I' + str(ROOT / 'NootedRed'), str(file), '-o', str(executable)], check=True, timeout=60)
+                    '-I' + str(ROOT / 'NootedRed'), str(file), *sources, '-o', str(executable)], check=True, timeout=60)
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60)
     (WORK / (args.label + '.txt')).write_text('cacheUUID=' + uuid + '\n' + result.stdout + result.stderr)
     print(result.stdout, end='')

@@ -23,13 +23,7 @@ DOMAINS = (
 
 FEATURES = (
     'OpenGLHwInfo',
-    'OpenGLDualQuad',
     'MetalSrdShared',
-    'MetalLegacyBlend',
-    'MetalComputeScratch',
-    'MetalPipelineConstructor',
-    'MetalSubmit',
-    'MetalSubmitGuard',
     'KernelGFX9Capabilities',
     'KernelDCNScanout',
     'KernelFramebuffer',
@@ -37,10 +31,7 @@ FEATURES = (
 
 GROUPS = (
     'GLHwInfo',
-    'GLDualQuad',
     'MetalRenderCore',
-    'MetalScratch',
-    'MetalSubmitSafety',
     'KernelGFX9',
     'KernelScanout',
 )
@@ -51,17 +42,13 @@ EVIDENCE = (
     'FullFunctionWithRefs',
     'FullFunctionWithScopedSections',
     'ExactStaticPayload',
-    'RuntimeTrampoline',
     'KernelSymbolAndABI',
     'DescriptiveOnly',
 )
 
 GROUP_MEMBERS = {
     'GLHwInfo': ('OpenGLHwInfo',),
-    'GLDualQuad': ('OpenGLDualQuad',),
-    'MetalRenderCore': ('MetalSrdShared', 'MetalLegacyBlend', 'MetalPipelineConstructor'),
-    'MetalScratch': ('MetalComputeScratch',),
-    'MetalSubmitSafety': ('MetalSubmitGuard', 'MetalSubmit'),
+    'MetalRenderCore': ('MetalSrdShared',),
     'KernelGFX9': ('KernelGFX9Capabilities',),
     'KernelScanout': ('KernelDCNScanout', 'KernelFramebuffer'),
 }
@@ -69,9 +56,9 @@ GROUP_MEMBERS = {
 FEATURE_ORDER = {name: index for index, name in enumerate(FEATURES)}
 GROUP_ORDER = {name: index for index, name in enumerate(GROUPS)}
 
-# 显示路径总开关；不得重新激活旧的 ImmediateSync/SrdShared/LegacyBlend/ComputeScratch 参数。
+# 显示路径总开关；
 DISPLAY_FIX_ARG = '-NRedDisplayFix'
-INACTIVE_ARGS = ('-NRedImmediateSync', '-NRedSrdShared', '-NRedLegacyBlend', '-NRedComputeScratch')
+INACTIVE_ARGS = ('-NRedImmediateSync', '-NRedSrdShared')
 
 # 合成和用户态测试不能证明当前版本通过实机验收。
 HARDWARE_BASELINE = {

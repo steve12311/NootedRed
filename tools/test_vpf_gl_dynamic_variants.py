@@ -52,9 +52,9 @@ class DynamicVariantTests(unittest.TestCase):
 
     def test_evidence_table_is_complete(self):
         evidence = gl_evidence.build_fixture_evidence()
-        self.assertEqual(len(evidence), 36)
+        self.assertEqual(len(evidence), 18)
         keys = {(item['major'], item['deviceID'], item['kind']) for item in evidence}
-        self.assertEqual(len(keys), 36)
+        self.assertEqual(len(keys), 18)
         for item in evidence:
             self.assertGreater(item['blockSize'], 0)
             self.assertGreater(item['pageDigest'], 0)
