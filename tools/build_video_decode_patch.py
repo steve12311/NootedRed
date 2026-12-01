@@ -8,6 +8,7 @@ import struct
 import subprocess
 
 from audit_video_driver import symbols
+from patch_payloads import replacement_array, reusable_payloads
 from pci_patch_data import device_table, pci_offset
 from metal_cache import CacheReader, array, macho
 from vcn_capabilities import devices
@@ -290,6 +291,8 @@ def main():
         header += f"inline constexpr UInt64 CacheBase = 0x{cache.base:X}ULL;\n"
         header += ("using Patch = UserVideoDecodeData::Patch;\n" if profile else
                    "struct Patch { UInt64 offset; const UInt8* original; const UInt8* patched; UInt32 size; };\n")
+        reusable = reusable_payloads(ROOT / 'NootedRed/UserVideoDecodeData.hpp', 'UserVideoDecodeData') if profile else {}
+        replacements = []
         for i, record in enumerate(records):
             address, size = record["address"], len(bytes.fromhex(record["original"]))
             if address // 4096 != (address + size - 1) // 4096:
@@ -297,10 +300,13 @@ def main():
             if i and records[i - 1]["address"] + len(bytes.fromhex(records[i - 1]["original"])) > address:
                 raise ValueError("补丁重叠")
             header += array(f"Original{i}", bytes.fromhex(record["original"]))
-            header += array(f"Patched{i}", bytes.fromhex(record["patched"]))
+            candidates = {} if record['label'] == '__ZN11Vcn2Encoder15setEncodeParamsEPvP15VAVendorTexture' else reusable
+            definition, replacement = replacement_array(f'Patched{i}', bytes.fromhex(record['patched']), candidates)
+            header += definition
+            replacements.append(replacement)
         header += "inline constexpr Patch Patches[] = {\n"
         for i, record in enumerate(records):
-            header += f'    {{0x{record["address"] - cache.base:X}ULL, Original{i}, Patched{i}, sizeof(Original{i})}},\n'
+            header += f'    {{0x{record["address"] - cache.base:X}ULL, Original{i}, {replacements[i]}, sizeof(Original{i})}},\n'
         pages = len({r["address"] // 4096 for r in records})
         header += "};\n"
         header += f"inline constexpr UInt32 FairPlayDecodeMask = 0x{decode_mask:X}U;\n"

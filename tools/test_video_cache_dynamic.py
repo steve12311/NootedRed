@@ -172,6 +172,14 @@ int main(){
    std::vector<uint8_t> actual(patch.size);
    assert(reader(base+patch.offset,actual.data(),actual.size())==0);
    assert(memcmp(actual.data(),patch.original,actual.size())==0);
+   const auto& fn=Data::Functions[loc.function];
+   for(unsigned r=0;r<fn.patchedCount;++r){
+    const auto& ref=fn.patchedRefs[r];
+    if(ref.offset<loc.offset||ref.offset+4>loc.offset+patch.size)continue;
+    uint64_t target=0;
+    assert(UserSharedCache::relativeTarget(base+patch.offset,ref.offset-loc.offset,patch.patched,target));
+    assert(target==destination(ref,Data::Functions,std::size(Data::Functions)));
+   }
    put(base+patch.offset,patch.patched,patch.size);
   }
   assert(resolve(major));

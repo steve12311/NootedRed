@@ -10,6 +10,7 @@ from build_cache_section_targets import sections
 from build_video_decode_patch import compile_payload
 from cache_resolver_data import ResolverData
 from metal_cache import CACHE, CacheReader, array
+from patch_payloads import clear_relative_fields
 from vt_decoder_selection import VT, function_starts
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,13 +136,15 @@ def generate(cache, major):
         locations.append((function, offset))
         patches.append((site, original[offset:offset + 5], replacement))
 
+    classifier = clear_relative_fields(patched, resolver.functions[0][4], 0)
     out = ""
-    for index, (_, original, patched) in enumerate(patches):
-        out += array(f"Original{index}", original) + array(f"Patched{index}", patched)
+    for index, (_, original, _) in enumerate(patches):
+        out += array(f"Original{index}", original)
     out += "inline constexpr UserVideoDecodeData::Patch Patches[] = {\n"
     for index, (site, _, _) in enumerate(patches):
-        out += f"    {{0x{site - cache.base:X}ULL, Original{index}, Patched{index}, sizeof(Original{index})}},\n"
-    return out + "};\n" + resolver.header(locations) + resolver.section_header() + (
+        replacement = "Classifier" if index == 0 else "DecoderCall"
+        out += f"    {{0x{site - cache.base:X}ULL, Original{index}, {replacement}, sizeof(Original{index})}},\n"
+    return classifier, out + "};\n" + resolver.header(locations) + resolver.section_header() + (
         "struct Profile {\n"
         "    static constexpr auto& Sites = Patches;\n"
         "    static constexpr auto& Images = ResolverImages;\n"
@@ -152,6 +155,12 @@ def generate(cache, major):
     )
 
 
+def payload_header(classifier):
+    return ("// 由 tools/build_vt_rdd_candidates.py 生成。\n#pragma once\n#include <UserVideoDecodeData.hpp>\n"
+            "\nnamespace UserVTRDDCandidateData {\n" + array("Classifier", classifier)
+            + array("DecoderCall", bytes.fromhex("e800000000")) + "}\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sonoma-cache", type=Path, required=True)
@@ -160,14 +169,21 @@ def main():
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
-    out = "// 由 tools/build_vt_rdd_candidates.py 生成。\n#pragma once\n#include <UserVideoDecodeData.hpp>\n"
+    profiles = []
     for major, label, directory in ((23, "Sonoma", args.sonoma_cache), (24, "Sequoia", args.sequoia_cache),
                                      (25, "Tahoe", args.tahoe_cache)):
         cache = CacheReader(directory, REFERENCES[major])
         try:
-            out += f"\nnamespace UserVTRDDCandidateData::{label} {{\n" + generate(cache, major) + "}\n"
+            template, profile = generate(cache, major)
+            profiles.append((label, template, profile))
         finally:
             cache.close()
+    classifier = profiles[0][1]
+    if any(template != classifier for _, template, _ in profiles):
+        raise ValueError("VideoToolbox 分类载荷差异超出 rel32 字段")
+    out = payload_header(classifier)
+    for label, _, profile in profiles:
+        out += f"\nnamespace UserVTRDDCandidateData::{label} {{\n{profile}}}\n"
     path = ROOT / "NootedRed/UserVTRDDCandidateData.hpp"
     if args.check:
         if path.read_text() != out:

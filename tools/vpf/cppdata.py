@@ -167,7 +167,7 @@ def _value(token: str):
     if token.startswith('"') and token.endswith('"'):
         return ast.literal_eval(token)
     # 生成器中的函数数组/设备表会引用带下标的表达式；保留名字供调用方解析。
-    if re.fullmatch(r'[A-Za-z_]\w*(?:\[[^\]]*\])?(?:\.[A-Za-z_]\w*)?', token):
+    if re.fullmatch(r'[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:\[[^\]]*\])?(?:\.[A-Za-z_]\w*)?', token):
         return Ident(token)
     raise ValueError(f'无法解析的字段: {token}')
 

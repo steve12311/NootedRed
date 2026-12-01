@@ -140,14 +140,20 @@ def _parse_locations(header: cppdata.HeaderData, namespace: str) -> list[dict]:
     return locations
 
 
-def _parse_patches(header: cppdata.HeaderData, namespace: str, name: str) -> list[dict]:
+def _parse_patches(header: cppdata.HeaderData, namespace: str, name: str,
+                   headers: dict[str, cppdata.HeaderData]) -> list[dict]:
     patches = []
     for index, item in enumerate(header.array(namespace, name).items):
         if not isinstance(item, list) or len(item) != 4 or not isinstance(item[0], int):
             raise ValueError(f'{header.path.name}: {name}[{index}] 格式非法')
         offset, original_name, patched_name, size_value = item
         original = header.byte_array(namespace, _ident(original_name, name))
-        patched = header.byte_array(namespace, _ident(patched_name, name))
+        replacement = _ident(patched_name, name)
+        if '::' in replacement:
+            owner, replacement = replacement.rsplit('::', 1)
+            patched = headers[owner + '.hpp'].byte_array(owner, replacement)
+        else:
+            patched = header.byte_array(namespace, replacement)
         size = _size(size_value, header, namespace, name)
         if size != len(original) or size != len(patched):
             raise ValueError(f'{header.path.name}: {name}[{index}] 原始/替换长度不一致')
@@ -240,7 +246,7 @@ def _feature(spec: FeatureSpec, headers: dict[str, cppdata.HeaderData]) -> dict:
     locations = _parse_locations(header, namespace) if spec.locations else []
     patches: list[dict] = []
     if spec.patches:
-        patches = _parse_patches(header, namespace, spec.patches)
+        patches = _parse_patches(header, namespace, spec.patches, headers)
         pci_site = header.maybe_array(namespace, 'PCISite')
         if pci_site is not None and spec.device_id:
             site, offset = pci_site.items
