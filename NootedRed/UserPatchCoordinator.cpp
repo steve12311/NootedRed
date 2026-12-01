@@ -285,6 +285,7 @@ namespace UserPatchCoordinator
         releaseCompleted(previous);
     }
 
+    __attribute__((noinline))
     int coordinate(void* process, void* args, const int result, void* mapKey)
     {
         if (!active() || !mapKey) { return result; }
