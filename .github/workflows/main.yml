@@ -91,6 +91,29 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  display-topology:
+    name: Test Display Topology
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check generated display data
+        run: |
+          python3 tools/build_opengl_patch.py --check
+          python3 tools/dvpf/generate_display_manifest.py --check
+          python3 tools/vpf/build_gl_evidence.py --fixtures --check
+          python3 tools/test_display_baseline.py
+          python3 tools/test_vpf_baseline.py
+      - name: Test OpenGL and Metal topology
+        run: |
+          python3 tools/test_display_plan_equivalence.py
+          python3 tools/test_vpf_gl_page_adapter.py
+          python3 tools/test_vpf_gl_dynamic_variants.py
+          python3 tools/test_opengl_bridge.py --sanitize
+          python3 tools/test_metal_topology.py
+
   analyse-clang:
     name: Analyse Clang
     runs-on: macos-latest
