@@ -6,6 +6,7 @@ import struct
 import subprocess
 from pathlib import Path
 
+from pci_patch_data import device_table, pci_offset
 from metal_cache import CacheReader, array, macho
 from cache_resolver_data import ResolverData
 from display_devices import supported_devices
@@ -79,27 +80,18 @@ def main():
         header += 'inline constexpr UInt32 MaxPatchSize = 281;\n'
         for i, (_, original, patched) in enumerate(records):
             header += array(f'Original{i}', original) + array(f'Patched{i}', patched)
+        header += 'inline constexpr Patch Patches[] = {\n'
+        for i, (address, original, _) in enumerate(records):
+            header += f'    {{0x{address-cache.base:X}ULL, Original{i}, Patched{i}, {len(original)}}},\n'
+        header += '};\n'
+        offset = pci_offset(payload, bytes.fromhex('817e0c'))
+        header += device_table(supported_devices(), 0, offset)
         device_records = []
         for device in supported_devices():
-            name = f'Patches{device:04X}'
-            variant = payload.replace(bytes.fromhex('817e0c38160000'), bytes.fromhex('817e0c') + struct.pack('<I', device))
-            variants = [variant, override_payload]
+            variant = payload[:offset] + struct.pack('<H', device) + payload[offset + 2:]
             device_records.append({'device_id': device, 'records': [
                 {'label': label, 'address': a, 'original': o.hex(), 'patched': p.hex()}
-                for label, (a, o, _), p in zip(['init', 'override'], records, variants)]})
-            header += array(f'Init{device:04X}', variant)
-            header += f'inline constexpr Patch {name}[] = {{\n'
-            for i, (address, original, _) in enumerate(records):
-                replacement = f'Init{device:04X}' if i == 0 else f'Patched{i}'
-                header += f'    {{0x{address-cache.base:X}ULL, Original{i}, {replacement}, {len(original)}}},\n'
-            header += '};\n'
-        header += ('struct DevicePatchSet { UInt32 deviceID; const Patch* patches; };\n'
-                   'inline constexpr DevicePatchSet DevicePatches[] = {\n')
-        for device in supported_devices():
-            header += f'    {{0x{device:04X}, Patches{device:04X}}},\n'
-        header += ('};\ninline const Patch* findDevice(UInt32 deviceID) {\n'
-                   '    for (const auto& e : DevicePatches) { if (e.deviceID == deviceID) { return e.patches; } }\n'
-                   '    return nullptr;\n}\n')
+                for label, (a, o, _), p in zip(['init', 'override'], records, [variant, override_payload])]})
         header += resolver.header(locations)
         header += '}\n'
         output = ROOT / f'NootedRed/{namespace}.hpp'

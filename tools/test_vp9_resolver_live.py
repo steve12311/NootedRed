@@ -82,7 +82,8 @@ static void check(const Patch (&reference)[Sites],const UserCacheResolver::Funct
  for(auto id:{0x15E7U,0x1636U,0x1638U,0x164CU}){
   UserSharedCache::Input in{reader,{}};in.scanBuffer=scan;
   static UserVideoDecodeResolver::Plan video;
-  assert(UserVideoDecodeResolver::resolve(in,base,UserVideoDecodeResolver::findDevice(id,MAJOR),video,MAJOR));
+  UserVideoDecodeResolver::DevicePayload payload;
+  assert(UserVideoDecodeResolver::resolve(in,base,payload.prepare(id,MAJOR),video,MAJOR));
  }
  UserSharedCache::Input invalid{reader,{}};invalid.scanBuffer=scan;
  assert(!UserVP9DecodeResolver::resolve(invalid,base,combined,26)&&combined.count==0);

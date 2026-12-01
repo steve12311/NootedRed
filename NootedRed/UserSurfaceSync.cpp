@@ -539,7 +539,7 @@ void UserSurfaceSync::init(KernelPatcher& patcher)
     const auto os = VPF::displayOsMask(currentKernelVersion().major());
     const auto features = VPF::displayFeaturesForGroups(groups, os, deviceID);
     renderRequested = (features & VPF::featureBit(VPF::FeatureId::DisplaySRD)) != 0
-                      && UserSurfaceSyncData::findDevice(deviceID);
+                      && UserPCIPatch::supports(UserSurfaceSyncData::DeviceIDs, deviceID);
     if ((features & VPF::featureBit(TopologyFeature)) != 0) {
         topologyManifest = VPF::DisplayManifestData::find(VPF::DisplayFeature::MetalTopology, os, deviceID);
         topologyFeatureManifest = VPF::ManifestData::find(TopologyFeature, os, deviceID);

@@ -140,33 +140,12 @@ def _parse_locations(header: cppdata.HeaderData, namespace: str) -> list[dict]:
     return locations
 
 
-def _patch_offset(value, base_patches: list[dict] | None, context: str) -> int:
-    if isinstance(value, int):
-        return value
-    if isinstance(value, cppdata.Ident):
-        match = re.fullmatch(r'Patches\[(\d+)\]\.offset', value.name)
-        if match and base_patches is not None:
-            index = int(match.group(1))
-            if index < len(base_patches):
-                return base_patches[index]['referenceOffset']
-    raise ValueError(f'{context}: 无法解析补丁偏移 {value!r}')
-
-
-def _parse_patches(header: cppdata.HeaderData, namespace: str, name: str,
-                   base_patches: list[dict] | None) -> list[dict]:
-    array = header.array(namespace, name)
+def _parse_patches(header: cppdata.HeaderData, namespace: str, name: str) -> list[dict]:
     patches = []
-    for index, item in enumerate(array.items):
-        # 设备表可能整项复用基础表：{Patches[1]}
-        if isinstance(item, cppdata.Ident):
-            match = re.fullmatch(r'Patches\[(\d+)\]', item.name)
-            if match and base_patches is not None and int(match.group(1)) < len(base_patches):
-                patches.append(dict(base_patches[int(match.group(1))]))
-                continue
-            raise ValueError(f'{header.path.name}: {name}[{index}] 无法复用基础补丁 {item.name}')
-        if not isinstance(item, list) or len(item) != 4:
+    for index, item in enumerate(header.array(namespace, name).items):
+        if not isinstance(item, list) or len(item) != 4 or not isinstance(item[0], int):
             raise ValueError(f'{header.path.name}: {name}[{index}] 格式非法')
-        offset_value, original_name, patched_name, size_value = item
+        offset, original_name, patched_name, size_value = item
         original = header.byte_array(namespace, _ident(original_name, name))
         patched = header.byte_array(namespace, _ident(patched_name, name))
         size = _size(size_value, header, namespace, name)
@@ -174,7 +153,7 @@ def _parse_patches(header: cppdata.HeaderData, namespace: str, name: str,
             raise ValueError(f'{header.path.name}: {name}[{index}] 原始/替换长度不一致')
         patches.append(
             {
-                'referenceOffset': _patch_offset(offset_value, base_patches, name),
+                'referenceOffset': offset,
                 'size': size,
                 '_original': original,
                 '_patched': patched,
@@ -183,18 +162,6 @@ def _parse_patches(header: cppdata.HeaderData, namespace: str, name: str,
             }
         )
     return patches
-
-
-def _device_patches(header: cppdata.HeaderData, namespace: str) -> list[tuple[int, str]]:
-    array = header.maybe_array(namespace, 'DevicePatches')
-    if array is None:
-        return []
-    result = []
-    for index, item in enumerate(array.items):
-        if not isinstance(item, list) or len(item) < 2 or not isinstance(item[0], int):
-            raise ValueError(f'{header.path.name}: DevicePatches[{index}] 格式非法')
-        result.append((item[0], _ident(item[1], 'DevicePatches')))
-    return result
 
 
 def _uuid(header: cppdata.HeaderData, namespace: str | None, name: str | None) -> str | None:
@@ -207,14 +174,13 @@ def _uuid(header: cppdata.HeaderData, namespace: str | None, name: str | None) -
 def _specs(headers: dict[str, cppdata.HeaderData]) -> list[FeatureSpec]:
     specs: list[FeatureSpec] = []
 
-    # 视频：每台设备使用自己的 PatchesXXXX 表；Resolver 证据共用。
     for header_name, namespace, os_name in (
         ('UserSonomaVideoData.hpp', 'UserSonomaVideoData', 'Darwin23'),
         ('UserSequoiaVideoData.hpp', 'UserSequoiaVideoData', 'Darwin24'),
         ('UserVideoDecodeData.hpp', 'UserVideoDecodeData', 'Darwin25'),
     ):
         header = headers[header_name]
-        for device, table in _device_patches(header, namespace):
+        for device in header.array(namespace, 'DeviceIDs').items:
             specs.append(
                 FeatureSpec(
                     key=f'Vcn2Decode_{os_name}_{device:04X}',
@@ -224,7 +190,7 @@ def _specs(headers: dict[str, cppdata.HeaderData]) -> list[FeatureSpec]:
                     evidence='RelocationAwareFullFunction',
                     header=header_name,
                     namespace=namespace,
-                    patches=table,
+                    patches='Patches',
                     functions='ResolverFunctions',
                     locations='ResolverLocations',
                     uuid_namespace=namespace,
@@ -234,7 +200,7 @@ def _specs(headers: dict[str, cppdata.HeaderData]) -> list[FeatureSpec]:
 
     for namespace, os_name in (('UserSonomaSurfaceData', 'Darwin23'), ('UserSequoiaSurfaceData', 'Darwin24')):
         header = headers[namespace + '.hpp']
-        for device, table in _device_patches(header, namespace):
+        for device in header.array(namespace, 'DeviceIDs').items:
             specs.append(
                 FeatureSpec(
                     key=f'DisplaySRD_{os_name}_{device:04X}',
@@ -244,7 +210,7 @@ def _specs(headers: dict[str, cppdata.HeaderData]) -> list[FeatureSpec]:
                     evidence='RelocationAwareFullFunction',
                     header=namespace + '.hpp',
                     namespace=namespace,
-                    patches=table,
+                    patches='Patches',
                     functions='ResolverFunctions',
                     locations='ResolverLocations',
                     uuid_namespace=namespace,
@@ -274,10 +240,15 @@ def _feature(spec: FeatureSpec, headers: dict[str, cppdata.HeaderData]) -> dict:
     locations = _parse_locations(header, namespace) if spec.locations else []
     patches: list[dict] = []
     if spec.patches:
-        base = None
-        if spec.patches != 'Patches' and header.maybe_array(namespace, 'Patches') is not None:
-            base = _parse_patches(header, namespace, 'Patches', None)
-        patches = _parse_patches(header, namespace, spec.patches, base)
+        patches = _parse_patches(header, namespace, spec.patches)
+        pci_site = header.maybe_array(namespace, 'PCISite')
+        if pci_site is not None and spec.device_id:
+            site, offset = pci_site.items
+            patch = patches[site]
+            payload = patch['_patched']
+            patched = payload[:offset] + spec.device_id.to_bytes(2, 'little') + payload[offset + 2:]
+            patch['_patched'] = patched
+            patch['patchedSha256'] = hashlib.sha256(patched).hexdigest()
 
     if spec.patch_indices is not None:
         patches = [patches[index] for index in spec.patch_indices]
@@ -438,7 +409,8 @@ def emit_cpp(features: list[dict]) -> str:
             lines.append(f'inline constexpr UserCacheResolver::Location Locations_{name}[] = {{{locations}}};')
             feature['_locations'] = f'Locations_{name}'
         elif feature['locations']:
-            lines.append(f'inline constexpr auto {name} = makeSites({patches}, {namespace}::ResolverLocations);')
+            pci = f', {namespace}::PCISite, 0x{spec.device_id:04X}' if spec.device_id else ''
+            lines.append(f'inline constexpr auto {name} = makeSites({patches}, {namespace}::ResolverLocations{pci});')
         else:
             lines.append(f'inline constexpr auto {name} = makeSites({patches});')
         feature['_sites'] = f'{name}.sites'

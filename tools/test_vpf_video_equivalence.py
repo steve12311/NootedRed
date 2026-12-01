@@ -1,4 +1,4 @@
-"""既有 Resolver 与当前生产计划的视频等价性。"""
+"""比较 1.0.0 与当前生产计划的视频补丁字节和读取次数。"""
 from __future__ import annotations
 
 import json
@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'tools/vpf'))
 import plan_dump
 import schema
 
-LEGACY_REVISION = '6fb1aa6'
+LEGACY_REVISION = '71454ac'
 
 
 def _compiler() -> list[str]:
@@ -35,13 +35,16 @@ class EquivalenceTests(unittest.TestCase):
         WORK.mkdir(parents=True, exist_ok=True)
         old = WORK / 'legacy-headers'
         old.mkdir(exist_ok=True)
-        for name in ('UserVideoDecodeResolver.hpp',):
+        names = ('UserVideoDecodeResolver', 'UserPatchProfiles', 'UserVideoDecodeData', 'UserSequoiaVideoData',
+                 'UserSonomaVideoData', 'UserSurfaceSyncData', 'UserSequoiaSurfaceData', 'UserSonomaSurfaceData')
+        for stem in names:
+            name = f'{stem}.hpp'
             try:
                 content = subprocess.check_output(
                     ['git', 'show', f'{LEGACY_REVISION}:NootedRed/{name}'], cwd=ROOT, text=True, timeout=15
                 )
             except subprocess.CalledProcessError:
-                raise unittest.SkipTest(f'缺少 {LEGACY_REVISION} 的旧 Resolver 头')
+                raise unittest.SkipTest(f'缺少 {LEGACY_REVISION} 的 {name}')
             (old / name).write_text(content)
         stub = WORK / 'stubs/IOKit/IOTypes.h'
         stub.parent.mkdir(parents=True, exist_ok=True)
@@ -61,13 +64,13 @@ class EquivalenceTests(unittest.TestCase):
         cls.old = json.loads(subprocess.check_output([str(executable)], text=True, timeout=60))
         cls.current = plan_dump.dump_plans()
         cls.old_by_key = {_key(plan): plan for plan in cls.old['plans']}
-        cls.current_by_key = {_key(plan): plan for plan in cls.current['plans'] if plan['feature'] == 'Vcn2Decode' and plan['os'] in ('Darwin24', 'Darwin25')}
+        cls.current_by_key = {_key(plan): plan for plan in cls.current['plans'] if plan['feature'] == 'Vcn2Decode'}
 
     def test_plan_set_is_complete(self):
         self.assertEqual(self.old['kind'], 'vpf.video-legacy')
-        self.assertEqual(len(self.old_by_key), 8)
+        self.assertEqual(len(self.old_by_key), 12)
         self.assertEqual(set(self.old_by_key), set(self.current_by_key))
-        self.assertEqual(len(self.current_by_key), 8)
+        self.assertEqual(len(self.current_by_key), 12)
         for plan in self.current_by_key.values():
             self.assertEqual(plan['state'], 'AllOriginal')
             self.assertEqual(len(plan['images']), 3)

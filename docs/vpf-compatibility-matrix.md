@@ -14,7 +14,7 @@
 
 ## 2. 显示组
 
-支持的 PCI ID（`UserSurfaceSyncData::DevicePatches`）：
+支持的 PCI ID（`UserSurfaceSyncData::DeviceIDs`）：
 
 `0x1638`、`0x15D8`、`0x15DD`、`0x15E7`、`0x1636`、`0x164C`。
 

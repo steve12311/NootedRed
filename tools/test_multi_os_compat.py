@@ -40,13 +40,17 @@ int main(){
   for(unsigned device:{0x15E7U,0x1636U,0x1638U,0x164CU}){
    const auto* manifest=VPF::ManifestData::find(VPF::FeatureId::Vcn2Decode,VPF::displayOsMask(major),device);
    assert(manifest && manifest->resolver.siteCount==23 && manifest->resolver.functionCount==19);
-   const auto* patches=major==23?UserSonomaVideoData::findDevice(device):
-                       major==24?UserSequoiaVideoData::findDevice(device):UserVideoDecodeData::findDevice(device);
+   UserVideoDecodeResolver::DevicePayload payload;
+   const auto* patches=payload.prepare(device,major);
    assert(patches);
+   for(unsigned i=0;i<manifest->resolver.siteCount;++i){
+    const auto& site=manifest->resolver.sites[i];
+    for(unsigned byte=0;byte<site.size;++byte)assert(patches[i].patched[byte]==site.replacementByte(byte));
+   }
   }
  }
- assert(!UserSonomaSurfaceData::findDevice(0x6860));
- assert(!UserSonomaVideoData::findDevice(0x15DD));
+ assert(!UserPCIPatch::supports(UserSonomaSurfaceData::DeviceIDs,0x6860));
+ assert(!UserPCIPatch::supports(UserSonomaVideoData::DeviceIDs,0x15DD));
  puts("PASS: Darwin 23/24/25 version gates, common display groups, per-version full-function video data and device rejection");
 }
 '''

@@ -15,23 +15,7 @@ static std::map<std::string, unsigned> properties;
 #include "UserCacheResolver.hpp"
 #include "UserCacheSectionData.hpp"
 #include "user-cache-dynamic.hpp"
-#include "UserSequoiaVideoData.hpp"
-#include "UserVideoDecodeData.hpp"
 #include "UserVideoDecodeResolver.hpp"
-
-struct VideoDarwin24
-{
-    static inline constexpr auto& devices   = UserSequoiaVideoData::DevicePatches;
-    static inline constexpr auto& images    = UserSequoiaVideoData::ResolverImages;
-    static inline constexpr auto& functions = UserSequoiaVideoData::ResolverFunctions;
-};
-
-struct VideoDarwin25
-{
-    static inline constexpr auto& devices   = UserVideoDecodeData::DevicePatches;
-    static inline constexpr auto& images    = UserVideoDecodeData::ResolverImages;
-    static inline constexpr auto& functions = UserVideoDecodeData::ResolverFunctions;
-};
 
 static bool first = true;
 
@@ -64,15 +48,15 @@ static void emit(const char* feature, const char* os, UInt32 device, UInt64 base
 }
 
 template<typename Data>
-static void video(const char* os, bool sequoia)
+static void video(const char* os, UInt32 major, const auto& devices)
 {
-    for (const auto& device : Data::devices) {
-        cache(Data::images, Data::functions, true);
+    for (const auto& device : devices) {
+        cache(Data::VideoImages, Data::VideoFunctions, true, Data::VideoTargets, Data::VideoTargetCount);
         UserSharedCache::Input input{reader, {}};
         UInt8                    scan[UserSharedCache::Input::ScanSize];
         input.scanBuffer = scan;
         UserVideoDecodeResolver::Plan plan;
-        assert(UserVideoDecodeResolver::resolve(input, base, device.patches, plan, sequoia));
+        assert(UserVideoDecodeResolver::resolve(input, base, device.patches, plan, major));
         emit("Vcn2Decode", os, device.deviceID, base, plan.reads, plan.patches,
              sizeof(plan.patches) / sizeof(plan.patches[0]));
     }
@@ -81,8 +65,9 @@ static void video(const char* os, bool sequoia)
 int main()
 {
     std::printf("{\"schemaVersion\":1,\"kind\":\"vpf.video-legacy\",\"plans\":[");
-    video<VideoDarwin24>("Darwin24", true);
-    video<VideoDarwin25>("Darwin25", false);
+    video<UserPatchProfiles::Sonoma>("Darwin23", 23, UserSonomaVideoData::DevicePatches);
+    video<UserPatchProfiles::Sequoia>("Darwin24", 24, UserSequoiaVideoData::DevicePatches);
+    video<UserPatchProfiles::Tahoe>("Darwin25", 25, UserVideoDecodeData::DevicePatches);
     std::printf("]}\n");
     return 0;
 }

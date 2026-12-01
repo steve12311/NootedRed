@@ -58,7 +58,8 @@ static VPF::FastResolution beginFast(){VPF::FastResolution fast;
  fast.begin(25,VPF::resolutionProfile(device,0),0,probe,nullptr);return fast;}
 static void video(){
  using namespace UserVideoDecodeData;
- const auto* devicePatches=UserVideoDecodeData::findDevice(device);assert(devicePatches);
+ UserVideoDecodeResolver::DevicePayload payload;
+ const auto* devicePatches=payload.prepare(device,25);assert(devicePatches);
  cache(ResolverImages,ResolverFunctions,true);resetMapping();TEXTBYTES=0;
  UserVideoDecodeResolver::Plan first{};UserSharedCache::Input coldInput{reader,{}};
  auto fastFirst=beginFast();
@@ -90,7 +91,8 @@ static void video(){
 }
 static void rejectedCaches(){
  using namespace UserVideoDecodeData;
- const auto* patches=UserVideoDecodeData::findDevice(device);assert(patches);
+ UserVideoDecodeResolver::DevicePayload payload;
+ const auto* patches=payload.prepare(device,25);assert(patches);
  cache(ResolverImages,ResolverFunctions,true);
  UserRejectedCaches::Table rejected;assert(rejected.init());
  failedRead=base+0x1000;
@@ -140,7 +142,8 @@ int main(){
         source = source.replace('int main(){', r'''
 static void sectionTargets(){
  using namespace VIDEO_DATA;
- const auto* patches=findDevice(device);assert(patches);
+ UserVideoDecodeResolver::DevicePayload payload;
+ const auto* patches=payload.prepare(device,DARWIN_MAJOR);assert(patches);
  cache(ResolverImages,ResolverFunctions,true,SectionTargets,std::size(SectionTargets));
  UserVideoDecodeResolver::Plan plan{};UserSharedCache::Input fixed{reader,{}};
  assert(!UserVideoDecodeResolver::resolveSet(fixed,base,patches,plan,ResolverImages,ResolverFunctions,ResolverLocations,false,nullptr));

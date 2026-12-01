@@ -30,7 +30,13 @@ class PlanTests(unittest.TestCase):
 
     def test_plan_schema_and_bounds(self):
         plans = self.document['plans']
-        self.assertEqual(len(plans), 30)
+        self.assertCountEqual(
+            [(plan['feature'], plan['os'], plan['deviceID']) for plan in plans],
+            [('Vcn2Decode', os, device) for os in ('Darwin23', 'Darwin24', 'Darwin25')
+             for device in (0x15E7, 0x1636, 0x1638, 0x164C)]
+            + [('DisplaySRD', os, device) for os in ('Darwin23', 'Darwin24')
+               for device in (0x15D8, 0x15DD, 0x15E7, 0x1636, 0x1638, 0x164C)],
+        )
         keys = set()
         for plan in plans:
             key = compare_plan.plan_key(plan)

@@ -58,14 +58,17 @@ def main():
         for i, fn in enumerate(old['functions']):
             source += f'    {{{fn["image"]}, {fn["rva"]}ULL, Bytes{i}, sizeof(Bytes{i}), Refs{i}, std::size(Refs{i}), Refs{i}, std::size(Refs{i})}},\n'
         source += '};\n}\n'
+    pci_site, pci_offset = current.array(NAMESPACE, 'PCISite').items
     for device, patches in baseline['devices'].items():
         for i, (f, offset) in enumerate(baseline['locations']):
             old_refs = [[r[0] - offset, *r[1:]] for r in baseline['surface']['functions'][f]['patchedRefs']
                         if offset <= r[0] and r[0] + 4 <= offset + len(bytes.fromhex(patches[i]))]
             new_refs = [[r[0] - offset, *r[1:]] for r in current.array(NAMESPACE, f'ResolverPatchedRefs{f}').items
                         if offset <= r[0] and r[0] + 4 <= offset + len(bytes.fromhex(patches[i]))]
-            name = ['Init' + device, 'Patched1'][i]
-            assert normalized(bytes.fromhex(patches[i]), old_refs) == normalized(current.byte_array(NAMESPACE, name), new_refs)
+            replacement = bytearray(current.byte_array(NAMESPACE, f'Patched{i}'))
+            if i == pci_site:
+                replacement[pci_offset:pci_offset + 2] = int(device, 16).to_bytes(2, 'little')
+            assert normalized(bytes.fromhex(patches[i]), old_refs) == normalized(replacement, new_refs)
     harness = r'''
 #include <cassert>
 #include <cstdio>
@@ -95,14 +98,14 @@ static bool resolve(unsigned device,bool buffered){
  return true;
 }
 int main(){unsigned cases=0;
- for(bool old:{false,true})for(bool buffered:{false,true})for(auto&device:UserSequoiaSurfaceData::DevicePatches){
-  setup(old);assert(resolve(device.deviceID,buffered));assert(resolve(device.deviceID,buffered));cases+=2;
+ for(bool old:{false,true})for(bool buffered:{false,true})for(auto deviceID:UserSequoiaSurfaceData::DeviceIDs){
+  setup(old);assert(resolve(deviceID,buffered));assert(resolve(deviceID,buffered));cases+=2;
   setup(old);const auto&fn=old?Old::Functions[2]:UserSequoiaSurfaceData::ResolverFunctions[2];
-  uint8_t bad=fn.original[32]^1;put(functionAddresses[2]+32,&bad,1);assert(!resolve(device.deviceID,buffered));cases++;
+  uint8_t bad=fn.original[32]^1;put(functionAddresses[2]+32,&bad,1);assert(!resolve(deviceID,buffered));cases++;
   setup(old);auto ref=(old?Old::Functions[2]:UserSequoiaSurfaceData::ResolverFunctions[2]).originalRefs[0];
   uint8_t field[4];uint64_t target=0;assert(reader(functionAddresses[2]+ref.offset,field,4)==0);
   assert(UserSharedCache::relativeTarget(functionAddresses[2]+ref.offset,0,field,target));
-  rel(functionAddresses[2],ref.offset,target+4);assert(!resolve(device.deviceID,buffered));cases++;
+  rel(functionAddresses[2],ref.offset,target+4);assert(!resolve(deviceID,buffered));cases++;
  }
  printf("PASS %u cases: 15.8.1 frozen functions / 15.8.3 functions, simulated section layouts, six GPUs, idempotency and target/instruction rejection\n",cases);
 }

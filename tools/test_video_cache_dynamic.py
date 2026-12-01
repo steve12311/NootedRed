@@ -134,7 +134,7 @@ static kern_return_t query(vm_map_t,uint64_t* a,uint64_t* size,unsigned*,int* p,
  i->object_id=0x1234;i->share_mode=cleanPage(*a)?5:2;i->shadow_depth=0;return 0;}
 static void setup(unsigned id){
  using namespace UserVideoDecodeData;cache(ResolverImages,ResolverFunctions,true);cleanBlocks=blocks;
- NRed::device=id;devicePatches=findDevice(id);assert(devicePatches);
+ NRed::device=id;devicePatches=devicePayload.prepare(id,PROFILE_MAJOR);assert(devicePatches);
  VPF::ResolutionDiagnostics::setEnabled(true);VPF::resolutionCache.init();
  drmClient=false;clientEntitlement=nullptr;drmTouchedPages.clear();maxima.clear();
  published={};seenStages=appliedCount=errorCount=0;originalCheck=reinterpret_cast<uint64_t>(original);readUser=reader;writeUser=writer;getTaskMap=map;queryRegion=query;
@@ -205,8 +205,13 @@ int main(){
   assert(enabled.routes==2&&properties.at("NRedVCNUserEnabled")==1);
   assert(properties.at("NRedDRMVideoRevision")==5);
   assert(properties.at("NRedVP9State")==1&&VP9::lock&&VP9::plan);
-  assert(devicePatches==(major==23?INIT_SONOMA::findDevice(0x1638):
-                         major==24?INIT_SEQUOIA::findDevice(0x1638):INIT_TAHOE::findDevice(0x1638)));
+  assert(devicePatches==devicePayload.patches);
+  const auto* expected=major==23?INIT_SONOMA::Patches:
+                       major==24?INIT_SEQUOIA::Patches:INIT_TAHOE::Patches;
+  for(unsigned i=0;i<UserVideoDecodeResolver::PatchCount;++i){
+   assert(devicePatches[i].offset==expected[i].offset&&devicePatches[i].size==expected[i].size);
+   assert(memcmp(devicePatches[i].patched,expected[i].patched,expected[i].size)==0);
+  }
   for(unsigned device:{0x15D8U,0x15DDU,0xFFFF1638U}){
    NRed::device=device;KernelPatcher rejected;UserVideoDecode::init(rejected);assert(rejected.routes==0);
   }

@@ -46,6 +46,15 @@ namespace VPF
         UInt32       size;
         const UInt8* original;
         const UInt8* replacement;
+        UInt32       pciOffset{0};
+        UInt32       pciDevice{0};
+
+        constexpr UInt8 replacementByte(UInt32 index) const
+        {
+            if (pciDevice && index == pciOffset) { return static_cast<UInt8>(pciDevice); }
+            if (pciDevice && index == pciOffset + 1) { return static_cast<UInt8>(pciDevice >> 8); }
+            return replacement[index];
+        }
     };
 
     struct ResolverView
@@ -80,12 +89,17 @@ namespace VPF
 
     template<typename Patch, size_t N>
     constexpr SiteArray<Patch, N> makeSites(const Patch (&patches)[N],
-                                            const UserCacheResolver::Location (&locations)[N])
+                                            const UserCacheResolver::Location (&locations)[N],
+                                            const UInt32* pciSite = nullptr, UInt32 deviceID = 0)
     {
         SiteArray<Patch, N> result{};
         for (size_t i = 0; i < N; ++i) {
             result.sites[i] = {locations[i].function, locations[i].offset, patches[i].size, patches[i].original,
                                patches[i].patched};
+        }
+        if (pciSite) {
+            result.sites[pciSite[0]].pciOffset = pciSite[1];
+            result.sites[pciSite[0]].pciDevice = deviceID;
         }
         return result;
     }

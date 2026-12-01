@@ -157,6 +157,7 @@ namespace
     };
     VideoLedger                       videoLedger;
     UInt32                            darwinMajor{0};
+    UserVideoDecodeResolver::DevicePayload devicePayload;
     const UserVideoDecodeData::Patch* devicePatches{nullptr};
     constexpr auto                    PatchCount   = arrsize(UserVideoDecodeData::Patches);
     constexpr UInt32                  Capacity     = PatchCount + UserVideoDecodeResolver::RDDPatchCount;
@@ -1164,7 +1165,7 @@ void UserVideoDecode::init(KernelPatcher& patcher)
     rejectTrace            = checkKernelArgument("-NRedRejectTrace");
     NRed::singleton().setProp32("NRedVCNRejectedCacheTable", rejectedCaches.init() ? 1 : 0);
     darwinMajor            = currentKernelVersion().major();
-    const auto* candidates = UserVideoDecodeResolver::findDevice(deviceID, darwinMajor);
+    const auto* candidates = devicePayload.prepare(deviceID, darwinMajor);
     if (!candidates) {
         NRed::singleton().setProp32("NRedVCNUserRejected", 3);
         return;

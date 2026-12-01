@@ -4,6 +4,7 @@ import hashlib
 import json
 import struct
 import subprocess
+from pci_patch_data import device_table, pci_offset
 from metal_cache import CacheReader, macho, array, IMAGE
 from display_devices import supported_devices
 from cache_resolver_data import ResolverData
@@ -86,20 +87,8 @@ def main():
         header += "inline constexpr Patch SrdSharedPatches[] = {\n" + ",\n".join(
             f"    {{0x{r['address']-cache.base:X}ULL, Original{i}, {'SrdSharedPatched0' if i == 0 else 'Patched1'}, sizeof(Original{i})}}"
             for i, r in enumerate(records)) + "\n};\n"
-        for entry in device_records[1:]:
-            suffix = f"{entry['device_id']:04X}"
-            header += array(f"SharedInit{suffix}", bytes.fromhex(entry["srd_shared_records"][0]["patched"]))
-            header += f"inline constexpr Patch SharedPatches{suffix}[] = {{\n"
-            header += (f"    {{SrdSharedPatches[0].offset, Original0, SharedInit{suffix}, sizeof(Original0)}},\n"
-                       f"    SrdSharedPatches[1]\n}};\n")
-        header += "struct DevicePatchSet { UInt32 deviceID; const Patch* shared; };\n"
-        header += "inline constexpr DevicePatchSet DevicePatches[] = {\n"
-        header += "    {0x1638, SrdSharedPatches},\n"
-        header += ",\n".join(f"    {{0x{e['device_id']:04X}, SharedPatches{e['device_id']:04X}}}"
-                             for e in device_records[1:]) + "\n};\n"
-        header += ("inline constexpr const DevicePatchSet* findDevice(UInt32 deviceID) {\n"
-                   "    for (const auto& entry : DevicePatches) { if (entry.deviceID == deviceID) { return &entry; } }\n"
-                   "    return nullptr;\n}\n")
+        offset = pci_offset(candidate_payload, bytes.fromhex('817e0c'))
+        header += device_table(supported_devices(), 0, offset)
         # 动态缓存解析只接受相同实现的完整函数；UUID 不参与兼容判定。
         targets = [0x7FFB10FC1DE8, 0x7FFB10C5622B, 0x7FFB10C565C6]
         init_address = originals['init']['address']

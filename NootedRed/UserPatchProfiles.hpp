@@ -15,6 +15,7 @@ namespace UserPatchProfiles
     {
         static inline constexpr auto& Original0          = UserSonomaSurfaceData::Original0;
         static inline constexpr auto& Original1          = UserSonomaSurfaceData::Original1;
+        static inline constexpr auto& Patched0     = UserSonomaSurfaceData::Patched0;
         static inline constexpr auto& Patched1           = UserSonomaSurfaceData::Patched1;
         static inline constexpr auto& NativeOverride     = UserSonomaSurfaceData::ResolverOriginal2;
         static inline constexpr auto& SurfaceImages      = UserSonomaSurfaceData::ResolverImages;
@@ -24,8 +25,11 @@ namespace UserPatchProfiles
         static inline constexpr auto& VideoLocations     = UserSonomaVideoData::ResolverLocations;
         static inline constexpr auto& VideoTargets       = UserSonomaVideoData::SectionTargets;
         static inline constexpr auto  FairPlayDecodeMask = UserSonomaVideoData::FairPlayDecodeMask;
-        static constexpr auto         videoDevice        = UserSonomaVideoData::findDevice;
-        static constexpr auto         findSurfaceDevice  = UserSonomaSurfaceData::findDevice;
+        static inline constexpr auto& VideoPCISite = UserSonomaVideoData::PCISite;
+        static inline constexpr auto& VideoPatches = UserSonomaVideoData::Patches;
+        static inline constexpr auto& VideoDevices = UserSonomaVideoData::DeviceIDs;
+        static inline constexpr auto  SurfacePCIOffset= UserSonomaSurfaceData::PCISite[1];
+        static inline constexpr auto& SurfaceDevices= UserSonomaSurfaceData::DeviceIDs;
         using VTRDD                                      = UserVTRDDCandidateData::Sonoma::Profile;
     };
 
@@ -33,6 +37,7 @@ namespace UserPatchProfiles
     {
         static inline constexpr auto& Original0          = UserSequoiaSurfaceData::Original0;
         static inline constexpr auto& Original1          = UserSequoiaSurfaceData::Original1;
+        static inline constexpr auto& Patched0     = UserSequoiaSurfaceData::Patched0;
         static inline constexpr auto& Patched1           = UserSequoiaSurfaceData::Patched1;
         static inline constexpr auto& NativeOverride     = UserSequoiaSurfaceData::ResolverOriginal2;
         static inline constexpr auto& SurfaceImages      = UserSequoiaSurfaceData::ResolverImages;
@@ -42,8 +47,11 @@ namespace UserPatchProfiles
         static inline constexpr auto& VideoLocations     = UserSequoiaVideoData::ResolverLocations;
         static inline constexpr auto& VideoTargets       = UserSequoiaVideoData::SectionTargets;
         static inline constexpr auto  FairPlayDecodeMask = UserSequoiaVideoData::FairPlayDecodeMask;
-        static constexpr auto         videoDevice        = UserSequoiaVideoData::findDevice;
-        static constexpr auto         findSurfaceDevice  = UserSequoiaSurfaceData::findDevice;
+        static inline constexpr auto& VideoPCISite = UserSequoiaVideoData::PCISite;
+        static inline constexpr auto& VideoPatches = UserSequoiaVideoData::Patches;
+        static inline constexpr auto& VideoDevices = UserSequoiaVideoData::DeviceIDs;
+        static inline constexpr auto  SurfacePCIOffset= UserSequoiaSurfaceData::PCISite[1];
+        static inline constexpr auto& SurfaceDevices= UserSequoiaSurfaceData::DeviceIDs;
         using VTRDD                                      = UserVTRDDCandidateData::Sequoia::Profile;
     };
 
@@ -67,14 +75,6 @@ namespace UserPatchProfiles
         static constexpr auto  OverrideRVA            = Functions[1].rva;
         static constexpr auto  NativeOverrideRVA      = Functions[2].rva;
         static constexpr UInt32 VideoTargetCount   = sizeof(Data::VideoTargets) / sizeof(Data::VideoTargets[0]);
-
-        static bool surfaceDevice(UInt32 id, UserSurfaceSyncData::DevicePatchSet& device)
-        {
-            const auto* source = Data::findSurfaceDevice(id);
-            if (!source) { return false; }
-            device = {id, source};
-            return true;
-        }
     };
 
     using Sonoma  = SectionProfile<SonomaData>;
@@ -104,14 +104,12 @@ namespace UserPatchProfiles
         static inline constexpr auto  FairPlayDecodeMask     = UserVideoDecodeData::FairPlayDecodeMask;
         static inline constexpr const UserCacheSectionData::Target* VideoTargets       = nullptr;
         static inline constexpr UInt32                              VideoTargetCount   = 0;
-        static const UserVideoDecodeData::Patch* videoDevice(UInt32 id) { return UserVideoDecodeData::findDevice(id); }
-        static bool                              surfaceDevice(UInt32 id, UserSurfaceSyncData::DevicePatchSet& device)
-        {
-            const auto* source = UserSurfaceSyncData::findDevice(id);
-            if (!source) { return false; }
-            device = *source;
-            return true;
-        }
+        static inline constexpr auto& VideoPCISite    = UserVideoDecodeData::PCISite;
+        static inline constexpr auto  SurfacePCIOffset= UserSurfaceSyncData::PCISite[1];
+        static inline constexpr auto& SurfaceDevices  = UserSurfaceSyncData::DeviceIDs;
+        static inline constexpr auto& Patched0        = UserSurfaceSyncData::SrdSharedPatched0;
+        static inline constexpr auto& VideoPatches    = UserVideoDecodeData::Patches;
+        static inline constexpr auto& VideoDevices    = UserVideoDecodeData::DeviceIDs;
     };
 
     template<typename Callback>

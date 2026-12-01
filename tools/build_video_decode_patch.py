@@ -8,6 +8,7 @@ import struct
 import subprocess
 
 from audit_video_driver import symbols
+from pci_patch_data import device_table, pci_offset
 from metal_cache import CacheReader, array, macho
 from vcn_capabilities import devices
 from cache_resolver_data import ResolverData
@@ -309,26 +310,13 @@ def main():
             variants = [dict(record) for record in records]
             variants[identify_index]['patched'] = identify_variants[device].hex()
             device_records.append({'device_id': device, 'records': variants})
-            if device == 0x1638:
-                continue
-            suffix = f'{device:04X}'
-            header += array(f'Identify{suffix}', identify_variants[device])
-            header += f'inline constexpr Patch Patches{suffix}[] = {{\n'
-            for i in range(len(records)):
-                if i == identify_index:
-                    header += (f'    {{Patches[{i}].offset, Original{i}, Identify{suffix}, sizeof(Original{i})}},\n')
-                else:
-                    header += f'    Patches[{i}],\n'
-            header += '};\n'
-        header += 'struct DevicePatchSet { UInt32 deviceID; const Patch* patches; };\n'
-        header += 'inline constexpr DevicePatchSet DevicePatches[] = {\n'
-        for device, _ in capabilities:
-            name = 'Patches' if device == 0x1638 else f'Patches{device:04X}'
-            header += f'    {{0x{device:04X}, {name}}},\n'
-        header += '};\n'
-        header += ('inline constexpr const Patch* findDevice(UInt32 deviceID) {\n'
-                   '    for (const auto& entry : DevicePatches) { if (entry.deviceID == deviceID) { return entry.patches; } }\n'
-                   '    return nullptr;\n}\n')
+        template = identify_variants[0x1638]
+        offset = pci_offset(template, bytes.fromhex('663d'))
+        for device, payload in identify_variants.items():
+            expected = template[:offset] + struct.pack('<H', device) + template[offset + 2:]
+            if payload != expected:
+                raise ValueError('Identify 载荷差异超出 PCI ID 字段')
+        header += device_table((device for device, _ in capabilities), identify_index, offset)
         header += resolver.header(locations)
         if profile:
             header += resolver.section_header()

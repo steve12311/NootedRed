@@ -1,6 +1,7 @@
 // 仅生成当前视频缓存的补丁计划；UUID 不作为动态路径的兼容依据。
 #pragma once
 #include <UserPatchProfiles.hpp>
+#include <UserPCIPatch.hpp>
 #include <UserVideoDecodeData.hpp>
 #include <VPF/FastResolution.hpp>
 namespace UserVideoDecodeResolver
@@ -107,17 +108,27 @@ namespace UserVideoDecodeResolver
             [&](auto profile) { return resolveRDDSet<typename decltype(profile)::VTRDD>(input, base, plan, fast); });
     }
 
-    inline const UserVideoDecodeData::Patch* findDevice(UInt32 deviceID, UInt32 major)
+    struct DevicePayload
     {
-        const UserVideoDecodeData::Patch* patches = nullptr;
-        UserPatchProfiles::dispatch(major,
-                                    [&](auto profile)
-                                    {
-                                        patches = decltype(profile)::videoDevice(deviceID);
-                                        return patches != nullptr;
-                                    });
-        return patches;
-    }
+        UserVideoDecodeData::Patch patches[PatchCount];
+        UInt8 identify[MaxPatchSize];
+
+        const UserVideoDecodeData::Patch* prepare(UInt32 deviceID, UInt32 major)
+        {
+            const bool supported = UserPatchProfiles::dispatch(major, [&](auto profile)
+            {
+                using Data = decltype(profile);
+                if (!UserPCIPatch::supports(Data::VideoDevices, deviceID)) { return false; }
+                memcpy(patches, Data::VideoPatches, sizeof(patches));
+                auto& site = patches[Data::VideoPCISite[0]];
+                memcpy(identify, site.patched, site.size);
+                UserPCIPatch::bind(identify, Data::VideoPCISite[1], deviceID);
+                site.patched = identify;
+                return true;
+            });
+            return supported ? patches : nullptr;
+        }
+    };
 
     inline UInt32 fairPlayMask(UInt32 major)
     {
@@ -134,7 +145,6 @@ namespace UserVideoDecodeResolver
     inline bool resolve(UserSharedCache::Input& input, UInt64 base, const UserVideoDecodeData::Patch* patches,
                         Plan& plan, UInt32 major = 25, VPF::FastResolution* fast = nullptr)
     {
-        if (!patches) { return false; }
         return UserPatchProfiles::dispatch(major,
                                            [&](auto profile)
                                            {

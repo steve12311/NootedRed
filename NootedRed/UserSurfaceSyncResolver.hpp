@@ -1,6 +1,7 @@
 // 按驱动路径与完整函数内容解析兼容的共享缓存；仅生成计划，不写入进程。
 #pragma once
 #include <UserPatchProfiles.hpp>
+#include <UserPCIPatch.hpp>
 #include <UserSharedCache.hpp>
 #include <UserSurfaceSyncData.hpp>
 #include <VPF/FastResolution.hpp>
@@ -131,7 +132,7 @@ namespace UserSurfaceSyncResolver
     }
 
     template<typename Data>
-    inline bool resolveCore(Input& input, UInt64 base, const DevicePatchSet& device, Plan& plan, VPF::FastResolution* fast)
+    inline bool resolveCore(Input& input, UInt64 base, UInt32 deviceID, Plan& plan, VPF::FastResolution* fast)
     {
         static_assert(sizeof(Data::Original0) <= Plan::BufferSize && sizeof(Data::Original1) == 10);
         auto& image = plan.image;
@@ -146,7 +147,9 @@ namespace UserSurfaceSyncResolver
         constexpr UInt32 TotalFunctions = 3;
         constexpr UInt32 SettingsIndex = 0, InitIndex = 1, OverrideIndex = 2;
         UInt64 settings{0}, init{0}, overrideAddress{0}, targets[3]{};
-        const UInt8* const   variants[]  = {Data::Original0, device.shared[0].patched};
+        memcpy(plan.patched[0], Data::Patched0, sizeof(Data::Original0));
+        UserPCIPatch::bind(plan.patched[0], Data::SurfacePCIOffset, deviceID);
+        const UInt8* const   variants[]  = {Data::Original0, plan.patched[0]};
         const RelativeField* links[]     = {Data::OriginalInitLinks, Data::SharedInitLinks};
         const auto           matchInitAt = [&](UInt64 address, UInt64* result)
         {
@@ -317,10 +320,8 @@ namespace UserSurfaceSyncResolver
                 fast->publish(VPF::FunctionGroup::DisplayCore, locations, functionImages, TotalFunctions);
             }
         }
-        const auto* source = device.shared;
         const auto* patchedLinks = Data::SharedInitLinks;
         memcpy(plan.original[0], Data::Original0, sizeof(Data::Original0));
-        memcpy(plan.patched[0], source[0].patched, sizeof(Data::Original0));
         for (UInt32 k = 0; k < 3; ++k) {
             if (!setRelative(plan.original[0], Data::OriginalInitLinks[k].offset, init,
                              targets[Data::OriginalInitLinks[k].target])
@@ -367,9 +368,8 @@ namespace UserSurfaceSyncResolver
                                            [&](auto profile)
                                            {
                                                using Data = decltype(profile);
-                                               DevicePatchSet device{};
-                                               return Data::surfaceDevice(deviceID, device)
-                                                      && resolveCore<Data>(input, base, device, plan, fast);
+                                               return UserPCIPatch::supports(Data::SurfaceDevices, deviceID)
+                                                      && resolveCore<Data>(input, base, deviceID, plan, fast);
                                            });
     }
 

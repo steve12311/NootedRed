@@ -165,25 +165,26 @@ int main(){
  puts("PASS real RDD repeated installation proof");
 #else
  for(unsigned repeat=0;repeat<REPEAT;repeat++){
- for(auto&device:SURFACE_DATA::DevicePatches){
+ for(auto deviceID:SURFACE_DATA::DeviceIDs){
   calls=0;bytesRead=0;auto start=clock();
   UserSurfaceSyncResolver::Plan plan;
   plan.input={reader,{}};plan.input.scanBuffer=plan.scan;
-  assert(UserSurfaceSyncResolver::resolveMetal(plan.input,base,device.deviceID,plan,MAJOR));
-  printf("PERF surface device=%x calls=%u bytes=%llu cpu_ms=%.3f\n",device.deviceID,calls,bytesRead,1000.0*(clock()-start)/CLOCKS_PER_SEC);
-  originals(plan,2);printf("PASS real surface device=%x reads=%u\n",device.deviceID,plan.reads);
+  assert(UserSurfaceSyncResolver::resolveMetal(plan.input,base,deviceID,plan,MAJOR));
+  printf("PERF surface device=%x calls=%u bytes=%llu cpu_ms=%.3f\n",deviceID,calls,bytesRead,1000.0*(clock()-start)/CLOCKS_PER_SEC);
+  originals(plan,2);printf("PASS real surface device=%x reads=%u\n",deviceID,plan.reads);
  }
- if(!DISPLAY_ONLY)for(auto&device:VIDEO_DATA::DevicePatches){
+ if(!DISPLAY_ONLY)for(auto deviceID:VIDEO_DATA::DeviceIDs){
   calls=0;bytesRead=0;auto start=clock();
   UserVideoDecodeResolver::Plan plan;
   UserSharedCache::Input input{reader,{}};
 #if OPTIMIZED
   uint8_t scan[UserSharedCache::Input::ScanSize];input.scanBuffer=scan;
 #endif
-  assert(UserVideoDecodeResolver::resolve(input,base,device.patches,plan,MAJOR));
+  UserVideoDecodeResolver::DevicePayload payload;
+  assert(UserVideoDecodeResolver::resolve(input,base,payload.prepare(deviceID,MAJOR),plan,MAJOR));
   originals(plan,sizeof(plan.patches)/sizeof(plan.patches[0]));
-  printf("PASS real video device=%x reads=%u bytes=%u\n",device.deviceID,plan.reads,input.bytes);
-  printf("PERF video device=%x calls=%u bytes=%llu cpu_ms=%.3f\n",device.deviceID,calls,bytesRead,1000.0*(clock()-start)/CLOCKS_PER_SEC);
+  printf("PASS real video device=%x reads=%u bytes=%u\n",deviceID,plan.reads,input.bytes);
+  printf("PERF video device=%x calls=%u bytes=%llu cpu_ms=%.3f\n",deviceID,calls,bytesRead,1000.0*(clock()-start)/CLOCKS_PER_SEC);
  }
  }
 #endif

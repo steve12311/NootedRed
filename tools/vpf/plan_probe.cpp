@@ -19,7 +19,7 @@ static std::map<std::string, unsigned> properties;
 // 生成数据以 namespace 组织，不能直接作为模板参数；用轻量 traits 暴露数组。
 struct VideoDarwin23
 {
-    static inline constexpr auto& devices     = UserSonomaVideoData::DevicePatches;
+    static inline constexpr auto& devices     = UserSonomaVideoData::DeviceIDs;
     static inline constexpr auto& images      = UserSonomaVideoData::ResolverImages;
     static inline constexpr auto& functions   = UserSonomaVideoData::ResolverFunctions;
     static inline constexpr auto& targets     = UserSonomaVideoData::SectionTargets;
@@ -28,7 +28,7 @@ struct VideoDarwin23
 
 struct VideoDarwin24
 {
-    static inline constexpr auto& devices     = UserSequoiaVideoData::DevicePatches;
+    static inline constexpr auto& devices     = UserSequoiaVideoData::DeviceIDs;
     static inline constexpr auto& images      = UserSequoiaVideoData::ResolverImages;
     static inline constexpr auto& functions   = UserSequoiaVideoData::ResolverFunctions;
     static inline constexpr auto& targets     = UserSequoiaVideoData::SectionTargets;
@@ -37,7 +37,7 @@ struct VideoDarwin24
 
 struct VideoDarwin25
 {
-    static inline constexpr auto&                               devices     = UserVideoDecodeData::DevicePatches;
+    static inline constexpr auto&                               devices     = UserVideoDecodeData::DeviceIDs;
     static inline constexpr auto&                               images      = UserVideoDecodeData::ResolverImages;
     static inline constexpr auto&                               functions   = UserVideoDecodeData::ResolverFunctions;
     static inline constexpr const UserCacheSectionData::Target* targets     = nullptr;
@@ -166,31 +166,32 @@ static void checkImages(const VerifiedPatchPlan& plan, const UserCacheResolver::
 template<typename Data>
 static void testVideo(const char* os, const UInt32 osMask, const UInt32 major)
 {
-    for (const auto& device : Data::devices) {
+    for (auto deviceID : Data::devices) {
         cache(Data::images, Data::functions, true, Data::targets, Data::targetCount);
         UserSharedCache::Input input{reader, {}};
         UInt8                    scan[UserSharedCache::Input::ScanSize];
         input.scanBuffer = scan;
         UserVideoDecodeResolver::Plan legacy;
         char                          label[128];
-        std::snprintf(label, sizeof(label), "video %s device %04X", os, device.deviceID);
-        check(UserVideoDecodeResolver::resolve(input, base, device.patches, legacy, major), label);
-        const auto* manifest = VPF::ManifestData::find(VPF::FeatureId::Vcn2Decode, osMask, device.deviceID);
+        std::snprintf(label, sizeof(label), "video %s device %04X", os, deviceID);
+        UserVideoDecodeResolver::DevicePayload payload;
+        check(UserVideoDecodeResolver::resolve(input, base, payload.prepare(deviceID, major), legacy, major), label);
+        const auto* manifest = VPF::ManifestData::find(VPF::FeatureId::Vcn2Decode, osMask, deviceID);
         check(manifest != nullptr, label);
         if (!manifest) { continue; }
         VerifiedPatchPlan plan;
         check(VPF::adaptVideo(plan, *manifest, base, input.cache, legacy, PlanState::AllOriginal), label);
         checkPlan(plan, legacy.patches, manifest->resolver.siteCount, legacy.reads, label);
         checkImages(plan, legacy.images, manifest->resolver.imageCount, *manifest, label);
-        emitPlan("Vcn2Decode", os, device.deviceID, PlanState::AllOriginal, plan);
+        emitPlan("Vcn2Decode", os, deviceID, PlanState::AllOriginal, plan);
     }
 }
 
-template<typename Data, typename Device, size_t Devices>
-static void testSectionSurface(const char* os, UInt32 osMask, UInt32 major, const Device (&devices)[Devices])
+template<typename Data, size_t Devices>
+static void testSectionSurface(const char* os, UInt32 osMask, UInt32 major, const UInt32 (&devices)[Devices])
 {
     const auto& functions = Data::SurfaceFunctions;
-    for (const auto& device : devices) {
+    for (auto deviceID : devices) {
         cache(Data::SurfaceImages, functions, true);
         const auto constant = imageAddresses[0] + 0x71064;
         rel(functionAddresses[0], functions[0].originalRefs[0].offset, constant);
@@ -201,17 +202,17 @@ static void testSectionSurface(const char* os, UInt32 osMask, UInt32 major, cons
 
         UserSurfaceSyncResolver::Plan legacy;
         char                          label[128];
-        std::snprintf(label, sizeof(label), "surface %s device %04X", os, device.deviceID);
+        std::snprintf(label, sizeof(label), "surface %s device %04X", os, deviceID);
         legacy.input            = {reader, {}};
         legacy.input.scanBuffer = legacy.scan;
-        check(UserSurfaceSyncResolver::resolveMetal(legacy.input, base, device.deviceID, legacy, major), label);
-        const auto* manifest = VPF::ManifestData::find(VPF::FeatureId::DisplaySRD, osMask, device.deviceID);
+        check(UserSurfaceSyncResolver::resolveMetal(legacy.input, base, deviceID, legacy, major), label);
+        const auto* manifest = VPF::ManifestData::find(VPF::FeatureId::DisplaySRD, osMask, deviceID);
         check(manifest != nullptr, label);
         if (!manifest) { continue; }
         VerifiedPatchPlan plan;
         check(VPF::adaptSurface(plan, *manifest, base, legacy.input.cache, legacy, 2, PlanState::AllOriginal), label);
         checkPlan(plan, legacy.patches, 2, legacy.reads, label);
-        emitPlan("DisplaySRD", os, device.deviceID, PlanState::AllOriginal, plan);
+        emitPlan("DisplaySRD", os, deviceID, PlanState::AllOriginal, plan);
     }
 }
 
@@ -240,9 +241,9 @@ int main(int argc, char** argv)
     testVideo<VideoDarwin24>("Darwin24", VPF::OsDarwin24, 24);
     testVideo<VideoDarwin25>("Darwin25", VPF::OsDarwin25, 25);
     testSectionSurface<UserPatchProfiles::Sequoia>("Darwin24", VPF::OsDarwin24, 24,
-                                                   UserSequoiaSurfaceData::DevicePatches);
+                                                   UserSequoiaSurfaceData::DeviceIDs);
     testSectionSurface<UserPatchProfiles::Sonoma>("Darwin23", VPF::OsDarwin23, 23,
-                                                  UserSonomaSurfaceData::DevicePatches);
+                                                  UserSonomaSurfaceData::DeviceIDs);
     testSiteOverlap();
     if (jsonMode) { std::printf("]}\n"); }
     if (failures) {

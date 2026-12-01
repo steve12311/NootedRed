@@ -49,13 +49,13 @@ int main()
     VPF::ResolutionDiagnostics::setEnabled(true);
     for (unsigned major : {23, 24, 25}) {
         hostMajor = major;
-        for (const auto& device : UserSurfaceSyncData::DevicePatches) {
-            NRed::singleton().device = device.deviceID;
+        for (auto deviceID : UserSurfaceSyncData::DeviceIDs) {
+            NRed::singleton().device = deviceID;
             const auto os = VPF::displayOsMask(major);
-            const auto* feature = VPF::ManifestData::find(VPF::FeatureId::DisplayMetalTopology, os, device.deviceID);
-            const auto* display = VPF::DisplayManifestData::find(VPF::DisplayFeature::MetalTopology, os, device.deviceID);
+            const auto* feature = VPF::ManifestData::find(VPF::FeatureId::DisplayMetalTopology, os, deviceID);
+            const auto* display = VPF::DisplayManifestData::find(VPF::DisplayFeature::MetalTopology, os, deviceID);
             assert(feature && display && display->group == VPF::DisplayGroup::MetalTopology);
-            assert(MetalTopology::prepare(device.deviceID));
+            assert(MetalTopology::prepare(deviceID));
             cache(images, functions);
             const auto address = functionAddresses[0];
             const auto first = imageAddresses[0] + 0x71100 + major * 16;
@@ -80,7 +80,7 @@ int main()
                 UserSharedCache::Input input{reader, {}};
                 input.scanBuffer = scan;
                 VPF::FastResolution fast{};
-                fast.begin(major, VPF::resolutionProfile(device.deviceID, 0), 0, probe, &objectId);
+                fast.begin(major, VPF::resolutionProfile(deviceID, 0), 0, probe, &objectId);
                 const bool resolved = MetalTopology::resolve(input, base, fast, manifest ? *manifest : *feature, plan, verified);
                 hot = fast.hot;
                 return resolved;
@@ -118,7 +118,7 @@ int main()
             UInt8 original[MetalTopology::TailSize];
             assert(!reader(site.address, original, sizeof(original)));
             assert(std::memcmp(original, site.original, sizeof(original)) == 0);
-            assert(UserSharedCache::word(site.replacement + 9) % 65536 == device.deviceID);
+            assert(UserSharedCache::word(site.replacement + 9) % 65536 == deviceID);
             put(site.address, site.replacement, site.size);
             assert(resolve() && !hot && std::memcmp(original, verified.site(0).original, sizeof(original)) == 0);
             assert(transaction.prepare(prepared));

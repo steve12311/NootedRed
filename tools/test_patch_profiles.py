@@ -81,8 +81,22 @@ int main(){
    UserSurfaceSyncResolver::Plan wrongBinding{};auto proof=begin(major);
    assert(!surface(major,wrongBinding,proof)&&M::writes==0&&M::protects==0);
   }
-  assert(UserVideoDecodeResolver::findDevice(0x1638,major));
-  assert(!UserVideoDecodeResolver::findDevice(0x15DD,major));
+  for(auto device:UserSurfaceSyncData::DeviceIDs){
+   M::setupOS(device,major);
+   const auto& patch=M::plan.patches[0];
+   const auto offset=UserSurfaceSyncData::PCISite[1];
+   assert(patch.patched[offset]==uint8_t(device)&&patch.patched[offset+1]==uint8_t(device>>8));
+   for(const auto& site:M::plan.patches)M::put(M::base+site.offset,site.patched,site.size);
+   UserSurfaceSyncResolver::Plan installed{};
+   installed.input={M::reader,{}};installed.input.scanBuffer=installed.scan;
+   assert(UserSurfaceSyncResolver::resolveMetal(installed.input,M::base,device,installed,major));
+   const auto other=device==0x1638?0x164CU:0x1638U;
+   installed.input={M::reader,{}};installed.input.scanBuffer=installed.scan;
+   assert(!UserSurfaceSyncResolver::resolveMetal(installed.input,M::base,other,installed,major));
+  }
+  UserVideoDecodeResolver::DevicePayload payload;
+  assert(payload.prepare(0x1638,major));
+  assert(!payload.prepare(0x15DD,major));
   assert(UserVideoDecodeResolver::fairPlayMask(major)!=0);
  }
  assert(!UserPatchProfiles::dispatch(22,[](auto){return true;}));

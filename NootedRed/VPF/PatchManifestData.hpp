@@ -14,30 +14,30 @@ namespace VPF
 namespace ManifestData
 {
 
-inline constexpr auto Sites_Vcn2Decode_Darwin23_15E7 = makeSites(UserSonomaVideoData::Patches15E7, UserSonomaVideoData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin23_1636 = makeSites(UserSonomaVideoData::Patches1636, UserSonomaVideoData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin23_1638 = makeSites(UserSonomaVideoData::Patches, UserSonomaVideoData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin23_164C = makeSites(UserSonomaVideoData::Patches164C, UserSonomaVideoData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin24_15E7 = makeSites(UserSequoiaVideoData::Patches15E7, UserSequoiaVideoData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin24_1636 = makeSites(UserSequoiaVideoData::Patches1636, UserSequoiaVideoData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin24_1638 = makeSites(UserSequoiaVideoData::Patches, UserSequoiaVideoData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin24_164C = makeSites(UserSequoiaVideoData::Patches164C, UserSequoiaVideoData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin25_15E7 = makeSites(UserVideoDecodeData::Patches15E7, UserVideoDecodeData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin25_1636 = makeSites(UserVideoDecodeData::Patches1636, UserVideoDecodeData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin25_1638 = makeSites(UserVideoDecodeData::Patches, UserVideoDecodeData::ResolverLocations);
-inline constexpr auto Sites_Vcn2Decode_Darwin25_164C = makeSites(UserVideoDecodeData::Patches164C, UserVideoDecodeData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin23_1638 = makeSites(UserSonomaSurfaceData::Patches1638, UserSonomaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin23_15D8 = makeSites(UserSonomaSurfaceData::Patches15D8, UserSonomaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin23_15DD = makeSites(UserSonomaSurfaceData::Patches15DD, UserSonomaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin23_15E7 = makeSites(UserSonomaSurfaceData::Patches15E7, UserSonomaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin23_1636 = makeSites(UserSonomaSurfaceData::Patches1636, UserSonomaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin23_164C = makeSites(UserSonomaSurfaceData::Patches164C, UserSonomaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin24_1638 = makeSites(UserSequoiaSurfaceData::Patches1638, UserSequoiaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin24_15D8 = makeSites(UserSequoiaSurfaceData::Patches15D8, UserSequoiaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin24_15DD = makeSites(UserSequoiaSurfaceData::Patches15DD, UserSequoiaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin24_15E7 = makeSites(UserSequoiaSurfaceData::Patches15E7, UserSequoiaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin24_1636 = makeSites(UserSequoiaSurfaceData::Patches1636, UserSequoiaSurfaceData::ResolverLocations);
-inline constexpr auto Sites_DisplaySRD_Darwin24_164C = makeSites(UserSequoiaSurfaceData::Patches164C, UserSequoiaSurfaceData::ResolverLocations);
+inline constexpr auto Sites_Vcn2Decode_Darwin23_15E7 = makeSites(UserSonomaVideoData::Patches, UserSonomaVideoData::ResolverLocations, UserSonomaVideoData::PCISite, 0x15E7);
+inline constexpr auto Sites_Vcn2Decode_Darwin23_1636 = makeSites(UserSonomaVideoData::Patches, UserSonomaVideoData::ResolverLocations, UserSonomaVideoData::PCISite, 0x1636);
+inline constexpr auto Sites_Vcn2Decode_Darwin23_1638 = makeSites(UserSonomaVideoData::Patches, UserSonomaVideoData::ResolverLocations, UserSonomaVideoData::PCISite, 0x1638);
+inline constexpr auto Sites_Vcn2Decode_Darwin23_164C = makeSites(UserSonomaVideoData::Patches, UserSonomaVideoData::ResolverLocations, UserSonomaVideoData::PCISite, 0x164C);
+inline constexpr auto Sites_Vcn2Decode_Darwin24_15E7 = makeSites(UserSequoiaVideoData::Patches, UserSequoiaVideoData::ResolverLocations, UserSequoiaVideoData::PCISite, 0x15E7);
+inline constexpr auto Sites_Vcn2Decode_Darwin24_1636 = makeSites(UserSequoiaVideoData::Patches, UserSequoiaVideoData::ResolverLocations, UserSequoiaVideoData::PCISite, 0x1636);
+inline constexpr auto Sites_Vcn2Decode_Darwin24_1638 = makeSites(UserSequoiaVideoData::Patches, UserSequoiaVideoData::ResolverLocations, UserSequoiaVideoData::PCISite, 0x1638);
+inline constexpr auto Sites_Vcn2Decode_Darwin24_164C = makeSites(UserSequoiaVideoData::Patches, UserSequoiaVideoData::ResolverLocations, UserSequoiaVideoData::PCISite, 0x164C);
+inline constexpr auto Sites_Vcn2Decode_Darwin25_15E7 = makeSites(UserVideoDecodeData::Patches, UserVideoDecodeData::ResolverLocations, UserVideoDecodeData::PCISite, 0x15E7);
+inline constexpr auto Sites_Vcn2Decode_Darwin25_1636 = makeSites(UserVideoDecodeData::Patches, UserVideoDecodeData::ResolverLocations, UserVideoDecodeData::PCISite, 0x1636);
+inline constexpr auto Sites_Vcn2Decode_Darwin25_1638 = makeSites(UserVideoDecodeData::Patches, UserVideoDecodeData::ResolverLocations, UserVideoDecodeData::PCISite, 0x1638);
+inline constexpr auto Sites_Vcn2Decode_Darwin25_164C = makeSites(UserVideoDecodeData::Patches, UserVideoDecodeData::ResolverLocations, UserVideoDecodeData::PCISite, 0x164C);
+inline constexpr auto Sites_DisplaySRD_Darwin23_1638 = makeSites(UserSonomaSurfaceData::Patches, UserSonomaSurfaceData::ResolverLocations, UserSonomaSurfaceData::PCISite, 0x1638);
+inline constexpr auto Sites_DisplaySRD_Darwin23_15D8 = makeSites(UserSonomaSurfaceData::Patches, UserSonomaSurfaceData::ResolverLocations, UserSonomaSurfaceData::PCISite, 0x15D8);
+inline constexpr auto Sites_DisplaySRD_Darwin23_15DD = makeSites(UserSonomaSurfaceData::Patches, UserSonomaSurfaceData::ResolverLocations, UserSonomaSurfaceData::PCISite, 0x15DD);
+inline constexpr auto Sites_DisplaySRD_Darwin23_15E7 = makeSites(UserSonomaSurfaceData::Patches, UserSonomaSurfaceData::ResolverLocations, UserSonomaSurfaceData::PCISite, 0x15E7);
+inline constexpr auto Sites_DisplaySRD_Darwin23_1636 = makeSites(UserSonomaSurfaceData::Patches, UserSonomaSurfaceData::ResolverLocations, UserSonomaSurfaceData::PCISite, 0x1636);
+inline constexpr auto Sites_DisplaySRD_Darwin23_164C = makeSites(UserSonomaSurfaceData::Patches, UserSonomaSurfaceData::ResolverLocations, UserSonomaSurfaceData::PCISite, 0x164C);
+inline constexpr auto Sites_DisplaySRD_Darwin24_1638 = makeSites(UserSequoiaSurfaceData::Patches, UserSequoiaSurfaceData::ResolverLocations, UserSequoiaSurfaceData::PCISite, 0x1638);
+inline constexpr auto Sites_DisplaySRD_Darwin24_15D8 = makeSites(UserSequoiaSurfaceData::Patches, UserSequoiaSurfaceData::ResolverLocations, UserSequoiaSurfaceData::PCISite, 0x15D8);
+inline constexpr auto Sites_DisplaySRD_Darwin24_15DD = makeSites(UserSequoiaSurfaceData::Patches, UserSequoiaSurfaceData::ResolverLocations, UserSequoiaSurfaceData::PCISite, 0x15DD);
+inline constexpr auto Sites_DisplaySRD_Darwin24_15E7 = makeSites(UserSequoiaSurfaceData::Patches, UserSequoiaSurfaceData::ResolverLocations, UserSequoiaSurfaceData::PCISite, 0x15E7);
+inline constexpr auto Sites_DisplaySRD_Darwin24_1636 = makeSites(UserSequoiaSurfaceData::Patches, UserSequoiaSurfaceData::ResolverLocations, UserSequoiaSurfaceData::PCISite, 0x1636);
+inline constexpr auto Sites_DisplaySRD_Darwin24_164C = makeSites(UserSequoiaSurfaceData::Patches, UserSequoiaSurfaceData::ResolverLocations, UserSequoiaSurfaceData::PCISite, 0x164C);
 inline constexpr auto Sites_DisplaySRD_Darwin25 = makeSites(UserSurfaceSyncData::SrdSharedPatches);
 
 inline constexpr FeatureManifest Features[] = {

@@ -67,39 +67,44 @@ static int reader(uint64_t address,void* bytes,size_t length){
  return 1;
 }
 int main(){
- for(auto device:UserVideoDecodeData::DevicePatches){
+ for(auto deviceID:UserVideoDecodeData::DeviceIDs){
   UserVideoDecodeResolver::Plan plan;
-  assert(UserVideoDecodeResolver::resolve(reader,UserVideoDecodeData::CacheBase,device.patches,plan));
+  UserVideoDecodeResolver::DevicePayload payload;
+  const auto* patches=payload.prepare(deviceID,OS_MAJOR);
+  assert(UserVideoDecodeResolver::resolve(reader,UserVideoDecodeData::CacheBase,patches,plan,OS_MAJOR));
   for(unsigned i=0;i<sizeof(plan.patches)/sizeof(plan.patches[0]);i++){
-   assert(plan.patches[i].offset==device.patches[i].offset);
-   assert(memcmp(plan.patches[i].original,device.patches[i].original,plan.patches[i].size)==0);
-   assert(memcmp(plan.patches[i].patched,device.patches[i].patched,plan.patches[i].size)==0);
+   assert(plan.patches[i].offset==patches[i].offset);
+   assert(memcmp(plan.patches[i].original,patches[i].original,plan.patches[i].size)==0);
+   assert(memcmp(plan.patches[i].patched,patches[i].patched,plan.patches[i].size)==0);
   }
-  printf("PASS real video cache device=%x reads=%u\n",device.deviceID,plan.reads);
+  printf("PASS real video cache device=%x reads=%u\n",deviceID,plan.reads);
  }
- for(auto device:UserSurfaceSyncData::DevicePatches){
+ for(auto deviceID:UserSurfaceSyncData::DeviceIDs){
   UserSurfaceSyncResolver::Plan plan;
   plan.input={reader,{}};plan.input.scanBuffer=plan.scan;
-  assert(UserSurfaceSyncResolver::resolveMetal(plan.input,UserSurfaceSyncData::CacheBase,device.deviceID,plan,OS_MAJOR));
+  assert(UserSurfaceSyncResolver::resolveMetal(plan.input,UserSurfaceSyncData::CacheBase,deviceID,plan,OS_MAJOR));
+  const auto& patches=SURFACE_BASE;
   for(unsigned i=0;i<2;i++){
-   assert(plan.patches[i].offset==device.shared[i].offset);
-   assert(memcmp(plan.patches[i].original,device.shared[i].original,plan.patches[i].size)==0);
-   assert(memcmp(plan.patches[i].patched,device.shared[i].patched,plan.patches[i].size)==0);
+   assert(plan.patches[i].offset==patches[i].offset);
+   assert(memcmp(plan.patches[i].original,patches[i].original,plan.patches[i].size)==0);
+   uint8_t replacement[UserSurfaceSyncResolver::Plan::BufferSize];
+   memcpy(replacement,patches[i].patched,patches[i].size);
+   if(i==0)UserPCIPatch::bind(replacement,SURFACE_DATA::PCISite[1],deviceID);
+   assert(memcmp(plan.patches[i].patched,replacement,plan.patches[i].size)==0);
   }
-  printf("PASS real SRD cache device=%x reads=%u\n",device.deviceID,plan.reads);
+  printf("PASS real SRD cache device=%x reads=%u\n",deviceID,plan.reads);
  }
  for(auto& m:mappings)if(m.fd>=0)close(m.fd);
 }
 '''.replace('MAPPINGS', ',\n'.join(mappings))
-    if profile:
-        harness = harness.replace('UserVideoDecodeData::', 'UserSequoiaVideoData::')
-        harness = harness.replace('device.patches,plan)', f'device.patches,plan,{23 if args.sonoma_cache else 24})')
-        harness = harness.replace('UserSurfaceSyncData::DevicePatches', 'UserSequoiaSurfaceData::DevicePatches')
-        harness = harness.replace('device.shared', 'device.patches')
-    if args.sonoma_cache:
-        harness = harness.replace('UserSequoiaVideoData::', 'UserSonomaVideoData::')
-        harness = harness.replace('UserSequoiaSurfaceData::', 'UserSonomaSurfaceData::')
-    harness = harness.replace('OS_MAJOR', '23' if args.sonoma_cache else '24' if profile else '25')
+    major = 23 if args.sonoma_cache else 24 if profile else 25
+    surface = {23: 'UserSonomaSurfaceData', 24: 'UserSequoiaSurfaceData', 25: 'UserSurfaceSyncData'}[major]
+    video = {23: 'UserSonomaVideoData', 24: 'UserSequoiaVideoData', 25: 'UserVideoDecodeData'}[major]
+    surface_table = 'Patches' if profile else 'SrdSharedPatches'
+    harness = harness.replace('UserVideoDecodeData::DeviceIDs', f'{video}::DeviceIDs')
+    harness = harness.replace('UserSurfaceSyncData::DeviceIDs', f'{surface}::DeviceIDs')
+    harness = harness.replace('SURFACE_BASE', f'{surface}::{surface_table}').replace('SURFACE_DATA', surface)
+    harness = harness.replace('OS_MAJOR', str(major))
     source, exe = WORK/'test.cpp', WORK/'test'
     source.write_text(harness)
     subprocess.run(['clang++','-std=c++23','-O2','-I'+str(WORK/'stubs'),'-I'+str(ROOT/'NootedRed'),
