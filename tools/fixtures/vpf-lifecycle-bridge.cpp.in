@@ -61,9 +61,9 @@ struct Version { UInt32 major() const { return 25; } };
 static Version currentKernelVersion() { return {}; }
 namespace VCNCapabilities
 {
-    struct Capability { unsigned generation = 0x0202; };
+    struct Capability { unsigned video = 0x0202; };
     static const Capability* findDevice(UInt32) { static Capability value; return &value; }
-    static unsigned rejection(UInt32, Version) { return 0; }
+    static unsigned rejection(const Capability*, Version) { return 0; }
 }
 static bool checkKernelArgument(const char*) { return true; }
 static UInt32 fairPlayMask() { return 0x7F87FE; }

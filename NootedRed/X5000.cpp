@@ -307,7 +307,7 @@ void X5000::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_a
         }
 
         // TODO: wait, what is this doing again?
-        if (NRed::singleton().getAttributes().isRenoir()) {
+        if (NRed::singleton().getASICProfile().display == ASICProfile::DisplayIP::DCN2) {
             UInt32                                   findNonBpp64 = Dcn1NonBpp64SwModeMask1015;
             UInt32                                   replNonBpp64 = Dcn2NonBpp64SwModeMask1015;
             UInt32                                   findBpp64 = Dcn1NonBpp64SwModeMask1015 ^ Dcn1Bpp64SwModeMask1015;
@@ -338,7 +338,7 @@ void X5000::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_a
             kStartHWEnginesPatched, kStartHWEnginesMask,     currentKernelVersion() >= MACOS_13 ? 2U : 1};
         PANIC_COND(!patch.apply(patcher, orgStartHWEngines, PAGE_SIZE), "X5000", "Failed to patch startHWEngines");
 
-        if (NRed::singleton().getAttributes().isRenoir()) {
+        if (NRed::singleton().getASICProfile().display == ASICProfile::DisplayIP::DCN2) {
             UInt32 findBpp64 = Dcn1Bpp64SwModeMask, replBpp64 = Dcn2Bpp64SwModeMask;
             UInt32 findNonBpp64 = Dcn1NonBpp64SwModeMask, replNonBpp64 = Dcn2NonBpp64SwModeMask;
             const PenguinWizardry::MaskedLookupPatch patches[] = {
@@ -403,13 +403,7 @@ void X5000::wrapSetupAndInitializeHWCapabilities(void* const self)
 
     seCount = 1;
     shCount = 1;
-    if (NRed::singleton().getAttributes().isRenoir()) { hwMaxCUs = 8; }
-    else if (NRed::singleton().getAttributes().isRaven2()) {
-        hwMaxCUs = 3;
-    }
-    else {
-        hwMaxCUs = 11;
-    }
+    hwMaxCUs = NRed::singleton().getASICRevision().maxComputeUnits();
 
     FunctionCast(wrapSetupAndInitializeHWCapabilities, singleton().orgGFX9SetupAndInitializeHWCapabilities)(self);
 
@@ -433,7 +427,7 @@ void X5000::initializeFamilyType(void* const self) { singleton().familyTypeField
 
 void* X5000::allocateAMDHWDisplay(void* const)
 {
-    if (NRed::singleton().getAttributes().isRenoir()) {
+    if (NRed::singleton().getASICProfile().display == ASICProfile::DisplayIP::DCN2) {
         return AMDRadeonX5000_AMDGFX9DCN2Display::gRTMetaClass.alloc();
     }
     return AMDRadeonX5000_AMDGFX9DCN1Display::gRTMetaClass.alloc();
@@ -475,11 +469,12 @@ UInt32 X5000::wrapHwlConvertChipFamily(void* const self, const UInt32 family, co
         auto& settings          = singleton().chipSettingsField(self);
         settings.isArcticIsland = 1;
         settings.isRaven        = 1;
-        if (NRed::singleton().getAttributes().isRenoir()) {
+        const auto graphics = NRed::singleton().getASICRevision().graphics;
+        if (graphics == ASICProfile::GraphicsIP::GC93) {
             settings.htileAlignFix = 1;
             settings.applyAliasFix = 1;
         }
-        else if (!NRed::singleton().getAttributes().isRaven2()) {
+        else if (graphics == ASICProfile::GraphicsIP::GC91) {
             settings.depthPipeXorDisable = 1;
         }
         settings.isDcn1           = 1;    // what to do about this?

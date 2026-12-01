@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'vpf'))
 from build_opengl_patch import payload
+from display_devices import supported_devices
 import generate_manifest
 import schema as vpf_schema
 
@@ -17,7 +18,6 @@ import display_schema as schema
 ROOT = Path(__file__).resolve().parents[2]
 OPENGL_HEADER = ROOT / 'NootedRed/UserOpenGLData.hpp'
 OPENGL_FIXTURE = ROOT / 'tools/fixtures/opengl-compat.json'
-NRed_SOURCE = ROOT / 'NootedRed/NRed.cpp'
 
 OPENGL_DRIVER_NAME = 'AMDRadeonX5000GLDriver'
 METAL_DRIVER_PATH = ('/System/Library/Extensions/AMDRadeonX5000MTLDriver.bundle/Contents/MacOS/'
@@ -64,17 +64,6 @@ def reference_arrays(path: Path) -> dict[str, list[dict]]:
 def scalars(path: Path) -> dict[str, int]:
     text = path.read_text()
     return {name: _number(value) for name, value in _SCALAR.findall(text)}
-
-
-def supported_devices() -> list[int]:
-    """与 NRed.cpp 的 APU 白名单保持一致；不引入第二份设备列表。"""
-    source = NRed_SOURCE.read_text()
-    start = source.index('switch (this->deviceID)')
-    end = source.index('default: PANIC', start)
-    devices = [int(value, 16) for value in re.findall(r'case (0x[0-9A-Fa-f]+):', source[start:end])]
-    if not devices or len(devices) != len(set(devices)) or 0x1638 not in devices:
-        raise ValueError('NRed PCI 分类未核实')
-    return [0x1638] + sorted(set(devices) - {0x1638})
 
 
 def _feature(**values) -> dict:

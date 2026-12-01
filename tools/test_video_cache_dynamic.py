@@ -15,7 +15,7 @@ WORK = ROOT / 'build/dynamic-cache' / ('vp9' if '--vp9' in sys.argv else 'sonoma
 def main():
     stub = WORK / 'stubs/IOKit'
     stub.mkdir(parents=True, exist_ok=True)
-    (stub / 'IOTypes.h').write_text('#pragma once\n#include <cstdint>\nusing UInt8=uint8_t;using UInt32=uint32_t;using UInt64=uint64_t;\n')
+    (stub / 'IOTypes.h').write_text('#pragma once\n#include <cstdint>\nusing UInt8=uint8_t;using UInt16=uint16_t;using UInt32=uint32_t;using UInt64=uint64_t;\n')
     (stub / 'IOUserClient.h').write_text((ROOT / 'tools/fixtures/fairplay-entitlement.hpp.in').read_text())
     boolean = WORK / 'stubs/libkern/c++'
     boolean.mkdir(parents=True, exist_ok=True)

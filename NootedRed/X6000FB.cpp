@@ -191,10 +191,12 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
     if (kextRadeonX6000Framebuffer.loadIndex != id) { return; }
 
     NRed::singleton().hwLateInit();
+    const auto& asic    = NRed::singleton().getASICProfile();
+    const bool  dcn2    = asic.display == ASICProfile::DisplayIP::DCN2;
+    const bool  picasso = asic.family == ASICProfile::Family::Picasso;
+    const bool  renoirE = NRed::singleton().getASICRevision().renoirE;
     KernelDisplayEvidence::captureKext(KernelDisplayEvidence::Kext::X6000FB, slide, size);
-    KernelDisplayEvidence::recordFramebuffer(
-        currentKernelVersion().major(), NRed::singleton().getAttributes().isRenoir(),
-        NRed::singleton().getAttributes().isPicasso(), NRed::singleton().getAttributes().isRenoirE());
+    KernelDisplayEvidence::recordFramebuffer(currentKernelVersion().major(), dcn2, picasso, renoirE);
     KernelDisplayEvidence::publish();
 
     CAILAsicCapsEntry*                   orgAsicCapsTable       = nullptr;
@@ -214,9 +216,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
     PANIC_COND(MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS, "X6000FB",
                "Failed to enable kernel writing");
     getMember<decltype(getGpuBrandingNameListRenoir)*>(orgAmdAsicInfoNavi10VT, 0x228) =
-        NRed::singleton().getAttributes().isRenoir()  ? getGpuBrandingNameListRenoir :
-        NRed::singleton().getAttributes().isPicasso() ? getGpuBrandingNameListPicasso :
-                                                        getGpuBrandingNameListRaven;
+        dcn2 ? getGpuBrandingNameListRenoir : picasso ? getGpuBrandingNameListPicasso : getGpuBrandingNameListRaven;
     MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
 
     if (checkKernelArgument("-NRedDPDelay")) {
@@ -289,7 +289,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
         if (currentKernelVersion() <= MACOS_12_X) {
             PenguinWizardry::PatternRouteRequest getTriageHardwareDataRequest{
                 "__ZN38AMDRadeonX6000_AmdRadeonControllerNavi21getTriageHardwareDataEjP12_AMD_TRIAGE_",
-                NRed::singleton().getAttributes().isRenoir() ? getTriageHardwareDataRN : getTriageHardwareDataRV};
+                dcn2 ? getTriageHardwareDataRN : getTriageHardwareDataRV};
             PANIC_COND(!getTriageHardwareDataRequest.route(patcher, id, slide, size), "X6000FB",
                        "Failed to route getTriageHardwareData");
         }
@@ -301,7 +301,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
                    "Failed to route createRegisterAccess");
     }
 
-    if (NRed::singleton().getAttributes().isRenoir()) {
+    if (dcn2) {
         PenguinWizardry::PatternRouteRequest request{"_IH_4_0_IVRing_InitHardware", wrapIH40IVRingInitHardware,
                                                      this->orgIH40IVRingInitHardware, kIH40IVRingInitHardwarePattern,
                                                      kIH40IVRingInitHardwarePatternMask};
@@ -326,7 +326,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
                                                    kPopulateDeviceInfoMask,     1};
     PANIC_COND(!patch.apply(patcher, slide, size), "X6000FB", "Failed to apply populateDeviceInfo patch");
 
-    if (NRed::singleton().getAttributes().isRenoir()) {
+    if (dcn2) {
         const PenguinWizardry::MaskedLookupPatch patch{&kextRadeonX6000Framebuffer, kInitializeDmcubServices1Original,
                                                        kInitializeDmcubServices1Patched, 1};
         PANIC_COND(!patch.apply(patcher, slide, size), "X6000FB",
@@ -362,9 +362,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
     PANIC_COND(MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS, "X6000FB",
                "Failed to enable kernel writing");
     orgAsicCapsTable->familyId = AMD_FAMILY_RAVEN;
-    orgAsicCapsTable->ddiCaps  = NRed::singleton().getAttributes().isRenoirE() ? ddiCapsRenoirE :
-                                 NRed::singleton().getAttributes().isRenoir()  ? ddiCapsRenoir :
-                                                                                 ddiCapsRaven;
+    orgAsicCapsTable->ddiCaps  = renoirE ? ddiCapsRenoirE : dcn2 ? ddiCapsRenoir : ddiCapsRaven;
     orgAsicCapsTable->deviceId = NRed::singleton().getDeviceID();
     orgAsicCapsTable->revision = NRed::singleton().getDevRevision();
     orgAsicCapsTable->extRevision =
@@ -470,7 +468,7 @@ IOReturn X6000FB::initialiseReservedVRAM(void* const self)
     CHECK(singleton().mapMemorySubRange(self, AmdReservedMemorySelector::Cursor4_2bpp, 0x1C0000, 0x40000, mapOptions));
     CHECK(
         singleton().mapMemorySubRange(self, AmdReservedMemorySelector::PPLIBReserved, 0x200000, 0x100000, mapOptions));
-    if (NRed::singleton().getAttributes().isRenoir()) {
+    if (NRed::singleton().getASICProfile().display == ASICProfile::DisplayIP::DCN2) {
         CHECK(singleton().mapMemorySubRange(self, AmdReservedMemorySelector::DMCUBReserved, 0x300000, 0x100000,
                                             mapOptions));
         return singleton().mapMemorySubRange(self, AmdReservedMemorySelector::ReserveVRAM, 0, 0x400000, mapOptions);

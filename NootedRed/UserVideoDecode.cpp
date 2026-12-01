@@ -1151,11 +1151,11 @@ void UserVideoDecode::init(KernelPatcher& patcher)
     NRed::singleton().setProp32("NRedVCNVPFLifecycle", 0);
     const auto  deviceID   = NRed::singleton().getDeviceID();
     const auto* capability = VCNCapabilities::findDevice(deviceID);
-    const auto  rejected   = VCNCapabilities::rejection(deviceID, currentKernelVersion());
+    const auto  rejected   = VCNCapabilities::rejection(capability, currentKernelVersion());
     NRed::singleton().setProp32("NRedVCNRequested", 1);
     NRed::singleton().setProp32("NRedVCNCapabilityVersion", 2);
     NRed::singleton().setProp32("NRedVCNDeviceID", deviceID);
-    if (capability) { NRed::singleton().setProp32("NRedVCNGeneration", static_cast<UInt32>(capability->generation)); }
+    if (capability) { NRed::singleton().setProp32("NRedVCNGeneration", static_cast<UInt32>(capability->video)); }
     if (rejected) {
         NRed::singleton().setProp32("NRedVCNRejected", rejected);
         NRed::singleton().setProp32("NRedVCNUserRejected", rejected);

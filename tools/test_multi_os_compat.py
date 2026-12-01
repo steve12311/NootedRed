@@ -26,7 +26,34 @@ def main():
 #include <VPF/PatchManifestData.hpp>
 #include <VCNCapabilities.hpp>
 
+static void checkASICProfiles(){
+ using namespace ASICProfile;
+ for(const auto id:{0x15D8U,0x15DDU,0x15E7U,0x1636U,0x1638U,0x164CU}){
+  const bool picasso=id==0x15D8U, modern=id!=0x15D8U&&id!=0x15DDU;
+  const bool green=id==0x15E7U||id==0x1638U;
+  const auto* hardware=find(id);
+  assert(hardware&&hardware==VCNCapabilities::findDevice(id));
+  assert(hardware->display==(modern?DisplayIP::DCN2:DisplayIP::DCN1));
+  assert(hardware->video==(modern?VideoIP::VCN22:VideoIP::VCN1));
+  assert(hardware->psp==(modern?SecurityProcessor::PSP12:SecurityProcessor::PSP10));
+  assert(hardware->vaFamily==(modern?5U:0U));
+  assert(hardware->initialRevision().enumerated==(modern?(green?0xA1:0x91):0));
+  for(unsigned dev=0;dev<16;++dev)for(unsigned pci=0;pci<=0xff;++pci){
+   const bool raven2=!modern&&dev>=8, renoirE=modern&&!green&&dev==0&&pci>=0x80&&pci<=0x84;
+   const auto revision=hardware->resolveRevision(dev,pci);
+   const auto graphics=modern?GraphicsIP::GC93:raven2?GraphicsIP::GC92:GraphicsIP::GC91;
+   const auto enumerated=modern?(green?0xA1:0x91):raven2?0x79:picasso?0x41:dev==1?0x20:1;
+   assert(revision.graphics==graphics&&revision.enumerated==enumerated&&revision.renoirE==renoirE);
+   assert(revision.maxComputeUnits()==(modern?8U:raven2?3U:11U));
+   assert(hardware->diagnosticBits(revision)==
+          ((picasso?1U:0U)|(raven2?2U:0U)|(modern?4U:0U)|(renoirE?8U:0U)|(green?16U:0U)));
+  }
+ }
+ assert(!find(0x6860)&&!find(0xFFFF1638));
+}
+
 int main(){
+ checkASICProfiles();
  for(unsigned major:{23U,24U,25U})for(unsigned minor:{0U,1U,6U,99U}){
   const PenguinWizardry::KernelVersion v(major,minor);
   assert(VCNCapabilities::rejection(0x1638,v)==0);

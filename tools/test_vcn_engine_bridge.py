@@ -11,7 +11,7 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     stubs = WORK / 'stubs/IOKit'
     stubs.mkdir(parents=True, exist_ok=True)
-    (stubs / 'IOTypes.h').write_text('#pragma once\n#include <cstdint>\nusing UInt8=uint8_t;using UInt32=uint32_t;using UInt64=uint64_t;using SInt32=int32_t;\n')
+    (stubs / 'IOTypes.h').write_text('#pragma once\n#include <cstdint>\nusing UInt8=uint8_t;using UInt16=uint16_t;using UInt32=uint32_t;using UInt64=uint64_t;using SInt32=int32_t;\n')
     libkern = WORK / 'stubs/libkern'
     libkern.mkdir(exist_ok=True)
     (libkern / 'libkern.h').write_text('#pragma once\n#include <cstring>\n')

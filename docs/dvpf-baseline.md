@@ -18,13 +18,14 @@
 | 文件 | SHA-256 |
 | --- | --- |
 | `NootedRed/AMDGFX9DCNDisplay.cpp` | `ba9837256a05d4c2c12bdd986c6e061fb143404a59806fccec274f97d81db149` |
+| `NootedRed/ASICProfile.hpp` | `ba1562c527b6605ba741a9e5493f35a58910f07b4b6a777575da7f8166ec3466` |
 | `NootedRed/GFX9Topology.hpp` | `b01a5a998b5b83f32820b9232a389c8e959aa30ef4db30183117ddca0bb660d3` |
 | `NootedRed/KernelDisplayEvidence.cpp` | `cfb1861b6ecf5d05363910c7e5157b0c977e29c784c1d364fb35675474589cea` |
 | `NootedRed/KernelDisplayEvidence.hpp` | `ccc2b6c1e0f006073bfe58909f088dd74a9c1e21e689be0561f389ac19591895` |
 | `NootedRed/MetalTopology.cpp` | `d51267aa24a820ad39450a7ad854743602a457e389a986e8f7199c1f2010ba67` |
 | `NootedRed/MetalTopologyOriginal.inc` | `d9aaab38fb9f1b9842205eb8033825c28158b36508a2cb2c19da574d2692c5b3` |
 | `NootedRed/MetalTopologyPayload.s` | `7a6a9eb19b14e6bd4418b1fc61dd40de857f602ed8df10e231fd62b124ece909` |
-| `NootedRed/NRed.cpp` | `3c537bc30122fe58e4677acdd740c2adaf63f254f88bc14fd46ec4eade46c92a` |
+| `NootedRed/NRed.cpp` | `089f4a44ea95c36b717468d31d3b14b728831ec111e44fcf09166302edbc7c5a` |
 | `NootedRed/UserCacheResolver.hpp` | `c209231f0ad91756fbbc94e92a7fa5e2e637ae76e51f8bf893c4d8c53c211691` |
 | `NootedRed/UserOpenGL.cpp` | `7777b2f1c67920fd4051a542a8bb9ff18d559e37e8e91f3c2fd621ea58f82d66` |
 | `NootedRed/UserOpenGLData.hpp` | `1fa6d8f8517ccfd3785ba30acd7baf7a80b46c9f32b3f63f90b4feb6d4114b9b` |
@@ -40,7 +41,8 @@
 | `NootedRed/UserSurfaceSync.cpp` | `d44ce82b7e5299dfe878eb24c2cd5b7c0b305462a6b17fb81eb8a6f96618a31d` |
 | `NootedRed/UserSurfaceSyncData.hpp` | `57ddd67f7717e85229d91c7ded68b30f5c5787d9caf5be4fcae6116ba0af47ef` |
 | `NootedRed/UserSurfaceSyncResolver.hpp` | `70a32ecd1a9dc233f054f8d6760fceb91c9d3e29e7537dcc1c9225aac07c455e` |
-| `NootedRed/UserVideoDecode.cpp` | `e675c696b35bfcbda71ffd94ed17642b1ec2614b6d755c4f7adcd829bdfe831a` |
+| `NootedRed/UserVideoDecode.cpp` | `fd6a91c2f6b44f72c897691834f721f1b168ae18a147561199133290ae66919d` |
+| `NootedRed/VCNCapabilities.hpp` | `06157467e237356b7bfed293eb6d87b94947b50f3edada870fedc33e47e4b61d` |
 | `NootedRed/VPF/DisplayDependencyPlanner.hpp` | `6561a41b694dd146cb9226b6be51664473aac34bd8decf2aa7b41a0daff3623b` |
 | `NootedRed/VPF/DisplayManifest.hpp` | `97aa8caa3e9e7f4c9c289f4d6bfe273b8b211448b01046cae8cc7af9727debfb` |
 | `NootedRed/VPF/DisplayManifestData.hpp` | `fe9db7b60280528a9c2954f6a316e235791ad9a3e298d99661d6a3518b7dcfbb` |
@@ -53,12 +55,13 @@
 | `NootedRed/VPF/ResolutionIdentity.hpp` | `d44dc4d6ded375eb9d098212a4386808eaff8a59330f18adadebdb734385045c` |
 | `NootedRed/VPF/ValidatedPageBackend.hpp` | `4d1d1e6f2a348cd49aa7654de94462eb867abd1dc61a6a2edbc55d5c563befcd` |
 | `NootedRed/VPF/VerifiedPatchPlan.hpp` | `f21f84aff90a12f02c0af3157dafde7a9956f51af30d58a916a435bd62b5d7d4` |
-| `NootedRed/X5000.cpp` | `eaca22ce14586312e66f226850dc191302f2ab14ca53c593fef24ab62f07e47c` |
-| `NootedRed/X6000FB.cpp` | `aefd17aaf24fcfdad36b93e4401707fbbed3414544b5478c99075354b33e41e3` |
+| `NootedRed/X5000.cpp` | `62232db972fe8a1beb2dffba225be1b44e9161b0c52bba71082cf1410a9216f6` |
+| `NootedRed/X6000FB.cpp` | `87c3c4b4bf0d22f2dbb183ad477120ea2ebef93b5de2c7d6e39674908fe479d8` |
 | `tools/build_cache_section_targets.py` | `3188ba2e853707a216e39172fffeea0a30ea07ef8c790f481a6fd1d43c8a3b90` |
 | `tools/build_opengl_patch.py` | `592925d8aeeb594bae28e8d22a15f232b581e63fc06b64d9e88ce77e57a3e652` |
 | `tools/build_sequoia_surface.py` | `1f1e1c7cc3fc749656e74284e84df90199eb8f93e193137d913934a99567f137` |
 | `tools/build_surface_sync_patch.py` | `d4182babbec51d716838ed2b8490c46738ed019fc8f88c27a89055be5ed64318` |
+| `tools/display_devices.py` | `3ae3b33ca592e265e6eecdb64b38121dad0472bd890ca9f617d2bd04bc13a70a` |
 | `tools/dvpf/gl_page_adapter_probe.cpp` | `78e70146a314b17bd64f10855db72a3c64253e170421da7882d19cfe8aa01c15` |
 | `tools/fixtures/legacy-compat.json` | `c59c3925a90a17da3b25c3cebf9ed34932ff856e2041c0e2a415953f3000ff21` |
 | `tools/fixtures/opengl-compat.json` | `cbe418db23e8192a25378ff522424f0e370e8e38482c0476279a222afc0e15ff` |
@@ -197,7 +200,7 @@
 
 ## 4. 设备白名单
 
-来自 `NRed.cpp` 的 APU 分类：
+APU 设备来自 `ASICProfile.hpp`。
 
 `0x1638`, `0x15D8`, `0x15DD`, `0x15E7`, `0x1636`, `0x164C`
 
