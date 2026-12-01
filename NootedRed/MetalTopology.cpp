@@ -48,11 +48,11 @@ bool MetalTopology::resolve(UserSharedCache::Input& input, const UInt64 base, VP
                             const VPF::FeatureManifest& manifest, Plan& plan, VPF::VerifiedPatchPlan& verified)
 {
     verified.reset(manifest, base, {});
-    const auto& resolver = manifest.resolver;
-    if (manifest.feature != VPF::FeatureId::DisplayMetalTopology || resolver.functions != ResolverFunctions
-        || resolver.locations != ResolverLocations || resolver.images != ResolverImages) {
+    if (manifest.feature != VPF::FeatureId::DisplayMetalTopology
+        || manifest.evidence != VPF::EvidenceKind::RelocationAwareFullFunction) {
         return false;
     }
+    constexpr VPF::ResolverView resolver{ResolverImages, 1, ResolverFunctions, 1, ResolverLocations, 1, nullptr, 0};
     const auto& initializer = resolver.functions[0];
     const auto& path = resolver.images[initializer.image];
     UserSharedCache::Image image{};

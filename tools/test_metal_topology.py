@@ -76,16 +76,25 @@ int main()
                 transaction(ops, verified, base, saved, pages);
             UInt32 objectId = 0x1234;
             bool hot = false;
-            const auto resolve = [&] {
+            const auto resolve = [&](const VPF::FeatureManifest* manifest = nullptr) {
                 UserSharedCache::Input input{reader, {}};
                 input.scanBuffer = scan;
                 VPF::FastResolution fast{};
                 fast.begin(major, VPF::resolutionProfile(device.deviceID, 0), 0, probe, &objectId);
-                const bool resolved = MetalTopology::resolve(input, base, fast, *feature, plan, verified);
+                const bool resolved = MetalTopology::resolve(input, base, fast, manifest ? *manifest : *feature, plan, verified);
                 hot = fast.hot;
                 return resolved;
             };
-            assert(resolve() && !hot);
+            auto copied = *feature;
+            const UserCacheResolver::ImageReference copiedImages[] = {copied.resolver.images[0]};
+            const UserCacheResolver::Function copiedFunctions[] = {copied.resolver.functions[0]};
+            const UserCacheResolver::Location copiedLocations[] = {copied.resolver.locations[0]};
+            copied.resolver.images = copiedImages;
+            copied.resolver.functions = copiedFunctions;
+            copied.resolver.locations = copiedLocations;
+            assert(resolve(&copied) && !hot);
+            copied.evidence = VPF::EvidenceKind::ExactValidatedBuild;
+            assert(!resolve(&copied));
             const UInt8 emptyUUID[16]{};
             put(base + 88, emptyUUID, sizeof(emptyUUID));
             assert(resolve() && hot);
