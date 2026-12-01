@@ -57,7 +57,13 @@ static void check(const Patch (&reference)[Sites],const UserCacheResolver::Funct
  for(unsigned i=0;i<Sites;++i){
   const auto& p=plan.patches[i];const auto& g=reference[i];
   assert(p.offset==g.offset&&p.size==g.size);
-  assert(!memcmp(p.original,g.original,p.size)&&!memcmp(p.patched,g.patched,p.size));
+  assert(!memcmp(p.original,g.original,p.size));
+  const auto& loc=locations[i];
+  const auto& fn=functions[loc.function];
+  for(unsigned byte=0;byte<p.size;++byte){
+   if(!UserCacheResolver::skipped(loc.offset+byte,fn.patchedRefs,fn.patchedCount))
+    assert(p.patched[byte]==g.patched[byte]);
+  }
   uint8_t bytes[512];assert(reader(base+p.offset,bytes,p.size)==0);
   assert(!memcmp(bytes,p.original,p.size));
  }

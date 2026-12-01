@@ -5,6 +5,7 @@
 #include <UserCacheResolver.hpp>
 #include <UserCacheSectionData.hpp>
 #include <UserVideoDecodeData.hpp>
+#include <UserVP9DecodeData.hpp>
 namespace UserVP9DecodeSequoiaData {
 using Patch = UserVideoDecodeData::Patch;
 inline constexpr UInt8 CacheUUID[] = {
@@ -15,23 +16,13 @@ inline constexpr UInt8 Original0[] = {
     0x0F, 0xB6, 0x45, 0xD1, 0xC1, 0xE0, 0x18, 0x0F, 0xBE, 0x4D, 0xD2, 0xC1, 0xE1, 0x10, 0x09, 0xC1,
     0x0F, 0xBE, 0x45, 0xD3, 0xC1, 0xE0, 0x08, 0x0F, 0xBE, 0x7D, 0xD4, 0x09, 0xC7, 0x09, 0xCF
 };
-inline constexpr UInt8 Patched0[] = {
-    0x8B, 0x7D, 0xD1, 0x0F, 0xCF, 0x83, 0x7B, 0x14, 0x02, 0x77, 0x14, 0x81, 0xFF, 0x31, 0x30, 0x76,
-    0x61, 0x74, 0x08, 0x81, 0xFF, 0x39, 0x30, 0x70, 0x76, 0x75, 0x04, 0xC6, 0x43, 0x14, 0x02
-};
 // __ZN9VAFactory25createDecodeDataProcessorE23DecodeDataProcessorTypeP9VADecoder
 inline constexpr UInt8 Original1[] = {
     0xBF, 0x48, 0x00, 0x00, 0x00
 };
-inline constexpr UInt8 Patched1[] = {
-    0xBF, 0x30, 0x01, 0x00, 0x00
-};
 // __ZN19DecodeDataProcessor29ProcessVcnCreateDecodeSessionEP23_uvd_command_build_info
 inline constexpr UInt8 Original2[] = {
     0xC7, 0x00, 0x13, 0x00, 0x00, 0x00
-};
-inline constexpr UInt8 Patched2[] = {
-    0xC7, 0x00, 0x11, 0x00, 0x00, 0x00
 };
 // AV1 region
 inline constexpr UInt8 Original3[] = {
@@ -1249,43 +1240,25 @@ inline constexpr UInt8 Patched22[] = {
 inline constexpr UInt8 Original23[] = {
     0x49, 0x81, 0xF9, 0x00, 0x00, 0x00, 0x01
 };
-inline constexpr UInt8 Patched23[] = {
-    0x49, 0x81, 0xF9, 0x00, 0x10, 0x00, 0x00
-};
 // __ZN13AvdCapability20initDriverCapabilityEjj
 inline constexpr UInt8 Original24[] = {
     0xBF, 0x07, 0x00, 0x00, 0x00
-};
-inline constexpr UInt8 Patched24[] = {
-    0xBF, 0x06, 0x00, 0x00, 0x00
 };
 // __ZN13AvdCapability24setupStaticCoreFunctionsEv
 inline constexpr UInt8 Original25[] = {
     0xE8, 0x1F, 0x08, 0x00, 0x00
 };
-inline constexpr UInt8 Patched25[] = {
-    0xE8, 0x03, 0x49, 0xFE, 0xFF
-};
 // __ZN13AvdCapability24setupStaticCoreFunctionsEv
 inline constexpr UInt8 Original26[] = {
     0xE8, 0xE5, 0x09, 0x00, 0x00
-};
-inline constexpr UInt8 Patched26[] = {
-    0xE8, 0xA5, 0x48, 0xFE, 0xFF
 };
 // __ZN12AvdVAContext17GetVAFunctionTypeEP16AVD_FunctionInfo
 inline constexpr UInt8 Original27[] = {
     0x48, 0x3D, 0x00, 0x00, 0x00, 0x01
 };
-inline constexpr UInt8 Patched27[] = {
-    0x48, 0x3D, 0x00, 0x10, 0x00, 0x00
-};
 // __ZN12AvdVAContext20GetBufferRequirementEP31AVD_DriverBufferRequirementInfo
 inline constexpr UInt8 Original28[] = {
     0x81, 0xFA, 0x00, 0x00, 0x00, 0x01, 0x0F, 0x84, 0xDB, 0xFE, 0xFF, 0xFF
-};
-inline constexpr UInt8 Patched28[] = {
-    0x81, 0xFA, 0x00, 0x10, 0x00, 0x00, 0x0F, 0x84, 0x6D, 0x2F, 0xFE, 0xFF
 };
 // __ZN12AvdVAContext13DecodePictureEP11AVD_CmdInfoP14_CommandRefCon
 inline constexpr UInt8 Original29[] = {
@@ -1297,9 +1270,9 @@ inline constexpr UInt8 Patched29[] = {
     0xFE, 0xFF, 0x90, 0x90, 0x90
 };
 inline constexpr Patch Patches[] = {
-    {0x12CEAB34ULL, Original0, Patched0, sizeof(Original0)},
-    {0x30860F8CAULL, Original1, Patched1, sizeof(Original1)},
-    {0x30861843FULL, Original2, Patched2, sizeof(Original2)},
+    {0x12CEAB34ULL, Original0, UserVP9DecodeData::Patched0, sizeof(Original0)},
+    {0x30860F8CAULL, Original1, UserVP9DecodeData::Patched4, sizeof(Original1)},
+    {0x30861843FULL, Original2, UserVP9DecodeData::Patched5, sizeof(Original2)},
     {0x308645534ULL, Original3, Patched3, sizeof(Original3)},
     {0x308645734ULL, Original4, Patched4, sizeof(Original4)},
     {0x308645934ULL, Original5, Patched5, sizeof(Original5)},
@@ -1320,12 +1293,12 @@ inline constexpr Patch Patches[] = {
     {0x30864770BULL, Original20, Patched20, sizeof(Original20)},
     {0x30864790CULL, Original21, Patched21, sizeof(Original21)},
     {0x308647EC0ULL, Original22, Patched22, sizeof(Original22)},
-    {0x30866050CULL, Original23, Patched23, sizeof(Original23)},
-    {0x308660C61ULL, Original24, Patched24, sizeof(Original24)},
-    {0x308660E3EULL, Original25, Patched25, sizeof(Original25)},
-    {0x308660EACULL, Original26, Patched26, sizeof(Original26)},
-    {0x308661D39ULL, Original27, Patched27, sizeof(Original27)},
-    {0x3086626E7ULL, Original28, Patched28, sizeof(Original28)},
+    {0x30866050CULL, Original23, UserVP9DecodeData::Patched25, sizeof(Original23)},
+    {0x308660C61ULL, Original24, UserVP9DecodeData::Patched1, sizeof(Original24)},
+    {0x308660E3EULL, Original25, UserVP9DecodeData::Patched2, sizeof(Original25)},
+    {0x308660EACULL, Original26, UserVP9DecodeData::Patched2, sizeof(Original26)},
+    {0x308661D39ULL, Original27, UserVP9DecodeData::Patched26, sizeof(Original27)},
+    {0x3086626E7ULL, Original28, UserVP9DecodeData::Patched27, sizeof(Original28)},
     {0x308662CCAULL, Original29, Patched29, sizeof(Original29)},
 };
 inline constexpr UserCacheResolver::ImageReference ResolverImages[] = {

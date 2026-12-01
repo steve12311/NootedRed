@@ -20,7 +20,7 @@ UUID 仅用于诊断和已核验计划的身份核对；其他 UUID 仍须通过
 ## 本地验证
 
 `tools/build_vp9_decode_patch.py --check` 使用当前参考缓存重现生成数据；
-其他参考缓存可通过 `--cache` 和 `--uuid` 指定。
+同时刷新三版数据时，按 Darwin 25、24、23 的顺序生成。其他参考缓存可通过 `--cache` 和 `--uuid` 指定。
 `tools/test_vp9_resolver_live.py` 只读当前缓存，验证原生解析、已补丁函数匹配及原视频解析器共存。
 
 ```sh

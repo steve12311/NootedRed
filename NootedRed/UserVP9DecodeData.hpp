@@ -37,9 +37,6 @@ inline constexpr UInt8 Patched2[] = {
 inline constexpr UInt8 Original3[] = {
     0xE8, 0xB9, 0xC2, 0x05, 0x00
 };
-inline constexpr UInt8 Patched3[] = {
-    0xE8, 0x75, 0x14, 0x04, 0x00
-};
 // __ZN9VAFactory25createDecodeDataProcessorE23DecodeDataProcessorTypeP9VADecoder
 inline constexpr UInt8 Original4[] = {
     0xBF, 0x48, 0x00, 0x00, 0x00
@@ -1303,7 +1300,7 @@ inline constexpr Patch Patches[] = {
     {0x1585D980ULL, Original0, Patched0, sizeof(Original0)},
     {0x310B013F3ULL, Original1, Patched1, sizeof(Original1)},
     {0x310B015CEULL, Original2, Patched2, sizeof(Original2)},
-    {0x310B0163CULL, Original3, Patched3, sizeof(Original3)},
+    {0x310B0163CULL, Original3, Patched2, sizeof(Original3)},
     {0x310B0DE9AULL, Original4, Patched4, sizeof(Original4)},
     {0x310B15F77ULL, Original5, Patched5, sizeof(Original5)},
     {0x310B42884ULL, Original6, Patched6, sizeof(Original6)},

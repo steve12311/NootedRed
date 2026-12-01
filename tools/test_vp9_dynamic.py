@@ -27,7 +27,7 @@ int main(){
  static UserVP9DecodeResolver::Plan plan;
  uint8_t scan[UserSharedCache::Input::ScanSize];
  const auto check=[&](unsigned major,const auto& images,const auto& functions,const auto& sections,
-                     const auto& slots,const auto& patches){
+                     const auto& slots,const auto& patches,const auto& locations){
   const auto prepare=[&]{vp9Cache(images,functions,sections,slots);};
   prepare();auto original=blocks;
   UserSharedCache::Input input{reader,{}};input.scanBuffer=scan;
@@ -37,6 +37,15 @@ int main(){
   for(unsigned i=0;i<plan.count;i++){
    const auto& p=plan.patches[i];uint8_t bytes[MaxPatchSize];
    assert(reader(base+p.offset,bytes,p.size)==0&&!memcmp(bytes,p.original,p.size));
+   const auto& location=locations[i];
+   const auto& function=functions[location.function];
+   for(unsigned r=0;r<function.patchedCount;++r){
+    const auto& ref=function.patchedRefs[r];
+    if(ref.indirect||ref.offset<location.offset||ref.offset+4>location.offset+p.size)continue;
+    uint64_t target;
+    assert(UserCacheResolver::relativeTarget(base+p.offset,ref.offset-location.offset,p.patched,target));
+    assert(target==destination(ref,functions,std::size(functions)));
+   }
   }
   // UUID 不参与放行，完整 ABI 及所有函数仍须匹配。
   uint8_t otherUUID[16]={};put(base+88,otherUUID,16);
@@ -56,9 +65,9 @@ int main(){
  };
  namespace Sonoma=UserVP9DecodeSonomaData;
  namespace Sequoia=UserVP9DecodeSequoiaData;
- check(23,Sonoma::ResolverImages,Sonoma::ResolverFunctions,Sonoma::SectionTargets,Sonoma::ABISlots,Sonoma::Patches);
- check(24,Sequoia::ResolverImages,Sequoia::ResolverFunctions,Sequoia::SectionTargets,Sequoia::ABISlots,Sequoia::Patches);
- check(25,ResolverImages,ResolverFunctions,SectionTargets,ABISlots,Patches);
+ check(23,Sonoma::ResolverImages,Sonoma::ResolverFunctions,Sonoma::SectionTargets,Sonoma::ABISlots,Sonoma::Patches,Sonoma::ResolverLocations);
+ check(24,Sequoia::ResolverImages,Sequoia::ResolverFunctions,Sequoia::SectionTargets,Sequoia::ABISlots,Sequoia::Patches,Sequoia::ResolverLocations);
+ check(25,ResolverImages,ResolverFunctions,SectionTargets,ABISlots,Patches,ResolverLocations);
  for(unsigned major:{22U,26U,27U}){
   UserSharedCache::Input input{reader,{}};input.scanBuffer=scan;
   assert(!UserVP9DecodeResolver::resolve(input,base,plan,major)&&input.reads==0);
