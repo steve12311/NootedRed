@@ -2,6 +2,7 @@
 // 只使用合成 4 KiB 页和生成表，不读取驱动文件，也不触碰内核锁。
 #include <VPF/DisplayManifestData.hpp>
 #include <VPF/ValidatedPageBackend.hpp>
+#include <opengl-topology.hpp>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -92,7 +93,9 @@ namespace
         const auto& patch = device.patches[kind];
         const auto& fn    = device.resolver->functions[kind];
         const auto  start = device.resolver->locations[kind].offset;
-        memcpy(bytes.data() + offset, patched ? patch.patched : patch.original, patch.size);
+        GFX9Topology::Payload replacement;
+        if (patched) { referenceOpenGLPayload(device, replacement); }
+        memcpy(bytes.data() + offset, patched ? replacement : patch.original, patch.size);
         const auto* refs  = patched ? fn.patchedRefs : fn.originalRefs;
         const auto  count = patched ? fn.patchedCount : fn.originalCount;
         for (UInt32 r = 0; r < count; ++r) {
@@ -107,12 +110,14 @@ namespace
                       const std::array<UInt8, VPF::DisplayPageSize>& input, const UInt64 fileOffset, const bool patched,
                       const unsigned failBegin, const unsigned failEnd, const bool changeBeforeWrite, const char* label)
     {
+        UserOpenGLResolver::Prepared prepared;
+        check(prepared.prepare(device), "prepare payload");
         UserOpenGLResolver::Resolved oldPlan{};
-        check(UserOpenGLResolver::resolvePage(device, input.data(), fileOffset, kind, oldPlan), label);
+        check(UserOpenGLResolver::resolvePage(prepared, input.data(), fileOffset, kind, oldPlan), label);
         OpenGLPageContext      context{1, 0, 0, fileOffset, true};
         ValidatedPageWorkspace workspace;
-        check(VPF::inspectValidatedPage(manifest, device, kind, input.data(), fileOffset, context, workspace), label);
-        check(workspace.evidenceVerified && workspace.plan.valid(), label);
+        check(VPF::inspectValidatedPage(manifest, prepared, kind, input.data(), context, workspace), label);
+        check(workspace.plan.valid(), label);
         check(oldPlan.offset == workspace.plan.patchFileOffset() - fileOffset, label);
         check(oldPlan.size == workspace.plan.size(), label);
         check(oldPlan.dynamic == workspace.plan.dynamic(), label);
@@ -161,13 +166,17 @@ namespace
             const auto& patch      = device.patches[kind];
             const auto& page       = device.pages[kind];
             const auto  fileOffset = patch.offset - page.offset;
+            UserOpenGLResolver::Prepared prepared;
+            check(prepared.prepare(device), "prepare payload");
+            GFX9Topology::Payload replacement;
+            referenceOpenGLPayload(device, replacement);
 
             std::array<UInt8, VPF::DisplayPageSize> exact;
             memcpy(exact.data(), page.original, VPF::DisplayPageSize);
             compareApply(device, kind, *manifest, exact, fileOffset, false, 0, 0, false, "exact");
 
             auto patchedPage = exact;
-            memcpy(patchedPage.data() + page.offset, patch.patched, patch.size);
+            memcpy(patchedPage.data() + page.offset, replacement, patch.size);
             compareApply(device, kind, *manifest, patchedPage, fileOffset, true, 0, 0, false, "patched");
 
             const UInt32 offset =
@@ -191,16 +200,16 @@ namespace
             };
             for (const auto& context : rejected) {
                 ValidatedPageWorkspace workspace;
-                check(!VPF::inspectValidatedPage(*manifest, device, kind, exact.data(), fileOffset, context, workspace),
+                check(!VPF::inspectValidatedPage(*manifest, prepared, kind, exact.data(), context, workspace),
                       "reject context");
-                check(!workspace.plan.valid() && !workspace.evidenceVerified, "reject leaves invalid plan");
+                check(!workspace.plan.valid(), "reject leaves invalid plan");
             }
             const auto  other         = device.deviceID == 0x15D8 ? 0x15DD : 0x15D8;
             const auto* wrongManifest = VPF::DisplayManifestData::findOpenGL(device.major, other, kind);
             if (wrongManifest) {
                 ValidatedPageWorkspace workspace;
                 OpenGLPageContext      context{1, 0, 0, fileOffset, true};
-                check(!VPF::inspectValidatedPage(*wrongManifest, device, kind, exact.data(), fileOffset, context,
+                check(!VPF::inspectValidatedPage(*wrongManifest, prepared, kind, exact.data(), context,
                                                  workspace),
                       "reject wrong manifest");
             }
@@ -210,14 +219,14 @@ namespace
             const auto otherBlock = moved(device, kind, pageBase, 0x800, true);
             memcpy(ambiguous.data() + 0x800, otherBlock.data() + 0x800, patch.size);
             UserOpenGLResolver::Resolved duplicate{};
-            check(!UserOpenGLResolver::resolvePage(device, ambiguous.data(), pageBase, kind, duplicate),
+            check(!UserOpenGLResolver::resolvePage(prepared, ambiguous.data(), pageBase, kind, duplicate),
                   "reject ambiguous");
             std::array<UInt8, VPF::DisplayPageSize> truncated;
             truncated.fill(0xCC);
             memcpy(truncated.data() + VPF::DisplayPageSize - (patch.size - 1), patch.original, patch.size - 1);
-            check(!UserOpenGLResolver::resolvePage(device, truncated.data(), pageBase, kind, duplicate),
+            check(!UserOpenGLResolver::resolvePage(prepared, truncated.data(), pageBase, kind, duplicate),
                   "reject cross page");
-            check(!UserOpenGLResolver::resolvePage(device, exact.data(), fileOffset, 2, duplicate), "reject kind");
+            check(!UserOpenGLResolver::resolvePage(prepared, exact.data(), fileOffset, 2, duplicate), "reject kind");
         }
     }
 

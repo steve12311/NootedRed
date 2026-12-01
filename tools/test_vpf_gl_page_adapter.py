@@ -31,9 +31,10 @@ def _build(*, sanitize: bool) -> Path:
     )
     executable = WORK / ('probe-sanitize' if sanitize else 'probe')
     command = _compiler() + [
-        '-std=c++23', '-O2', '-Wall', '-Wextra', '-Werror',
+        '-std=c++23', '-arch', 'x86_64', '-O2', '-Wall', '-Wextra', '-Werror',
         '-I' + str(WORK / 'stubs'), '-I' + str(ROOT / 'NootedRed'),
-        str(ROOT / 'tools/dvpf/gl_page_adapter_probe.cpp'), '-o', str(executable),
+        '-I' + str(ROOT / 'tools/fixtures'), str(ROOT / 'tools/dvpf/gl_page_adapter_probe.cpp'),
+        str(ROOT / 'NootedRed/MetalTopologyPayload.s'), '-o', str(executable),
     ]
     if sanitize:
         command += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
@@ -83,8 +84,9 @@ class PageAdapterTests(unittest.TestCase):
         self.assertIn('NRedOpenGLVPFPlanVerified', source)
         self.assertIn('NRedOpenGLVPFManifestMask', source)
         self.assertNotIn('memcpy(const_cast<UInt8*>(bytes) + plan.offset', source)
-        self.assertIn('UserOpenGLResolver::resolvePage', backend)
-        self.assertIn('adaptOpenGLPage', backend)
+        plan = (ROOT / 'NootedRed/VPF/DisplayPlan.hpp').read_text()
+        self.assertIn('UserOpenGLResolver::resolvePage', plan)
+        self.assertIn('workspace.plan.reset', backend)
         for forbidden in ('_mmap', 'vm_allocate', 'UserPatchMapGate', 'thread_call_enter', 'IOSleep'):
             self.assertNotIn(forbidden, backend)
         self.assertIn('const_cast<UInt8*>(bytes)', source)

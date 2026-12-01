@@ -42,7 +42,7 @@ namespace
     KernelPatcher::KextInfo       apfs{"com.apple.filesystems.apfs",     &apfsPath, 1, {true}, {},
                                  KernelPatcher::KextInfo::Unloaded};
     mach_vm_address_t             originalPage{0}, originalRange{0}, originalVerify{0};
-    const UserOpenGLData::Device* device{nullptr};
+    UserOpenGLResolver::Prepared  topology;
     const VPF::DisplayManifest*   manifests[1]{nullptr};
     thread_call_t                 reportCall{nullptr};
     UInt32                        appliedMask{0}, dynamicMask{0}, errorMask{0}, planMask{0}, evidenceMask{0};
@@ -88,18 +88,18 @@ namespace
     __attribute__((noinline)) void deliverBlock(const VPF::ValidatedPageWorkspace& workspace, const UInt8* bytes,
                                                 const UInt32 kind)
     {
-        const auto             group = workspace.plan.manifest()->group;
+        const auto             group  = workspace.plan.manifest()->group;
+        const auto*            device = workspace.plan.device();
         VPF::DisplayRuntime<1> runtime;
         runtime.reset(reinterpret_cast<UInt64>(bytes), device->major, device->deviceID,
                       UserPatchCoordinator::requestedDisplayGroups() & VPF::displayGroupBit(group));
         const auto feature = VPF::FeatureId::DisplayOpenGLHwInfo;
-        if (!runtime.verify(workspace.evidenceVerified ? VPF::featureBit(feature) : 0, VPF::ExternalOpenGLPageHook)
-            || !runtime.begin())
+        if (!runtime.verify(VPF::featureBit(feature), VPF::ExternalOpenGLPageHook) || !runtime.begin())
         {
             return;
         }
         __atomic_fetch_or(&planMask, 1U << kind, __ATOMIC_RELAXED);
-        if (workspace.evidenceVerified) { __atomic_fetch_or(&evidenceMask, 1U << kind, __ATOMIC_RELAXED); }
+        __atomic_fetch_or(&evidenceMask, 1U << kind, __ATOMIC_RELAXED);
         const auto outcome = VPF::applyValidatedPage(
             workspace, const_cast<UInt8*>(bytes),
             [&]
@@ -130,12 +130,13 @@ namespace
             thread_call_enter(reportCall);
         }
     }
-    __attribute__((noinline)) void patchBlock(const VPF::OpenGLPageContext& context, const UInt8* bytes, UInt64 offset,
-                                              UInt32 kind)
+    __attribute__((noinline)) void patchBlock(const VPF::OpenGLPageContext& context, const UInt8* bytes, UInt32 kind)
     {
         if (kind != 0 || manifests[kind] == nullptr) { return; }
         VPF::ValidatedPageWorkspace workspace;
-        if (!VPF::inspectValidatedPage(*manifests[kind], *device, kind, bytes, offset, context, workspace)) { return; }
+        if (!VPF::inspectValidatedPage(*manifests[kind], topology, kind, bytes, context, workspace)) {
+            return;
+        }
         deliverBlock(workspace, bytes, kind);
     }
 
@@ -153,6 +154,7 @@ namespace
     __attribute__((noinline)) int verifyFileData(vnode_t vnode, off_t offset, const void* data, size_t size,
                                                  UInt32 flags, Verify&& verify)
     {
+        const auto* device = topology.device();
         if (!device || !reportCall || __atomic_load_n(&appliedMask, __ATOMIC_RELAXED) == 0 || !vnode || !data
             || (flags != 0 && flags != 2) || size < PageSize || (static_cast<UInt64>(offset) & (PageSize - 1)) != 0
             || static_cast<UInt64>(offset) > UserOpenGLResolver::MaxFileSize - PageSize
@@ -168,7 +170,7 @@ namespace
                 if ((__atomic_load_n(&appliedMask, __ATOMIC_RELAXED) & (1U << kind)) == 0) { continue; }
                 UserOpenGLResolver::Resolved resolved;
                 const auto                   fileOffset = static_cast<UInt64>(offset) + position;
-                if (!UserOpenGLResolver::resolvePage(*device, bytes + position, fileOffset, kind, resolved)
+                if (!UserOpenGLResolver::resolvePage(topology, bytes + position, fileOffset, kind, resolved)
                     || !resolved.alreadyPatched)
                 {
                     continue;
@@ -224,14 +226,14 @@ namespace
     __attribute__((noinline)) void patchPage(vnode_t vnode, const UInt8* data, UInt64 offset, vm_size_t size,
                                              UInt32 validated, UInt32 tainted, UInt32 nx)
     {
-        if (!device || !reportCall || !vnode || !data || size < PageSize
+        if (!reportCall || !vnode || !data || size < PageSize
             || offset > UserOpenGLResolver::MaxFileSize - PageSize || !isDriver(vnode))
         {
             return;
         }
         for (vm_size_t position = 0; PageSize <= size - position; position += PageSize) {
             const VPF::OpenGLPageContext context{validated, tainted, nx, offset + position, true};
-            for (UInt32 kind = 0; kind < 1; ++kind) { patchBlock(context, data + position, offset + position, kind); }
+            for (UInt32 kind = 0; kind < 1; ++kind) { patchBlock(context, data + position, kind); }
         }
     }
 
@@ -273,9 +275,9 @@ void UserOpenGL::registerKext()
 void UserOpenGL::init(KernelPatcher&)
 {
     if ((UserPatchCoordinator::requestedDisplayGroups() & VPF::OpenGLDisplayGroups) == 0) { return; }
-    device = UserOpenGLData::findDevice(currentKernelVersion().major(), NRed::singleton().getDeviceID());
-    if (!device) { return; }
-    manifests[0] = VPF::DisplayManifestData::findOpenGL(device->major, device->deviceID, 0);
+    const auto* profile = UserOpenGLData::findDevice(currentKernelVersion().major(), NRed::singleton().getDeviceID());
+    if (!profile || !topology.prepare(*profile)) { return; }
+    manifests[0] = VPF::DisplayManifestData::findOpenGL(profile->major, profile->deviceID, 0);
     reportCall =
         thread_call_allocate_with_options(publish, nullptr, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
     if (!reportCall) {
@@ -286,7 +288,7 @@ void UserOpenGL::init(KernelPatcher&)
 
 void UserOpenGL::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
 {
-    if (!device || !reportCall || id != apfs.loadIndex || originalVerify != 0) { return; }
+    if (!reportCall || id != apfs.loadIndex || originalVerify != 0) { return; }
     KernelPatcher::RouteRequest verifyRequest{"_apfs_vnop_verify", verifyFilesystem, originalVerify};
     if (!patcher.routeMultipleLong(id, &verifyRequest, 1, slide, size)) {
         patcher.clearError();

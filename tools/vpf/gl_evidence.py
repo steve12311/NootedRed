@@ -95,8 +95,6 @@ def build_fixture_evidence() -> list[dict]:
                 'patchedDigest': fnv1a(patched, _ref_skip(patched_refs, start, len(patched))),
                 'original': original,
                 'patched': patched,
-                'cppPage': f'UserOpenGLData::Page{major}_{kind}',
-                'cppPatch': site['cppPatch'],
                 'source': 'opengl-compat.json',
                 'build': profile['os'],
                 'sourceSHA': profile['sourceSHA'],
@@ -132,9 +130,6 @@ def emit_cpp(evidence: list[dict]) -> str:
         '    UInt64 pageFileOffset, blockOffsetInPage;',
         '    UInt32 functionIndex, instructionOffset;',
         '    UInt64 pageDigest, originalDigest, patchedDigest;',
-        '    const UInt8* page;',
-        '    const UInt8* original;',
-        '    const UInt8* patched;',
         '    const char* source;',
         '    const char* build;',
         '    const char* sourceSHA;',
@@ -149,7 +144,6 @@ def emit_cpp(evidence: list[dict]) -> str:
             f'{item["functionIndex"]}, 0x{item["instructionOffset"]:X},\n'
             f'     0x{item["pageDigest"]:016X}ULL, 0x{item["originalDigest"]:016X}ULL, '
             f'0x{item["patchedDigest"]:016X}ULL,\n'
-            f'     {item["cppPage"]}, {item["cppPatch"]}.original, {item["cppPatch"]}.patched,\n'
             f'     {_cstr(item["source"])}, {_cstr(item["build"])}, {_cstr(item["sourceSHA"])}}},'
         )
     lines += [

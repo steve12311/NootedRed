@@ -6,7 +6,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'vpf'))
+from build_opengl_patch import payload
 import generate_manifest
 import schema as vpf_schema
 
@@ -107,10 +109,9 @@ def load_opengl() -> list[dict]:
                 or page_address & 4095):
             raise ValueError(f'Darwin{major} OpenGL 参考数据不匹配')
         for device in supported_devices():
-            table = f'OS{major}PCI{device:04X}'
-            replacement = arrays[f'{table}Hw']
+            replacement = payload(offset, tuple(hw['constants']), device)
             if len(replacement) != size:
-                raise ValueError(f'{table} OpenGL 拓扑载荷长度不符')
+                raise ValueError(f'Darwin{major} PCI {device:#x} OpenGL 拓扑载荷长度不符')
             result.append(_feature(
                 key=f'OpenGLHwInfo_Darwin{major}_{device:04X}',
                 feature='OpenGLHwInfo', domain='OpenGLValidatedPage', group='GLHwInfo',
@@ -121,7 +122,7 @@ def load_opengl() -> list[dict]:
                             dynamicOffset=0, dynamicSize=0, functionIndex=0, instructionOffset=instruction,
                             functionRVA=hw['address'], functionSize=len(arrays[f'NativeHw{major}']),
                             pageFileOffset=page_address, pageOffset=page_offset, pageHash=schema.format_digest(page),
-                            cppPatch=f'UserOpenGLData::{table}Patches[0]',
+                            cppPatch=f'UserOpenGLData::OS{major}Patches[0]',
                             cppLocation=f'UserOpenGLData::Resolver{major}.locations[0].offset')],
                 refs={'original': refs[f'OriginalHwRefs{major}'], 'patched': refs[f'PatchedHwRefs{major}']},
             ))

@@ -8,8 +8,7 @@
 namespace VPF
 {
 
-    constexpr UInt32 DisplayPageSize    = 4096;
-    constexpr UInt64 DisplayMaxFileSize = 32ULL * 1024 * 1024;
+    constexpr UInt32 DisplayPageSize = UserOpenGLResolver::PageSize;
 
     // 原生验证结果；只有 1/0xF、tainted=0、nx=0 和精确 vnode 才能进入页计划。
     struct OpenGLPageContext
@@ -40,91 +39,45 @@ namespace VPF
         bool                                alreadyPatched_{false};
 
     public:
-        bool reset(const DisplayManifest& manifest, const UserOpenGLData::Device& device,
-                   const UserOpenGLResolver::Resolved& resolved, const OpenGLPageContext& context)
+        bool reset(const DisplayManifest& manifest, const UserOpenGLResolver::Prepared& prepared,
+                   UInt32 kind, const UInt8* bytes, UserOpenGLResolver::Resolved& resolved,
+                   const OpenGLPageContext& context)
         {
+            *this = {};
+            const auto* device = prepared.device();
+            if (manifest.domain != DisplayDomain::OpenGLValidatedPage || !manifest.pageSites
+                || manifest.pageSiteCount != 1 || !context.vnodeMatched
+                || (context.validated != 1 && context.validated != 0xF) || context.tainted != 0 || context.nx != 0
+                || !device || (manifest.deviceID != 0 && manifest.deviceID != device->deviceID)
+                || (manifest.osMask & displayOsMask(device->major)) == 0)
+            {
+                return false;
+            }
+            const auto& site = manifest.pageSites[0];
+            const auto& patch = device->patches[0];
+            if (site.functionIndex != kind || site.offset != patch.offset || site.size != patch.size
+                || site.instructionOffset != device->resolver->locations[0].offset
+                || !UserOpenGLResolver::resolvePage(prepared, bytes, context.fileOffset, kind, resolved))
+            {
+                return false;
+            }
+
             manifest_          = &manifest;
-            device_            = &device;
+            device_            = device;
             resolved_          = &resolved;
-            valid_             = false;
             pageFileOffset_    = context.fileOffset;
+            patchFileOffset_   = context.fileOffset + resolved.offset;
+            referenceOffset_   = site.offset;
+            functionIndex_     = site.functionIndex;
+            instructionOffset_ = site.instructionOffset;
             validated_         = context.validated;
             tainted_           = context.tainted;
             nx_                = context.nx;
             exact_             = !resolved.dynamic;
             dynamic_           = resolved.dynamic;
             alreadyPatched_    = resolved.alreadyPatched;
-            referenceOffset_   = 0;
-            functionIndex_     = NoFunction;
-            instructionOffset_ = 0;
-            patchFileOffset_   = 0;
-            targetIdentity_    = 0;
-
-            if (manifest.domain != DisplayDomain::OpenGLValidatedPage || !manifest.pageSites
-                || manifest.pageSiteCount != 1 || !context.vnodeMatched
-                || (context.validated != 1 && context.validated != 0xF) || context.tainted != 0 || context.nx != 0
-                || (context.fileOffset & (DisplayPageSize - 1)) != 0
-                || context.fileOffset > DisplayMaxFileSize - DisplayPageSize)
-            {
-                return false;
-            }
-            if ((manifest.deviceID != 0 && manifest.deviceID != device.deviceID)
-                || (manifest.osMask & displayOsMask(device.major)) == 0)
-            {
-                return false;
-            }
-            const auto& site = manifest.pageSites[0];
-            if (resolved.size != site.size || resolved.offset > DisplayPageSize - resolved.size
-                || site.functionIndex >= 2)
-            {
-                return false;
-            }
-            patchFileOffset_   = context.fileOffset + resolved.offset;
-            referenceOffset_   = site.offset;
-            functionIndex_     = site.functionIndex;
-            instructionOffset_ = site.instructionOffset;
-            // 页面可整体移动，相对引用会变化；只比较非 rel32 字节并重新核验目标 RVA。
-            const auto& function = device.resolver->functions[site.functionIndex];
-            const auto  start    = device.resolver->locations[site.functionIndex].offset;
-            for (UInt32 i = 0; i < site.size; ++i) {
-                if (!UserCacheResolver::skipped(site.instructionOffset + i, function.patchedRefs, function.patchedCount)
-                    && resolved.patched[i] != site.replacement[i])
-                {
-                    return false;
-                }
-            }
-            for (UInt32 r = 0; r < function.patchedCount; ++r) {
-                const auto& ref    = function.patchedRefs[r];
-                UInt64      target = 0;
-                if (ref.indirect || ref.offset < start || ref.offset - start > site.size - 4
-                    || !UserSharedCache::relativeTarget(patchFileOffset_, ref.offset - start, resolved.patched, target)
-                    || target != ref.rva)
-                {
-                    return false;
-                }
-            }
-            const auto* expected = resolved.alreadyPatched ? site.replacement : site.original;
-            const auto& refs     = resolved.alreadyPatched ? function.patchedRefs : function.originalRefs;
-            const auto  refCount = resolved.alreadyPatched ? function.patchedCount : function.originalCount;
-            for (UInt32 i = 0; i < site.size; ++i) {
-                if (!UserCacheResolver::skipped(site.instructionOffset + i, refs, refCount)
-                    && resolved.original[i] != expected[i])
-                {
-                    return false;
-                }
-            }
-            for (UInt32 r = 0; r < refCount; ++r) {
-                const auto& ref    = refs[r];
-                UInt64      target = 0;
-                if (ref.indirect || ref.offset < start || ref.offset - start > site.size - 4
-                    || !UserSharedCache::relativeTarget(patchFileOffset_, ref.offset - start, resolved.original, target)
-                    || target != ref.rva)
-                {
-                    return false;
-                }
-            }
             // 仅作本次解析的诊断标识；不得跨进程或跨 map 复用。
-            targetIdentity_ = (static_cast<UInt64>(device.major) << 56) | (static_cast<UInt64>(device.deviceID) << 40)
+            targetIdentity_ = (static_cast<UInt64>(device->major) << 56) | (static_cast<UInt64>(device->deviceID) << 40)
                               | (patchFileOffset_ & 0xFFFFFFFFFFULL);
             valid_ = true;
             return true;

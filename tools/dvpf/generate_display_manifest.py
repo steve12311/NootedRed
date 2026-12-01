@@ -1,6 +1,6 @@
 """从现有生成头和固定夹具确定性生成 DVPF 显示清单头。
 
-只读取仓库内已审查的数组与夹具，不访问系统缓存，不重新生成补丁载荷。
+参考数据来自仓库内的数组与夹具，OpenGL 摘要使用离线组装的参考载荷。
 生成结果必须提交；`--check` 用于测试确认没有陈旧或被手改。
 """
 from __future__ import annotations
@@ -38,13 +38,13 @@ def _os_expression(names: list[str]) -> str:
 def _site_array(feature: dict) -> str:
     if not feature['sites']:
         return 'nullptr'
-    name = f"PageSites_{_sanitize(feature['key'])}"
+    name = f"PageSites_{feature['os'][0]}"
     lines = [f'inline constexpr DisplaySiteTemplate {name}[] = {{']
     for site in feature['sites']:
         patch = site['cppPatch']
         location = site['cppLocation']
         lines.append(
-            f'    {{{patch}.offset, {patch}.size, {patch}.original, {patch}.patched,\n'
+            f'    {{{patch}.offset, {patch}.size,\n'
             f'     0, 0, {site["functionIndex"]}, {location}}},'
         )
     lines.append('};')
@@ -73,16 +73,14 @@ def emit_cpp(features: list[dict]) -> str:
         '',
     ]
 
-    for feature in features:
-        text = _site_array(feature)
-        if text != 'nullptr':
-            lines.append(text)
-            lines.append('')
+    page_features = {feature['os'][0]: feature for feature in features if feature['sites']}
+    for feature in page_features.values():
+        lines.extend((_site_array(feature), ''))
 
     lines.append('inline constexpr DisplayManifest Features[] = {')
     for feature in features:
         shared_sites, shared_count = _shared_sites(feature)
-        page_sites = f"PageSites_{_sanitize(feature['key'])}" if feature['sites'] else 'nullptr'
+        page_sites = f"PageSites_{feature['os'][0]}" if feature['sites'] else 'nullptr'
         page_count = len(feature['sites'])
         shared_feature = (f"FeatureId::{feature['sharedFeature']}" if feature['sharedFeature'] else
                           'FeatureId::Count')

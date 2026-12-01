@@ -2,8 +2,6 @@
 // 本文件不解析 Mach-O、不读取文件、不跨页，也不申请 MapGate。
 #pragma once
 #include <VPF/DisplayPlan.hpp>
-#include <VPF/DisplayPlanAdapters.hpp>
-#include <VPF/GLManifestData.hpp>
 
 namespace VPF
 {
@@ -32,40 +30,20 @@ namespace VPF
     }
 
     // 计划引用 workspace.resolved；workspace 不得复制或越过当前页调用生命周期。
-    // resolved 由 resolvePage 成功时完整填充；失败路径不会读取，避免每次页入清零 524 字节。
+    // 只有解析成功后才读取 resolved。
     struct ValidatedPageWorkspace
     {
         UserOpenGLResolver::Resolved resolved;
-        VerifiedPagePlan             plan;
-        bool                         evidenceVerified;
+        VerifiedPagePlan plan;
     };
 
-    // 只读：解析当前页并生成 VPF 页计划；resolvePage 仍是唯一的动态候选扫描器。
-    __attribute__((noinline)) inline bool inspectValidatedPage(const DisplayManifest&        manifest,
-                                                               const UserOpenGLData::Device& device, const UInt32 kind,
-                                                               const UInt8* bytes, const UInt64 fileOffset,
+    __attribute__((noinline)) inline bool inspectValidatedPage(const DisplayManifest& manifest,
+                                                               const UserOpenGLResolver::Prepared& prepared,
+                                                               const UInt32 kind, const UInt8* bytes,
                                                                const OpenGLPageContext& context,
-                                                               ValidatedPageWorkspace&  workspace)
+                                                               ValidatedPageWorkspace& workspace)
     {
-        workspace.evidenceVerified = false;
-        if (!UserOpenGLResolver::resolvePage(device, bytes, fileOffset, kind, workspace.resolved)) { return false; }
-        if (!adaptOpenGLPage(workspace.plan, manifest, device, workspace.resolved, context)) { return false; }
-        const auto* evidence = GLManifestData::find(device.major, device.deviceID, kind);
-        if (evidence == nullptr || evidence->blockSize != workspace.resolved.size || evidence->functionIndex != kind
-            || evidence->instructionOffset != manifest.pageSites[0].instructionOffset)
-        {
-            return false;
-        }
-        const auto& function = device.resolver->functions[kind];
-        const auto  start    = device.resolver->locations[kind].offset;
-        const bool  patched  = workspace.plan.alreadyInstalled();
-        const auto* refs     = patched ? function.patchedRefs : function.originalRefs;
-        const auto  count    = patched ? function.patchedCount : function.originalCount;
-        const auto  digest =
-            GLManifestData::digest(workspace.resolved.original, workspace.resolved.size, refs, count, start);
-        if (digest != (patched ? evidence->patchedDigest : evidence->originalDigest)) { return false; }
-        workspace.evidenceVerified = true;
-        return true;
+        return workspace.plan.reset(manifest, prepared, kind, bytes, workspace.resolved, context);
     }
 
     // 写入前重新核对当前字节；beginWrite/endWrite 由调用方提供真实的写保护与恢复语义。

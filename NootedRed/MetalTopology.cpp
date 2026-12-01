@@ -1,10 +1,8 @@
 #include <Headers/kern_util.hpp>
+#include <GFX9Topology.hpp>
 #include <MetalTopology.hpp>
 #include <NRed.hpp>
 #include <UserSurfaceSyncResolver.hpp>
-
-extern "C" const UInt8 metalTopology[], metalTopologyPCI[], metalTopologyEnd[];
-extern "C" const UInt8 metalTopologyRef0[], metalTopologyRef1[];
 
 namespace
 {
@@ -13,7 +11,8 @@ namespace
     constexpr UInt32 Constant0[] = {1, 32, 127, 4096};
     constexpr UInt32 Constant1[] = {1, 32, 128, 4096};
 
-    UInt8 replacement[MetalTopology::TailSize]{};
+    static_assert(GFX9Topology::Size == MetalTopology::TailSize);
+    GFX9Topology::Payload replacement{};
     UInt32 reported{0};
 
     bool verifyVector(UserSharedCache::Input& input, const UserSharedCache::Image& image, const UInt64 address,
@@ -31,17 +30,8 @@ namespace
 
 bool MetalTopology::prepare(const UInt16 device)
 {
-    const auto start = reinterpret_cast<uintptr_t>(metalTopology);
-    const auto pciOffset = reinterpret_cast<uintptr_t>(metalTopologyPCI) - start;
-    const auto firstRef = reinterpret_cast<uintptr_t>(metalTopologyRef0) - start;
-    const auto secondRef = reinterpret_cast<uintptr_t>(metalTopologyRef1) - start;
-    if (reinterpret_cast<uintptr_t>(metalTopologyEnd) - start != TailSize || pciOffset > TailSize - sizeof(device)
-        || firstRef != PatchedRefs[0].offset - PatchOffset || secondRef != PatchedRefs[1].offset - PatchOffset) {
-        return false;
-    }
-    memcpy(replacement, metalTopology, TailSize);
-    memcpy(replacement + pciOffset, &device, sizeof(device));
-    return true;
+    return GFX9Topology::prepare(device, PatchedRefs[0].offset - PatchOffset, PatchedRefs[1].offset - PatchOffset,
+                                 replacement);
 }
 
 bool MetalTopology::resolve(UserSharedCache::Input& input, const UInt64 base, VPF::FastResolution& fast,

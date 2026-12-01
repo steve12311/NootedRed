@@ -1,11 +1,13 @@
 """从已核验的 OpenGL 初始化函数和页面生成拓扑数据。"""
 import argparse
+from functools import cache
 import hashlib
 import json
 from pathlib import Path
 import subprocess
 import plistlib
 import struct
+import tempfile
 
 from metal_cache import array, macho
 from display_devices import supported_devices
@@ -18,17 +20,17 @@ PATCH_OFFSET = 0x10f
 PATCH_SIZE = 281
 
 
-def payload(address, constants, device, label):
+@cache
+def payload(address, constants, device):
     source = (ROOT / 'NootedRed/MetalTopologyPayload.s').read_text()
-    settings = ('.set topologyPacked, 1\n'
-                f'.set topologyDevice, {device:#x}\n'
+    settings = (f'.set topologyDevice, {device:#x}\n'
                 f'.set topologyVector0, {constants[0] - address:#x}\n'
                 f'.set topologyVector1, {constants[1] - address:#x}\n')
-    source = settings + source
-    asm, obj = WORK / f'{label}.s', WORK / f'{label}.o'
-    asm.write_text(source)
-    subprocess.run(['clang', '-c', str(asm), '-o', str(obj)], check=True, timeout=60)
-    data = obj.read_bytes()
+    with tempfile.TemporaryDirectory() as work:
+        obj = Path(work) / 'topology.o'
+        subprocess.run(['clang', '-arch', 'x86_64', '-x', 'assembler', '-c', '-', '-o', str(obj)],
+                       input=settings + source, text=True, check=True, timeout=60)
+        data = obj.read_bytes()
     _, sections, _ = macho(lambda a, n: data[a:a+n], 0)
     text = next(s for s in sections if s[0] == '__text')
     return data[text[3]:text[3]+text[2]]
@@ -40,8 +42,8 @@ def generate(verify_local=False):
     header = ('// 由 tools/build_opengl_patch.py 生成，不手工编辑。\n'
               '// Driver bytes: Copyright Apple Inc. and Advanced Micro Devices, Inc.\n'
               '#pragma once\n#include <IOKit/IOTypes.h>\n#include <UserCacheResolver.hpp>\nnamespace UserOpenGLData {\n'
-              'struct Page { const UInt8* original; const UInt8* patched; UInt32 offset, size; };\n'
-              'struct Patch { UInt64 offset; const UInt8* original; const UInt8* patched; UInt32 size; };\n'
+              'struct Page { const UInt8* original; UInt32 offset, size; };\n'
+              'struct Patch { UInt64 offset; const UInt8* original; UInt32 size; };\n'
               'struct Resolver { UserCacheResolver::Function functions[1]; UserCacheResolver::Location locations[1]; };\n'
               'struct Device { UInt32 major, deviceID; const Page* pages; const Resolver* resolver; const Patch* patches; };\n')
     devices, reports, verified = [], [], []
@@ -66,16 +68,14 @@ def generate(verify_local=False):
                              'driverSHA256': hashlib.sha256(local).hexdigest(),
                              'pages': {hex(page_address): PAGE_HASHES[major]}})
         header += array(f'Page{major}_0', page) + array(f'NativeHw{major}', native)
+        header += f'inline constexpr Page OS{major}Pages[] = {{\n'
+        header += f'    {{Page{major}_0, {page_offset}, {PATCH_SIZE}}}\n}};\n'
+        header += f'inline constexpr Patch OS{major}Patches[] = {{\n'
+        header += f'    {{0x{hw["address"]+PATCH_OFFSET:X}, Page{major}_0+{page_offset}, {PATCH_SIZE}}}\n}};\n'
         for device in supported_devices():
-            label = f'OS{major}PCI{device:04X}'
-            fixed = payload(hw['address'] + PATCH_OFFSET, hw['constants'], device, label + 'Hw')
+            fixed = payload(hw['address'] + PATCH_OFFSET, tuple(hw['constants']), device)
             assert len(fixed) == PATCH_SIZE
-            header += array(label+'Hw', fixed)
-            header += f'inline constexpr Page {label}[] = {{\n'
-            header += f'    {{Page{major}_0, {label}Hw, {page_offset}, {PATCH_SIZE}}}\n}};\n'
-            header += f'inline constexpr Patch {label}Patches[] = {{\n'
-            header += f'    {{0x{hw["address"]+PATCH_OFFSET:X}, Page{major}_0+{page_offset}, {label}Hw, {PATCH_SIZE}}}\n}};\n'
-            devices.append(f'    {{{major}, 0x{device:X}, {label}, &Resolver{major}, {label}Patches}}')
+            devices.append(f'    {{{major}, 0x{device:X}, OS{major}Pages, &Resolver{major}, OS{major}Patches}}')
             reports.append({'major': major, 'deviceID': device, 'hw': {**hw, 'tailOffset': page_offset, 'patched': fixed.hex()}})
         for variant, code in [('Original', native), ('Patched', native[:PATCH_OFFSET]+fixed)]:
             offsets = [i+4 for i in range(len(code)-7) if code.startswith(bytes.fromhex('c5f82805'), i)]

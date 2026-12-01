@@ -18,16 +18,17 @@
 | 文件 | SHA-256 |
 | --- | --- |
 | `NootedRed/AMDGFX9DCNDisplay.cpp` | `ba9837256a05d4c2c12bdd986c6e061fb143404a59806fccec274f97d81db149` |
+| `NootedRed/GFX9Topology.hpp` | `b01a5a998b5b83f32820b9232a389c8e959aa30ef4db30183117ddca0bb660d3` |
 | `NootedRed/KernelDisplayEvidence.cpp` | `cfb1861b6ecf5d05363910c7e5157b0c977e29c784c1d364fb35675474589cea` |
 | `NootedRed/KernelDisplayEvidence.hpp` | `ccc2b6c1e0f006073bfe58909f088dd74a9c1e21e689be0561f389ac19591895` |
-| `NootedRed/MetalTopology.cpp` | `7ed11e24dc6f529a45453d25d42421cebdce9c2b249aba8777d793851b5bf103` |
-| `NootedRed/MetalTopologyOriginal.inc` | `88a35765f9ef58f022b0443283167fd847904367cf82e281778b028776364f38` |
-| `NootedRed/MetalTopologyPayload.s` | `3cb782671b34b75fb17155bc2c136fc5e28baf08e8b9b6e1803f0ee70c6f2d11` |
+| `NootedRed/MetalTopology.cpp` | `d51267aa24a820ad39450a7ad854743602a457e389a986e8f7199c1f2010ba67` |
+| `NootedRed/MetalTopologyOriginal.inc` | `d9aaab38fb9f1b9842205eb8033825c28158b36508a2cb2c19da574d2692c5b3` |
+| `NootedRed/MetalTopologyPayload.s` | `7a6a9eb19b14e6bd4418b1fc61dd40de857f602ed8df10e231fd62b124ece909` |
 | `NootedRed/NRed.cpp` | `3c537bc30122fe58e4677acdd740c2adaf63f254f88bc14fd46ec4eade46c92a` |
 | `NootedRed/UserCacheResolver.hpp` | `c209231f0ad91756fbbc94e92a7fa5e2e637ae76e51f8bf893c4d8c53c211691` |
-| `NootedRed/UserOpenGL.cpp` | `f39c16c70b2d895fd761648fca9aedfac6f9dea1612e4416c4779b24da856666` |
-| `NootedRed/UserOpenGLData.hpp` | `3dbb1516a4c2e0241d83943ff2ba03d268e42c5d35beb0c07dfff46238be36a4` |
-| `NootedRed/UserOpenGLResolver.hpp` | `1575bfd3aba76d67d4cf3356f2cec38fa5b873c42d3779012f781c2c3ad20bc9` |
+| `NootedRed/UserOpenGL.cpp` | `7777b2f1c67920fd4051a542a8bb9ff18d559e37e8e91f3c2fd621ea58f82d66` |
+| `NootedRed/UserOpenGLData.hpp` | `1fa6d8f8517ccfd3785ba30acd7baf7a80b46c9f32b3f63f90b4feb6d4114b9b` |
+| `NootedRed/UserOpenGLResolver.hpp` | `ce9985d4711ad9e36e50f39c8287e1162a0caf60cad614d6ce486d33124ddb5d` |
 | `NootedRed/UserPatchCoordinator.cpp` | `65755f3abdfce7509be7d825fd22debedf4187e573f7fa7772ea83324bbdca50` |
 | `NootedRed/UserPatchCoordinator.hpp` | `f1d02c5a0977d016f18a4fd2d5991deb242ebf364c4b119b901cafbe93dd7452` |
 | `NootedRed/UserPatchMapGate.hpp` | `6d0b86ad16a7453f85f4e03a087eeb6e7ee6c557deaa51648a951e492f8144c0` |
@@ -41,23 +42,24 @@
 | `NootedRed/UserSurfaceSyncResolver.hpp` | `db5afe107a62d38a2dbdb4192e3530c57e86c2d33f11aea6198d67c200090711` |
 | `NootedRed/UserVideoDecode.cpp` | `18f054718ad87ebc4614d304ae1e3a507d00534270ed6b65facc92c04c2b6612` |
 | `NootedRed/VPF/DisplayDependencyPlanner.hpp` | `6561a41b694dd146cb9226b6be51664473aac34bd8decf2aa7b41a0daff3623b` |
-| `NootedRed/VPF/DisplayManifestData.hpp` | `1cc0e7d9cb2b5bdbf59cb7ef8e459673eeeaffe0c8b0fff5fe3075b53453d53c` |
-| `NootedRed/VPF/DisplayPlan.hpp` | `36e0e3606ebb4ae6ca6a1f67d4443183306b052e3d2ed92164bb817582cddc93` |
-| `NootedRed/VPF/DisplayPlanAdapters.hpp` | `c811f717d97356c911a9bdb8c8921ac0a57ea4d27eb9e9a335d12b9bbe60288a` |
+| `NootedRed/VPF/DisplayManifest.hpp` | `97aa8caa3e9e7f4c9c289f4d6bfe273b8b211448b01046cae8cc7af9727debfb` |
+| `NootedRed/VPF/DisplayManifestData.hpp` | `fe9db7b60280528a9c2954f6a316e235791ad9a3e298d99661d6a3518b7dcfbb` |
+| `NootedRed/VPF/DisplayPlan.hpp` | `5c5132b166c25cf0a2d48d86fd0c9a284359999e66de0e8763f241a5c518b35a` |
+| `NootedRed/VPF/DisplayPlanAdapters.hpp` | `eb5c60c3e76f981e60ee37eadbba0eb407fd2e331753a6b7c0fb8049db1297cc` |
 | `NootedRed/VPF/DisplayRuntime.hpp` | `94c60fc947880fd587bd42ff1be12bdd167bcfd333f071fd8438dec269827be4` |
-| `NootedRed/VPF/GLManifestData.hpp` | `794819592fb3fa2ae99c2b988871bebe398331ea9161df14dc342d51e70f537d` |
+| `NootedRed/VPF/GLManifestData.hpp` | `c4f735ea1d026a563146363b7d680f4095894847c4865760d779100d9e515bb5` |
 | `NootedRed/VPF/MetalTransactionExecutor.hpp` | `db17db74348da5cf6603d2807fc11c7f9d88f307e4cd344b954cbc190e8936ca` |
 | `NootedRed/VPF/PatchManifestData.hpp` | `41b916ca948f4d614800557a25d8324db8251919e79d3ecb30eea0943c74926a` |
 | `NootedRed/VPF/ResolutionIdentity.hpp` | `d44dc4d6ded375eb9d098212a4386808eaff8a59330f18adadebdb734385045c` |
-| `NootedRed/VPF/ValidatedPageBackend.hpp` | `cebf064c4df273a3d03005553bffc83c07aca6cf16d066dd3eef98830fa53806` |
+| `NootedRed/VPF/ValidatedPageBackend.hpp` | `4d1d1e6f2a348cd49aa7654de94462eb867abd1dc61a6a2edbc55d5c563befcd` |
 | `NootedRed/VPF/VerifiedPatchPlan.hpp` | `f21f84aff90a12f02c0af3157dafde7a9956f51af30d58a916a435bd62b5d7d4` |
 | `NootedRed/X5000.cpp` | `eaca22ce14586312e66f226850dc191302f2ab14ca53c593fef24ab62f07e47c` |
 | `NootedRed/X6000FB.cpp` | `aefd17aaf24fcfdad36b93e4401707fbbed3414544b5478c99075354b33e41e3` |
 | `tools/build_cache_section_targets.py` | `3188ba2e853707a216e39172fffeea0a30ea07ef8c790f481a6fd1d43c8a3b90` |
-| `tools/build_opengl_patch.py` | `25f9eab83c8a763818e47b9b011585461d5fd135fef20d3723271ec3593010fd` |
+| `tools/build_opengl_patch.py` | `592925d8aeeb594bae28e8d22a15f232b581e63fc06b64d9e88ce77e57a3e652` |
 | `tools/build_sequoia_surface.py` | `d7556ece7fdf3baa30a574e852650891af37449b23fbce98522c9b18e9e0024a` |
 | `tools/build_surface_sync_patch.py` | `fd1cab9ab750eb59a8f862780257b0c28707a48d9b624e8695a395bc5d34f161` |
-| `tools/dvpf/gl_page_adapter_probe.cpp` | `c5d5a60004a396db489ba7eea39f3463347eedee84f79222b9cafb11a8f1fce8` |
+| `tools/dvpf/gl_page_adapter_probe.cpp` | `78e70146a314b17bd64f10855db72a3c64253e170421da7882d19cfe8aa01c15` |
 | `tools/fixtures/legacy-compat.json` | `c59c3925a90a17da3b25c3cebf9ed34932ff856e2041c0e2a415953f3000ff21` |
 | `tools/fixtures/opengl-compat.json` | `cbe418db23e8192a25378ff522424f0e370e8e38482c0476279a222afc0e15ff` |
 | `tools/fixtures/sequoia-compat.json` | `53b8306441c64d2b121303e473aca0c1b98382036de4e6a3882628fc1173dfed` |
@@ -68,8 +70,8 @@
 | `tools/vpf/analyze_display_variants.py` | `7b2d181b25f423758da3d93b852de38c29b93b599a91cdd90ef470941484e0d9` |
 | `tools/vpf/build_gl_evidence.py` | `63d8f97b22f422ca94ce6e2168dd40ebcd391d27c0cb1a587ca0ee6ba2f96fb1` |
 | `tools/vpf/display_semantics.py` | `62bc0b0ddbcb0e55ff079b10e6e4e150e5e936875d79e1b1df19c2944cf8ae87` |
-| `tools/vpf/gl_dynamic_variants_probe.cpp` | `15ad68ce5f6e5e8b1cb8be10534495b2a3f3e64e00f236ac0d2e94de0528ff3a` |
-| `tools/vpf/gl_evidence.py` | `083a7c89d2d186299b6503cff51b6f175ec52668bb6254057faba4322a59f55f` |
+| `tools/vpf/gl_dynamic_variants_probe.cpp` | `0a9928a7364122975b66fe5656b29dcf9dc6fe380a1ad82b6434e2649b0f89c7` |
+| `tools/vpf/gl_evidence.py` | `3f374b5261ab5b26a17ae44b1a37e888c8cf3eac2ab70d4d80f18a8b39ef300b` |
 
 ## 3. 启动参数与诊断属性
 

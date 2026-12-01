@@ -50,7 +50,7 @@ namespace MetalTopologyData
     inline constexpr auto PatchOffset = ResolverLocations[0].offset;
     inline constexpr auto TailSize = sizeof(Original) - PatchOffset;
     inline constexpr UserCacheResolver::Reference OriginalRefs[] = {{332, 0, 0, 0}, {407, 0, 0, 0}, {468, 0, 0, 0}};
-    inline constexpr UserCacheResolver::Reference PatchedRefs[] = {{364, 0, 0, 0}, {395, 0, 0, 0}};
+    inline constexpr UserCacheResolver::Reference PatchedRefs[] = {{360, 0, 0, 0}, {384, 0, 0, 0}};
     inline constexpr UserCacheResolver::Function ResolverFunctions[] = {
         {0, 0, Original, sizeof(Original), OriginalRefs, 3, PatchedRefs, 2},
     };

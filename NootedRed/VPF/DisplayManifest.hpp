@@ -54,13 +54,11 @@ namespace VPF
         DescriptiveOnly,
     };
 
-    // 页内/内核路径的静态站点；dynamicOffset 标记由运行时填写的绝对目标。
+    // OpenGL 原生站点证据。
     struct DisplaySiteTemplate
     {
         UInt64       offset;
         UInt32       size;
-        const UInt8* original;
-        const UInt8* replacement;
         UInt32       dynamicOffset;
         UInt32       dynamicSize;
         UInt32       functionIndex;
@@ -103,7 +101,7 @@ namespace VPF
 
     constexpr bool valid(const DisplaySiteTemplate& site)
     {
-        if (!site.original || !site.replacement || site.size == 0 || site.size > 512 || site.dynamicSize > site.size
+        if (site.size == 0 || site.size > 512 || site.dynamicSize > site.size
             || site.dynamicOffset > site.size - site.dynamicSize)
         {
             return false;

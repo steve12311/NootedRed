@@ -2,6 +2,7 @@
 #include <VPF/DisplayManifestData.hpp>
 #include <VPF/GLManifestData.hpp>
 #include <VPF/ValidatedPageBackend.hpp>
+#include <opengl-topology.hpp>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -29,7 +30,9 @@ namespace
         const auto& patch = device.patches[kind];
         const auto& fn    = device.resolver->functions[kind];
         const auto  start = device.resolver->locations[kind].offset;
-        memcpy(bytes.data() + offset, patched ? patch.patched : patch.original, patch.size);
+        GFX9Topology::Payload replacement;
+        if (patched) { referenceOpenGLPayload(device, replacement); }
+        memcpy(bytes.data() + offset, patched ? replacement : patch.original, patch.size);
         const auto* refs  = patched ? fn.patchedRefs : fn.originalRefs;
         const auto  count = patched ? fn.patchedCount : fn.originalCount;
         for (UInt32 r = 0; r < count; ++r) {
@@ -52,14 +55,16 @@ namespace
             const auto& fn         = device.resolver->functions[kind];
             const auto  start      = device.resolver->locations[kind].offset;
             const auto  fileOffset = evidence->pageFileOffset;
+            UserOpenGLResolver::Prepared prepared;
+            check(prepared.prepare(device), "prepare payload");
 
             std::array<UInt8, VPF::DisplayPageSize> exact;
             memcpy(exact.data(), page.original, VPF::DisplayPageSize);
             VPF::ValidatedPageWorkspace workspace;
             VPF::OpenGLPageContext      context{1, 0, 0, fileOffset, true};
-            check(VPF::inspectValidatedPage(*manifest, device, kind, exact.data(), fileOffset, context, workspace),
+            check(VPF::inspectValidatedPage(*manifest, prepared, kind, exact.data(), context, workspace),
                   "exact evidence plan");
-            check(!workspace.plan.exactPage() && workspace.plan.dynamic() && workspace.evidenceVerified,
+            check(!workspace.plan.exactPage() && workspace.plan.dynamic(),
                   "exact plan identity");
             check(workspace.plan.evidence() == VPF::DisplayEvidence::FullPageLocalBlock, "reference page evidence kind");
             check(VPF::GLManifestData::digest(workspace.resolved.original, workspace.resolved.size, fn.originalRefs,
@@ -71,7 +76,7 @@ namespace
             const UInt32 offset   = 0x300 + kind * 0x180;
             const auto   dynamic  = moved(device, kind, pageBase, offset, false);
             context               = {0xF, 0, 0, pageBase, true};
-            check(VPF::inspectValidatedPage(*manifest, device, kind, dynamic.data(), pageBase, context, workspace),
+            check(VPF::inspectValidatedPage(*manifest, prepared, kind, dynamic.data(), context, workspace),
                   "dynamic evidence plan");
             check(workspace.plan.dynamic() && !workspace.plan.exactPage(), "dynamic plan identity");
             check(workspace.plan.evidence() == VPF::DisplayEvidence::FullPageLocalBlock, "dynamic evidence kind");
@@ -84,7 +89,7 @@ namespace
                   "dynamic evidence digest");
 
             const auto patched = moved(device, kind, pageBase, offset, true);
-            check(VPF::inspectValidatedPage(*manifest, device, kind, patched.data(), pageBase, context, workspace),
+            check(VPF::inspectValidatedPage(*manifest, prepared, kind, patched.data(), context, workspace),
                   "dynamic patched plan");
             check(workspace.plan.alreadyInstalled() && workspace.plan.dynamic(), "dynamic patched state");
             check(VPF::GLManifestData::digest(workspace.resolved.original, workspace.resolved.size, fn.patchedRefs,
@@ -94,24 +99,24 @@ namespace
 
             auto mutated     = dynamic;
             mutated[offset] ^= 0x01;
-            check(!VPF::inspectValidatedPage(*manifest, device, kind, mutated.data(), pageBase, context, workspace),
+            check(!VPF::inspectValidatedPage(*manifest, prepared, kind, mutated.data(), context, workspace),
                   "reject changed block");
             auto       duplicate = dynamic;
             const auto second    = moved(device, kind, pageBase, 0x800, false);
             memcpy(duplicate.data() + 0x800, second.data() + 0x800, device.patches[kind].size);
-            check(!VPF::inspectValidatedPage(*manifest, device, kind, duplicate.data(), pageBase, context, workspace),
+            check(!VPF::inspectValidatedPage(*manifest, prepared, kind, duplicate.data(), context, workspace),
                   "reject duplicate candidates");
             auto        badRef         = dynamic;
             const auto& ref            = fn.originalRefs[0];
             const auto  relative       = ref.offset - start;
             badRef[offset + relative] ^= 0x7F;
-            check(!VPF::inspectValidatedPage(*manifest, device, kind, badRef.data(), pageBase, context, workspace),
+            check(!VPF::inspectValidatedPage(*manifest, prepared, kind, badRef.data(), context, workspace),
                   "reject bad rel32");
             std::array<UInt8, VPF::DisplayPageSize> truncated;
             truncated.fill(0xCC);
             memcpy(truncated.data() + VPF::DisplayPageSize - (device.patches[kind].size - 1),
                    device.patches[kind].original, device.patches[kind].size - 1);
-            check(!VPF::inspectValidatedPage(*manifest, device, kind, truncated.data(), pageBase, context, workspace),
+            check(!VPF::inspectValidatedPage(*manifest, prepared, kind, truncated.data(), context, workspace),
                   "reject cross page");
         }
     }

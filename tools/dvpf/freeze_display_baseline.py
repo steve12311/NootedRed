@@ -24,6 +24,7 @@ BASELINE_COMMIT = '31fcc872807ae06f59d99016dd5ef80d8996e8ec'
 DESIGN_COMMIT = '6fb1aa6df07243c44541cbd3ccf5371804c4a804'
 
 TRACKED = (
+    'NootedRed/GFX9Topology.hpp',
     'NootedRed/MetalTopology.cpp',
     'NootedRed/MetalTopologyOriginal.inc',
     'NootedRed/VPF/PatchManifestData.hpp',
@@ -50,6 +51,7 @@ TRACKED = (
     'NootedRed/VPF/VerifiedPatchPlan.hpp',
     'NootedRed/VPF/DisplayPlan.hpp',
     'NootedRed/VPF/DisplayPlanAdapters.hpp',
+    'NootedRed/VPF/DisplayManifest.hpp',
     'NootedRed/VPF/DisplayManifestData.hpp',
     'NootedRed/VPF/DisplayDependencyPlanner.hpp',
     'NootedRed/VPF/DisplayRuntime.hpp',

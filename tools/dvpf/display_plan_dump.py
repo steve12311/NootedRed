@@ -33,9 +33,10 @@ def build_probe(*, sanitize: bool = False) -> Path:
     )
     executable = WORK / ('display_plan_probe-sanitize' if sanitize else 'display_plan_probe')
     command = compiler() + [
-        '-std=c++23', '-O2', '-Wall', '-Wextra', '-Werror',
+        '-std=c++23', '-arch', 'x86_64', '-O2', '-Wall', '-Wextra', '-Werror',
         '-I' + str(WORK / 'stubs'), '-I' + str(ROOT / 'NootedRed'),
-        str(SOURCE), '-o', str(executable),
+        '-I' + str(ROOT / 'tools/fixtures'), str(SOURCE),
+        str(ROOT / 'NootedRed/MetalTopologyPayload.s'), '-o', str(executable),
     ]
     if sanitize:
         command += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']

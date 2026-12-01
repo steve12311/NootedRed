@@ -31,9 +31,10 @@ def _build(*, sanitize: bool) -> Path:
     )
     executable = WORK / ('probe-sanitize' if sanitize else 'probe')
     command = _compiler() + [
-        '-std=c++23', '-O2', '-Wall', '-Wextra', '-Werror',
+        '-std=c++23', '-arch', 'x86_64', '-O2', '-Wall', '-Wextra', '-Werror',
         '-I' + str(WORK / 'stubs'), '-I' + str(ROOT / 'NootedRed'),
-        str(ROOT / 'tools/vpf/gl_dynamic_variants_probe.cpp'), '-o', str(executable),
+        '-I' + str(ROOT / 'tools/fixtures'), str(ROOT / 'tools/vpf/gl_dynamic_variants_probe.cpp'),
+        str(ROOT / 'NootedRed/MetalTopologyPayload.s'), '-o', str(executable),
     ]
     if sanitize:
         command += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']

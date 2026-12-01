@@ -9,93 +9,18 @@ namespace VPF
 namespace DisplayManifestData
 {
 
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin23_15D8[] = {
-    {UserOpenGLData::OS23PCI15D8Patches[0].offset, UserOpenGLData::OS23PCI15D8Patches[0].size, UserOpenGLData::OS23PCI15D8Patches[0].original, UserOpenGLData::OS23PCI15D8Patches[0].patched,
+inline constexpr DisplaySiteTemplate PageSites_Darwin23[] = {
+    {UserOpenGLData::OS23Patches[0].offset, UserOpenGLData::OS23Patches[0].size,
      0, 0, 0, UserOpenGLData::Resolver23.locations[0].offset},
 };
 
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin23_15DD[] = {
-    {UserOpenGLData::OS23PCI15DDPatches[0].offset, UserOpenGLData::OS23PCI15DDPatches[0].size, UserOpenGLData::OS23PCI15DDPatches[0].original, UserOpenGLData::OS23PCI15DDPatches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver23.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin23_15E7[] = {
-    {UserOpenGLData::OS23PCI15E7Patches[0].offset, UserOpenGLData::OS23PCI15E7Patches[0].size, UserOpenGLData::OS23PCI15E7Patches[0].original, UserOpenGLData::OS23PCI15E7Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver23.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin23_1636[] = {
-    {UserOpenGLData::OS23PCI1636Patches[0].offset, UserOpenGLData::OS23PCI1636Patches[0].size, UserOpenGLData::OS23PCI1636Patches[0].original, UserOpenGLData::OS23PCI1636Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver23.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin23_1638[] = {
-    {UserOpenGLData::OS23PCI1638Patches[0].offset, UserOpenGLData::OS23PCI1638Patches[0].size, UserOpenGLData::OS23PCI1638Patches[0].original, UserOpenGLData::OS23PCI1638Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver23.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin23_164C[] = {
-    {UserOpenGLData::OS23PCI164CPatches[0].offset, UserOpenGLData::OS23PCI164CPatches[0].size, UserOpenGLData::OS23PCI164CPatches[0].original, UserOpenGLData::OS23PCI164CPatches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver23.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin24_15D8[] = {
-    {UserOpenGLData::OS24PCI15D8Patches[0].offset, UserOpenGLData::OS24PCI15D8Patches[0].size, UserOpenGLData::OS24PCI15D8Patches[0].original, UserOpenGLData::OS24PCI15D8Patches[0].patched,
+inline constexpr DisplaySiteTemplate PageSites_Darwin24[] = {
+    {UserOpenGLData::OS24Patches[0].offset, UserOpenGLData::OS24Patches[0].size,
      0, 0, 0, UserOpenGLData::Resolver24.locations[0].offset},
 };
 
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin24_15DD[] = {
-    {UserOpenGLData::OS24PCI15DDPatches[0].offset, UserOpenGLData::OS24PCI15DDPatches[0].size, UserOpenGLData::OS24PCI15DDPatches[0].original, UserOpenGLData::OS24PCI15DDPatches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver24.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin24_15E7[] = {
-    {UserOpenGLData::OS24PCI15E7Patches[0].offset, UserOpenGLData::OS24PCI15E7Patches[0].size, UserOpenGLData::OS24PCI15E7Patches[0].original, UserOpenGLData::OS24PCI15E7Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver24.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin24_1636[] = {
-    {UserOpenGLData::OS24PCI1636Patches[0].offset, UserOpenGLData::OS24PCI1636Patches[0].size, UserOpenGLData::OS24PCI1636Patches[0].original, UserOpenGLData::OS24PCI1636Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver24.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin24_1638[] = {
-    {UserOpenGLData::OS24PCI1638Patches[0].offset, UserOpenGLData::OS24PCI1638Patches[0].size, UserOpenGLData::OS24PCI1638Patches[0].original, UserOpenGLData::OS24PCI1638Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver24.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin24_164C[] = {
-    {UserOpenGLData::OS24PCI164CPatches[0].offset, UserOpenGLData::OS24PCI164CPatches[0].size, UserOpenGLData::OS24PCI164CPatches[0].original, UserOpenGLData::OS24PCI164CPatches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver24.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin25_15D8[] = {
-    {UserOpenGLData::OS25PCI15D8Patches[0].offset, UserOpenGLData::OS25PCI15D8Patches[0].size, UserOpenGLData::OS25PCI15D8Patches[0].original, UserOpenGLData::OS25PCI15D8Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver25.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin25_15DD[] = {
-    {UserOpenGLData::OS25PCI15DDPatches[0].offset, UserOpenGLData::OS25PCI15DDPatches[0].size, UserOpenGLData::OS25PCI15DDPatches[0].original, UserOpenGLData::OS25PCI15DDPatches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver25.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin25_15E7[] = {
-    {UserOpenGLData::OS25PCI15E7Patches[0].offset, UserOpenGLData::OS25PCI15E7Patches[0].size, UserOpenGLData::OS25PCI15E7Patches[0].original, UserOpenGLData::OS25PCI15E7Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver25.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin25_1636[] = {
-    {UserOpenGLData::OS25PCI1636Patches[0].offset, UserOpenGLData::OS25PCI1636Patches[0].size, UserOpenGLData::OS25PCI1636Patches[0].original, UserOpenGLData::OS25PCI1636Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver25.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin25_1638[] = {
-    {UserOpenGLData::OS25PCI1638Patches[0].offset, UserOpenGLData::OS25PCI1638Patches[0].size, UserOpenGLData::OS25PCI1638Patches[0].original, UserOpenGLData::OS25PCI1638Patches[0].patched,
-     0, 0, 0, UserOpenGLData::Resolver25.locations[0].offset},
-};
-
-inline constexpr DisplaySiteTemplate PageSites_OpenGLHwInfo_Darwin25_164C[] = {
-    {UserOpenGLData::OS25PCI164CPatches[0].offset, UserOpenGLData::OS25PCI164CPatches[0].size, UserOpenGLData::OS25PCI164CPatches[0].original, UserOpenGLData::OS25PCI164CPatches[0].patched,
+inline constexpr DisplaySiteTemplate PageSites_Darwin25[] = {
+    {UserOpenGLData::OS25Patches[0].offset, UserOpenGLData::OS25Patches[0].size,
      0, 0, 0, UserOpenGLData::Resolver25.locations[0].offset},
 };
 
@@ -104,92 +29,92 @@ inline constexpr DisplayManifest Features[] = {
      OsDarwin23, 0x15D8, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin23_15D8, 1},
+     nullptr, 0, PageSites_Darwin23, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin23, 0x15DD, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin23_15DD, 1},
+     nullptr, 0, PageSites_Darwin23, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin23, 0x15E7, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin23_15E7, 1},
+     nullptr, 0, PageSites_Darwin23, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin23, 0x1636, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin23_1636, 1},
+     nullptr, 0, PageSites_Darwin23, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin23, 0x1638, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin23_1638, 1},
+     nullptr, 0, PageSites_Darwin23, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin23, 0x164C, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin23_164C, 1},
+     nullptr, 0, PageSites_Darwin23, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin24, 0x15D8, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin24_15D8, 1},
+     nullptr, 0, PageSites_Darwin24, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin24, 0x15DD, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin24_15DD, 1},
+     nullptr, 0, PageSites_Darwin24, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin24, 0x15E7, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin24_15E7, 1},
+     nullptr, 0, PageSites_Darwin24, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin24, 0x1636, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin24_1636, 1},
+     nullptr, 0, PageSites_Darwin24, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin24, 0x1638, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin24_1638, 1},
+     nullptr, 0, PageSites_Darwin24, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin24, 0x164C, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin24_164C, 1},
+     nullptr, 0, PageSites_Darwin24, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin25, 0x15D8, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin25_15D8, 1},
+     nullptr, 0, PageSites_Darwin25, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin25, 0x15DD, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin25_15DD, 1},
+     nullptr, 0, PageSites_Darwin25, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin25, 0x15E7, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin25_15E7, 1},
+     nullptr, 0, PageSites_Darwin25, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin25, 0x1636, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin25_1636, 1},
+     nullptr, 0, PageSites_Darwin25, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin25, 0x1638, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin25_1638, 1},
+     nullptr, 0, PageSites_Darwin25, 1},
     {DisplayFeature::OpenGLHwInfo, DisplayDomain::OpenGLValidatedPage, DisplayGroup::GLHwInfo,
      OsDarwin25, 0x164C, DisplayEvidence::FullPageLocalBlock, FeatureId::Count,
      0x0, 0x0, 1, 281,
      true, true, "AMDRadeonX5000GLDriver", "UserOpenGLData.hpp", nullptr,
-     nullptr, 0, PageSites_OpenGLHwInfo_Darwin25_164C, 1},
+     nullptr, 0, PageSites_Darwin25, 1},
     {DisplayFeature::MetalSrdShared, DisplayDomain::MetalSharedCache, DisplayGroup::MetalRenderCore,
      OsDarwin23, 0x15D8, DisplayEvidence::FullFunctionWithRefs, FeatureId::DisplaySRD,
      0x0, 0x0, 2, 218,

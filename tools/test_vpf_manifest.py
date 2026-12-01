@@ -52,7 +52,7 @@ class ManifestTests(unittest.TestCase):
         function = topology['functions'][0]
         self.assertEqual(function['size'], 552)
         self.assertEqual([ref['offset'] for ref in function['originalRefs']], [332, 407, 468])
-        self.assertEqual([ref['offset'] for ref in function['patchedRefs']], [364, 395])
+        self.assertEqual([ref['offset'] for ref in function['patchedRefs']], [360, 384])
 
     def test_patch_bytes_match_target_function(self):
         for feature in self.features:

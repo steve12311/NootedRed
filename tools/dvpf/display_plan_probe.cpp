@@ -1,7 +1,8 @@
 // DVPF 显示计划探针：在合成 OpenGL 页和现有生成表上核对 VerifiedPagePlan。
 // 不读取系统驱动；--json 输出规范化计划供 compare_display_plan.py 比较。
 #include <VPF/DisplayManifestData.hpp>
-#include <VPF/DisplayPlanAdapters.hpp>
+#include <VPF/DisplayPlan.hpp>
+#include <opengl-topology.hpp>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -31,7 +32,9 @@ static std::array<UInt8, VPF::DisplayPageSize> moved(const UserOpenGLData::Devic
     const auto& patch = device.patches[kind];
     const auto& fn    = device.resolver->functions[kind];
     const auto  start = device.resolver->locations[kind].offset;
-    memcpy(bytes.data() + offset, patched ? patch.patched : patch.original, patch.size);
+    GFX9Topology::Payload replacement;
+    if (patched) { referenceOpenGLPayload(device, replacement); }
+    memcpy(bytes.data() + offset, patched ? replacement : patch.original, patch.size);
     const auto* refs  = patched ? fn.patchedRefs : fn.originalRefs;
     const auto  count = patched ? fn.patchedCount : fn.originalCount;
     for (UInt32 r = 0; r < count; ++r) {
@@ -97,26 +100,28 @@ static void testPage(const UserOpenGLData::Device& device, const UInt32 kind)
     const auto& patch      = device.patches[kind];
     const auto& page       = device.pages[kind];
     const auto  fileOffset = patch.offset - page.offset;
+    UserOpenGLResolver::Prepared prepared;
+    check(prepared.prepare(device), "prepare payload");
+    GFX9Topology::Payload replacement;
+    referenceOpenGLPayload(device, replacement);
 
     std::array<UInt8, VPF::DisplayPageSize> bytes;
     memcpy(bytes.data(), page.original, VPF::DisplayPageSize);
     UserOpenGLResolver::Resolved resolved{};
-    check(UserOpenGLResolver::resolvePage(device, bytes.data(), fileOffset, kind, resolved), "exact resolve");
     OpenGLPageContext context{1, 0, 0, fileOffset, true};
     VerifiedPagePlan  plan;
-    check(VPF::adaptOpenGLPage(plan, *manifest, device, resolved, context), "exact adapt");
+    check(plan.reset(*manifest, prepared, kind, bytes.data(), resolved, context), "exact adapt");
     check(plan.valid() && plan.installable() && plan.state() == VPF::PlanState::AllOriginal, "exact plan state");
     check(plan.patchFileOffset() == patch.offset, "exact patch offset");
     check(plan.referenceOffset() == patch.offset, "exact reference offset");
     check(plan.size() == patch.size && memcmp(plan.original(), patch.original, patch.size) == 0, "exact original");
-    check(memcmp(plan.replacement(), patch.patched, patch.size) == 0, "exact replacement");
+    check(memcmp(plan.replacement(), replacement, patch.size) == 0, "exact replacement");
     check(plan.functionIndex() == kind && plan.instructionOffset() == device.resolver->locations[kind].offset,
           "exact function evidence");
     emitPage("exact", device, *manifest, plan);
 
-    memcpy(bytes.data() + page.offset, patch.patched, patch.size);
-    check(UserOpenGLResolver::resolvePage(device, bytes.data(), fileOffset, kind, resolved), "patched resolve");
-    check(VPF::adaptOpenGLPage(plan, *manifest, device, resolved, context), "patched adapt");
+    memcpy(bytes.data() + page.offset, replacement, patch.size);
+    check(plan.reset(*manifest, prepared, kind, bytes.data(), resolved, context), "patched adapt");
     check(plan.alreadyInstalled() && !plan.installable(), "patched plan state");
     emitPage("patched", device, *manifest, plan);
 
@@ -124,10 +129,8 @@ static void testPage(const UserOpenGLData::Device& device, const UInt32 kind)
         0x180 + (static_cast<UInt32>(device.deviceID) + kind * 257) % (VPF::DisplayPageSize - patch.size - 0x180);
     const UInt64 pageBase = 0x40000;
     bytes                 = moved(device, kind, pageBase, offset, false);
-    check(UserOpenGLResolver::resolvePage(device, bytes.data(), pageBase, kind, resolved), "moved resolve");
-    check(resolved.dynamic, "moved dynamic");
     OpenGLPageContext movedContext{0xF, 0, 0, pageBase, true};
-    check(VPF::adaptOpenGLPage(plan, *manifest, device, resolved, movedContext), "moved adapt");
+    check(plan.reset(*manifest, prepared, kind, bytes.data(), resolved, movedContext), "moved adapt");
     check(plan.valid() && plan.installable() && plan.dynamic() && !plan.exactPage(), "moved plan state");
     check(plan.patchFileOffset() == pageBase + offset, "moved patch offset");
     check(plan.referenceOffset() == patch.offset, "moved reference offset");
@@ -136,27 +139,27 @@ static void testPage(const UserOpenGLData::Device& device, const UInt32 kind)
 
     // 原生验证失败、taint、NX 和错误 vnode/偏移都必须拒绝。
     OpenGLPageContext rejected = {2, 0, 0, fileOffset, true};
-    check(!VPF::adaptOpenGLPage(plan, *manifest, device, resolved, rejected), "reject invalid validated");
+    check(!plan.reset(*manifest, prepared, kind, bytes.data(), resolved, rejected), "reject invalid validated");
     rejected = {1, 1, 0, fileOffset, true};
-    check(!VPF::adaptOpenGLPage(plan, *manifest, device, resolved, rejected), "reject tainted");
+    check(!plan.reset(*manifest, prepared, kind, bytes.data(), resolved, rejected), "reject tainted");
     rejected = {1, 0, 1, fileOffset, true};
-    check(!VPF::adaptOpenGLPage(plan, *manifest, device, resolved, rejected), "reject nx");
+    check(!plan.reset(*manifest, prepared, kind, bytes.data(), resolved, rejected), "reject nx");
     rejected = {1, 0, 0, fileOffset, false};
-    check(!VPF::adaptOpenGLPage(plan, *manifest, device, resolved, rejected), "reject vnode");
+    check(!plan.reset(*manifest, prepared, kind, bytes.data(), resolved, rejected), "reject vnode");
     rejected = {1, 0, 0, fileOffset + 1, true};
-    check(!VPF::adaptOpenGLPage(plan, *manifest, device, resolved, rejected), "reject misaligned");
+    check(!plan.reset(*manifest, prepared, kind, bytes.data(), resolved, rejected), "reject misaligned");
 
     // 同页两个候选、页末无法完整容纳的块都必须拒绝。
     auto       ambiguous = moved(device, kind, pageBase, 0x200, false);
     const auto other     = moved(device, kind, pageBase, 0x800, true);
     memcpy(ambiguous.data() + 0x800, other.data() + 0x800, patch.size);
     UserOpenGLResolver::Resolved duplicate{};
-    check(!UserOpenGLResolver::resolvePage(device, ambiguous.data(), pageBase, kind, duplicate), "reject ambiguous");
+    check(!UserOpenGLResolver::resolvePage(prepared, ambiguous.data(), pageBase, kind, duplicate), "reject ambiguous");
 
     std::array<UInt8, VPF::DisplayPageSize> truncated;
     truncated.fill(0xCC);
     memcpy(truncated.data() + VPF::DisplayPageSize - (patch.size - 1), patch.original, patch.size - 1);
-    check(!UserOpenGLResolver::resolvePage(device, truncated.data(), pageBase, kind, duplicate), "reject cross page");
+    check(!UserOpenGLResolver::resolvePage(prepared, truncated.data(), pageBase, kind, duplicate), "reject cross page");
 }
 
 static void testStaticMetal()

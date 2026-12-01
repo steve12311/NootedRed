@@ -14,10 +14,10 @@
 _metalTopology:
     movl $4, %r11d
     .byte 0x66, 0x81, 0x3e
-.ifndef topologyPacked
+// 内部标签与入口共享 Mach-O atom，保留参考载荷的短跳转编码。
 .globl _metalTopologyPCI
+.alt_entry _metalTopologyPCI
 _metalTopologyPCI:
-.endif
     .short topologyDevice
     jne Lcopy
     cmpl $1, 0x90(%rsi)
@@ -37,10 +37,9 @@ Lcopy:
     cmpl $0x13, %r8d
     ja Lvega12
     .byte 0xc5, 0xf8, 0x28, 0x05
-.ifndef topologyPacked
 .globl _metalTopologyRef0
+.alt_entry _metalTopologyRef0
 _metalTopologyRef0:
-.endif
     .long topologyVector0 - (. - _metalTopology + 4)
     xorl %r9d, %r9d
     orl $0xc1, %eax
@@ -50,10 +49,9 @@ Lvega12:
     cmpl $0x31, %r8d
     ja Lunknown
     .byte 0xc5, 0xf8, 0x28, 0x05
-.ifndef topologyPacked
 .globl _metalTopologyRef1
+.alt_entry _metalTopologyRef1
 _metalTopologyRef1:
-.endif
     .long topologyVector1 - (. - _metalTopology + 4)
     xorl %r9d, %r9d
     cmpl $0x27, %r8d
@@ -97,4 +95,5 @@ Ltotal:
     retq
     .fill 0x228 - 0x10f - (. - _metalTopology), 1, 0x90
 .globl _metalTopologyEnd
+.alt_entry _metalTopologyEnd
 _metalTopologyEnd:

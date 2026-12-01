@@ -30,6 +30,7 @@ def main():
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include <opengl-topology.hpp>
 #include <UserOpenGLData.hpp>
 #include <UserOpenGLResolver.hpp>
 #include <VPF/DisplayManifestData.hpp>
@@ -151,7 +152,7 @@ INIT
 
 static void reset(unsigned os=25,unsigned id=0x1638){
  if(Actual::reportCall)thread_call_free(Actual::reportCall);
- Actual::reportCall=nullptr;Actual::device=nullptr;Actual::manifests[0]=nullptr;
+ Actual::reportCall=nullptr;Actual::topology={};Actual::manifests[0]=nullptr;
  Actual::appliedMask=Actual::dynamicMask=Actual::errorMask=Actual::planMask=Actual::evidenceMask=0;
  Actual::groupStates[0]=0;Actual::originalVerify=0;Actual::verifyMask=0;registrations=0;
  properties.clear();failedWrites.clear();onEnable=nullptr;pending=locked=inHook=false;
@@ -185,8 +186,9 @@ int main(){
  unsigned cases=0;
  for(auto& d:UserOpenGLData::Devices)for(unsigned index=0;index<1;index++){
   auto& p=d.pages[index];std::array<uint8_t,4096> bytes,expected;
+  GFX9Topology::Payload replacement;referenceOpenGLPayload(d,replacement);
   const auto setup=[&]{reset(d.major,d.deviceID);init();memcpy(bytes.data(),p.original,4096);expected=bytes;
-   expectedOffset=d.patches[index].offset-p.offset;memcpy(expected.data()+p.offset,p.patched,p.size);};
+   expectedOffset=d.patches[index].offset-p.offset;memcpy(expected.data()+p.offset,replacement,p.size);};
   setup();page(bytes.data());assert(bytes==expected&&writeAccess==2&&names==putnames&&Actual::appliedMask==(1U<<index));
   assert(!properties.contains("NRedOpenGLTopologyApplied"));flush();
   assert(properties.at("NRedOpenGLTopologyApplied")==1);
@@ -252,7 +254,7 @@ int main(){
   page(bytes.data());assert(bytes==old&&Actual::appliedMask==0);cases++;
   setup();std::vector<uint8_t> data(4096*2+17,0x5a),wanted;
   memcpy(data.data(),p.original,4096);memcpy(data.data()+4096,p.original,4096);wanted=data;
-  memcpy(wanted.data()+p.offset,p.patched,p.size);
+  memcpy(wanted.data()+p.offset,replacement,p.size);
   range(data.data(),data.size());assert(data==wanted&&Actual::appliedMask==(1U<<index));flush();cases++;
   // 第二页的同样字节位于错误文件偏移，相对目标校验应拒绝。
   for(unsigned invalid=0;invalid<6;invalid++){
@@ -315,9 +317,9 @@ int main(){
     flags = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if args.sanitize else []
     if args.stack:
         flags = ['-Wframe-larger-than=1536', '-Wno-unused-function']
-    subprocess.run(['clang++', '-std=c++23', '-O2', '-Wall', '-Wextra', '-Werror', *flags,
+    subprocess.run(['clang++', '-std=c++23', '-arch', 'x86_64', '-O2', '-Wall', '-Wextra', '-Werror', *flags,
                     '-I'+str(WORK / 'stubs'), '-I'+str(ROOT / 'NootedRed'), '-I'+str(ROOT / 'tools/fixtures'),
-                    str(path), '-o', str(exe)],
+                    str(path), str(ROOT / 'NootedRed/MetalTopologyPayload.s'), '-o', str(exe)],
                    check=True, timeout=60)
     subprocess.run([str(exe)], check=True, timeout=60)
 
