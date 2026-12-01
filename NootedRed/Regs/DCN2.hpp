@@ -4,22 +4,25 @@
 // See LICENSE for details.
 
 #pragma once
-#include <IOKit/IOTypes.h>
+#include <Regs/DCNRegisterLayout.hpp>
 
-constexpr UInt32 HUBP_REG_STRIDE                      = 0xDC;
-constexpr UInt32 HUBPRET_CONTROL                      = 0x66C;
-constexpr UInt32 HUBP_SURFACE_CONFIG                  = 0x5E5;
-constexpr UInt32 HUBP_ADDR_CONFIG                     = 0x5E6;
-constexpr UInt32 HUBP_TILING_CONFIG                   = 0x5E7;
-constexpr UInt32 HUBP_PRI_VIEWPORT_START              = 0x5E9;
-constexpr UInt32 HUBP_PRI_VIEWPORT_DIMENSION          = 0x5EA;
-constexpr UInt32 HUBPREQ_SURFACE_PITCH                = 0x607;
-constexpr UInt32 HUBPREQ_PRIMARY_SURFACE_ADDRESS      = 0x60A;
-constexpr UInt32 HUBPREQ_PRIMARY_SURFACE_ADDRESS_HIGH = 0x60B;
-constexpr UInt32 HUBPREQ_FLIP_CONTROL                 = 0x61B;
-constexpr UInt32 HUBPREQ_SURFACE_EARLIEST_INUSE       = 0x625;
-constexpr UInt32 HUBPREQ_SURFACE_EARLIEST_INUSE_HIGH  = 0x626;
-
-constexpr UInt32 OTG_REG_STRIDE        = 0x80;
-constexpr UInt32 OTG_CONTROL           = 0x1B41;
-constexpr UInt32 OTG_INTERLACE_CONTROL = 0x1B44;
+inline constexpr DCNRegisterLayout DCN2Registers{
+    .hubpStride = 0xDC,
+    .otgStride  = 0x80,
+    .offsets = {
+        .hubpretControl                  = 0x66C,
+        .hubpSurfaceConfig               = 0x5E5,
+        .hubpAddrConfig                  = 0x5E6,
+        .hubpTilingConfig                = 0x5E7,
+        .hubpPriViewportStart            = 0x5E9,
+        .hubpPriViewportDimension        = 0x5EA,
+        .hubpreqSurfacePitch             = 0x607,
+        .hubpreqPrimarySurfaceAddress    = 0x60A,
+        .hubpreqPrimarySurfaceAddressHigh = 0x60B,
+        .hubpreqFlipControl              = 0x61B,
+        .hubpreqSurfaceEarliestInuse     = 0x625,
+        .hubpreqSurfaceEarliestInuseHigh = 0x626,
+        .otgControl                      = 0x1B41,
+        .otgInterlaceControl             = 0x1B44,
+    },
+};

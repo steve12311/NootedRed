@@ -804,9 +804,7 @@ void X5000HWLibs::processKext(KernelPatcher& patcher, const size_t id, const mac
             orgCapsInitTable->extRevision =
                 static_cast<UInt64>(NRed::singleton().getEnumRevision()) + NRed::singleton().getDevRevision();
             orgCapsInitTable->pciRevision = NRed::singleton().getPciRevision();
-            orgCapsInitTable->ddiCaps     = revision.renoirE ? ddiCapsRenoirE :
-                                            revision.graphics == ASICProfile::GraphicsIP::GC93 ? ddiCapsRenoir :
-                                                                                                   ddiCapsRaven;
+            orgCapsInitTable->ddiCaps     = ddiCapsFor(revision);
             *orgCapsTable                 = {
                 .familyId = AMD_FAMILY_RAVEN,
                 .deviceId = NRed::singleton().getDeviceID(),
@@ -1243,53 +1241,52 @@ static bool isA0()
                || (NRed::singleton().getPciRevision() >= 0xD8 && NRed::singleton().getPciRevision() <= 0xDF));
 }
 
-void X5000HWLibs::gc91GetFwConstants(void* const ctx, GCFirmwareInfo* const fwData)
-{
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCSRListCntl, &gc_9_1_rlc_srlist_cntl);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCSRListGPMMem, &gc_9_1_rlc_srlist_gpm_mem);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCSRListSRMMem, &gc_9_1_rlc_srlist_srm_mem);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLC, isA0() ? &gc_9_1_rlc_ucode_a0 : &gc_9_1_rlc_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeME, &gc_9_1_me_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeCE, &gc_9_1_ce_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypePFP, &gc_9_1_pfp_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeMEC1, &gc_9_1_mec_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeMECJT1, &gc_9_1_mec_jt_ucode);
-    // AMD: Yes, reuse that shit! Why would we waste a couple of bytes? It's not like we're wasting hundreds of MBs
-    // already from the duplicate firmware files.
-    fwData->entry[kGCFirmwareTypeMECJT2]   = fwData->entry[kGCFirmwareTypeMECJT1];
-    fwData->handle[kGCFirmwareTypeMECJT2]  = fwData->handle[kGCFirmwareTypeMECJT1];
-    fwData->count                         += 1;
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCV, &gc_9_1_rlcv_ucode);
-}
+static constexpr GCFirmwareType GCFirmwareTypes[] = {
+    kGCFirmwareTypeRLCSRListCntl, kGCFirmwareTypeRLCSRListGPMMem, kGCFirmwareTypeRLCSRListSRMMem,
+    kGCFirmwareTypeRLC, kGCFirmwareTypeME, kGCFirmwareTypeCE, kGCFirmwareTypePFP,
+    kGCFirmwareTypeMEC1, kGCFirmwareTypeMECJT1,
+};
 
-void X5000HWLibs::gc92GetFwConstants(void* const ctx, GCFirmwareInfo* const fwData)
+struct GCFirmwareProfile
 {
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCSRListCntl, &gc_9_2_rlc_srlist_cntl);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCSRListGPMMem, &gc_9_2_rlc_srlist_gpm_mem);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCSRListSRMMem, &gc_9_2_rlc_srlist_srm_mem);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLC, &gc_9_2_rlc_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeME, &gc_9_2_me_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeCE, &gc_9_2_ce_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypePFP, &gc_9_2_pfp_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeMEC1, &gc_9_2_mec_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeMECJT1, &gc_9_2_mec_jt_ucode);
-    fwData->entry[kGCFirmwareTypeMECJT2]   = fwData->entry[kGCFirmwareTypeMECJT1];
-    fwData->handle[kGCFirmwareTypeMECJT2]  = fwData->handle[kGCFirmwareTypeMECJT1];
-    fwData->count                         += 1;
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCV, &gc_9_2_rlcv_ucode);
-}
+    UInt32                    version;
+    const GCFirmwareConstant* entries[arrsize(GCFirmwareTypes)];
+    const GCFirmwareConstant* rlcA0;
+    const GCFirmwareConstant* rlcv;
+};
 
-void X5000HWLibs::gc93GetFwConstants(void* const ctx, GCFirmwareInfo* const fwData)
+static constexpr GCFirmwareProfile GCFirmwareProfiles[] = {
+    {SWIPIPVersion(9, 1, 0).toHW(),
+     {&gc_9_1_rlc_srlist_cntl, &gc_9_1_rlc_srlist_gpm_mem, &gc_9_1_rlc_srlist_srm_mem,
+      &gc_9_1_rlc_ucode, &gc_9_1_me_ucode, &gc_9_1_ce_ucode, &gc_9_1_pfp_ucode,
+      &gc_9_1_mec_ucode, &gc_9_1_mec_jt_ucode},
+     &gc_9_1_rlc_ucode_a0, &gc_9_1_rlcv_ucode},
+    {SWIPIPVersion(9, 2, 0).toHW(),
+     {&gc_9_2_rlc_srlist_cntl, &gc_9_2_rlc_srlist_gpm_mem, &gc_9_2_rlc_srlist_srm_mem,
+      &gc_9_2_rlc_ucode, &gc_9_2_me_ucode, &gc_9_2_ce_ucode, &gc_9_2_pfp_ucode,
+      &gc_9_2_mec_ucode, &gc_9_2_mec_jt_ucode},
+     nullptr, &gc_9_2_rlcv_ucode},
+    {SWIPIPVersion(9, 3, 0).toHW(),
+     {&gc_9_3_rlc_srlist_cntl, &gc_9_3_rlc_srlist_gpm_mem, &gc_9_3_rlc_srlist_srm_mem,
+      &gc_9_3_rlc_ucode, &gc_9_3_me_ucode, &gc_9_3_ce_ucode, &gc_9_3_pfp_ucode,
+      &gc_9_3_mec_ucode, &gc_9_3_mec_jt_ucode},
+     nullptr, nullptr},
+};
+
+static void loadGCFirmware(void* ctx, GCFirmwareInfo* fwData, const GCFirmwareProfile& profile)
 {
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCSRListCntl, &gc_9_3_rlc_srlist_cntl);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCSRListGPMMem, &gc_9_3_rlc_srlist_gpm_mem);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLCSRListSRMMem, &gc_9_3_rlc_srlist_srm_mem);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeRLC, &gc_9_3_rlc_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeME, &gc_9_3_me_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeCE, &gc_9_3_ce_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypePFP, &gc_9_3_pfp_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeMEC1, &gc_9_3_mec_ucode);
-    setGCFWData(ctx, fwData, kGCFirmwareTypeMECJT1, &gc_9_3_mec_jt_ucode);
+    for (UInt32 i = 0; i < arrsize(GCFirmwareTypes); ++i) {
+        const auto  type  = GCFirmwareTypes[i];
+        const auto* entry = type == kGCFirmwareTypeRLC && profile.rlcA0 && isA0()
+                            ? profile.rlcA0 : profile.entries[i];
+        setGCFWData(ctx, fwData, type, entry);
+    }
+    if (profile.rlcv) {
+        fwData->entry[kGCFirmwareTypeMECJT2]  = fwData->entry[kGCFirmwareTypeMECJT1];
+        fwData->handle[kGCFirmwareTypeMECJT2] = fwData->handle[kGCFirmwareTypeMECJT1];
+        fwData->count += 1;
+        setGCFWData(ctx, fwData, kGCFirmwareTypeRLCV, profile.rlcv);
+    }
 }
 
 // Port of `*_char_to_int` from HWLibs.
@@ -1335,20 +1332,14 @@ CAILResult X5000HWLibs::wrapGcSetFwEntryInfo(void* const ctx, const SWIPIPVersio
 {
     auto* fwInfo  = &singleton().gcSwFirmwareField(ctx);
     fwInfo->count = 0;
-    switch (ipVersion.toHW()) {
-        case SWIPIPVersion(9, 1, 0).toHW(): {
-            gc91GetFwConstants(ctx, fwInfo);
-        } break;
-        case SWIPIPVersion(9, 2, 0).toHW(): {
-            gc92GetFwConstants(ctx, fwInfo);
-        } break;
-        case SWIPIPVersion(9, 3, 0).toHW(): {
-            gc93GetFwConstants(ctx, fwInfo);
-        } break;
-        default: return FunctionCast(wrapGcSetFwEntryInfo, singleton().orgGcSetFwEntryInfo)(ctx, ipVersion, initData);
+    const auto version = ipVersion.toHW();
+    for (const auto& profile : GCFirmwareProfiles) {
+        if (version != profile.version) { continue; }
+        loadGCFirmware(ctx, fwInfo, profile);
+        processGCFWEntries(ctx, initData);
+        return kCAILResultOK;
     }
-    processGCFWEntries(ctx, initData);
-    return kCAILResultOK;
+    return FunctionCast(wrapGcSetFwEntryInfo, singleton().orgGcSetFwEntryInfo)(ctx, ipVersion, initData);
 }
 
 static void setDMCUFWData(void* const ctx, DMCUFirmwareInfo* const fwData, const DMCUFirmwareType i,
@@ -1363,62 +1354,49 @@ static void setDMCUFWData(void* const ctx, DMCUFirmwareInfo* const fwData, const
     fwData->count                    += 1;
 }
 
-bool X5000HWLibs::getDcn1FwConstants(void* const ctx, DMCUFirmwareInfo* const fwData)
+struct X5000HWLibs::DMCUFirmwarePair
 {
-    const auto enablePSPFWLoad = singleton().dmcuEnablePSPFWLoadField(ctx);
-    if (enablePSPFWLoad == 2) { return true; }
+    const DMCUFirmwareConstant* eram;
+    const DMCUFirmwareConstant* isr;
+};
+
+bool X5000HWLibs::loadDMCUFirmware(void* ctx, DMCUFirmwareInfo* fwData, const DMCUFirmwarePair* levels,
+                                   UInt32 levelCount, const char* generation)
+{
+    if (singleton().dmcuEnablePSPFWLoadField(ctx) == 2) { return true; }
 
     fwData->count = 0;
-
     const auto abmLevel = singleton().dmcuABMLevelField(ctx);
-    switch (abmLevel) {
-        case 0: {
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeERAM, &dmcu_eram_dcn10_abm_2_1);
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeISR, &dmcu_intvectors_dcn10_abm_2_1);
-        } break;
-        case 1: {
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeERAM, &dmcu_eram_dcn10_abm_2_2);
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeISR, &dmcu_intvectors_dcn10_abm_2_2);
-        } break;
-        case 2: {
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeERAM, &dmcu_eram_dcn10_abm_2_3);
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeISR, &dmcu_intvectors_dcn10_abm_2_3);
-        } break;
-        default: SYSLOG("HWLibs", "Invalid ABM Level (0x%X) for DCN 1!", abmLevel); return false;
+    if (abmLevel >= levelCount) {
+        SYSLOG("HWLibs", "Invalid ABM Level (0x%X) for DCN %s!", abmLevel, generation);
+        return false;
     }
 
+    const auto& firmware = levels[abmLevel];
+    setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeERAM, firmware.eram);
+    setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeISR, firmware.isr);
     return true;
+}
+
+bool X5000HWLibs::getDcn1FwConstants(void* const ctx, DMCUFirmwareInfo* const fwData)
+{
+    static constexpr DMCUFirmwarePair levels[] = {
+        {&dmcu_eram_dcn10_abm_2_1, &dmcu_intvectors_dcn10_abm_2_1},
+        {&dmcu_eram_dcn10_abm_2_2, &dmcu_intvectors_dcn10_abm_2_2},
+        {&dmcu_eram_dcn10_abm_2_3, &dmcu_intvectors_dcn10_abm_2_3},
+    };
+    return loadDMCUFirmware(ctx, fwData, levels, arrsize(levels), "1");
 }
 
 bool X5000HWLibs::getDcn21FwConstants(void* const ctx, DMCUFirmwareInfo* const fwData)
 {
-    const auto enablePSPFWLoad = singleton().dmcuEnablePSPFWLoadField(ctx);
-    if (enablePSPFWLoad == 2) { return true; }
-
-    fwData->count = 0;
-
-    const auto abmLevel = singleton().dmcuABMLevelField(ctx);
-    switch (abmLevel) {
-        case 0: {
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeERAM, &dmcu_eram_dcn21_abm_2_1);
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeISR, &dmcu_intvectors_dcn21_abm_2_1);
-        } break;
-        case 1: {
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeERAM, &dmcu_eram_dcn21_abm_2_2);
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeISR, &dmcu_intvectors_dcn21_abm_2_2);
-        } break;
-        case 2: {
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeERAM, &dmcu_eram_dcn21_abm_2_3);
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeISR, &dmcu_intvectors_dcn21_abm_2_3);
-        } break;
-        case 3: {
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeERAM, &dmcu_eram_dcn21_abm_2_4);
-            setDMCUFWData(ctx, fwData, kDMCUFirmwareTypeISR, &dmcu_intvectors_dcn21_abm_2_4);
-        } break;
-        default: SYSLOG("HWLibs", "Invalid ABM Level (0x%X) for DCN 2.1!", abmLevel); return false;
-    }
-
-    return true;
+    static constexpr DMCUFirmwarePair levels[] = {
+        {&dmcu_eram_dcn21_abm_2_1, &dmcu_intvectors_dcn21_abm_2_1},
+        {&dmcu_eram_dcn21_abm_2_2, &dmcu_intvectors_dcn21_abm_2_2},
+        {&dmcu_eram_dcn21_abm_2_3, &dmcu_intvectors_dcn21_abm_2_3},
+        {&dmcu_eram_dcn21_abm_2_4, &dmcu_intvectors_dcn21_abm_2_4},
+    };
+    return loadDMCUFirmware(ctx, fwData, levels, arrsize(levels), "2.1");
 }
 
 static bool sdma41GetFWConstants(void*, const SDMAFWConstant** const out)

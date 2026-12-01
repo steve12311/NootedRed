@@ -17,15 +17,24 @@
 
 | 文件 | SHA-256 |
 | --- | --- |
+| `NootedRed/AMDGFX9DCN1Display.cpp` | `a71d5ac09602218d105aac232720df3680e35774f08db5cf6a2affa9a6fa2253` |
+| `NootedRed/AMDGFX9DCN2Display.cpp` | `776c8bc531f14f3303cd627d6bb5174ef2fa5d0f0437f3cb6a8af3a8d6677fb8` |
 | `NootedRed/AMDGFX9DCNDisplay.cpp` | `ba9837256a05d4c2c12bdd986c6e061fb143404a59806fccec274f97d81db149` |
+| `NootedRed/AMDGFX9DCNDisplay.hpp` | `cd3a10650c0b4e8f96e68909d0b2a7fe38a6c44a983912823dffcfaf8bac0cb7` |
+| `NootedRed/ASICCaps.hpp` | `b0db135859d894936536039dcd854748679e394fffae12137dffb9b4e66c0737` |
 | `NootedRed/ASICProfile.hpp` | `ba1562c527b6605ba741a9e5493f35a58910f07b4b6a777575da7f8166ec3466` |
 | `NootedRed/GFX9Topology.hpp` | `b01a5a998b5b83f32820b9232a389c8e959aa30ef4db30183117ddca0bb660d3` |
+| `NootedRed/HWLibs.cpp` | `4a42d21871827993219c55415359f2d6a4e6c69c1a08a71f8748f8f3412c89f4` |
+| `NootedRed/HWLibs.hpp` | `b17e7719789d5f9b1b99d9ad4649cc5a290c2c26060f42611b08af29322119e6` |
 | `NootedRed/KernelDisplayEvidence.cpp` | `cfb1861b6ecf5d05363910c7e5157b0c977e29c784c1d364fb35675474589cea` |
 | `NootedRed/KernelDisplayEvidence.hpp` | `ccc2b6c1e0f006073bfe58909f088dd74a9c1e21e689be0561f389ac19591895` |
 | `NootedRed/MetalTopology.cpp` | `d51267aa24a820ad39450a7ad854743602a457e389a986e8f7199c1f2010ba67` |
 | `NootedRed/MetalTopologyOriginal.inc` | `d9aaab38fb9f1b9842205eb8033825c28158b36508a2cb2c19da574d2692c5b3` |
 | `NootedRed/MetalTopologyPayload.s` | `7a6a9eb19b14e6bd4418b1fc61dd40de857f602ed8df10e231fd62b124ece909` |
 | `NootedRed/NRed.cpp` | `089f4a44ea95c36b717468d31d3b14b728831ec111e44fcf09166302edbc7c5a` |
+| `NootedRed/Regs/DCN1.hpp` | `73846cec2ad0905d47f882785358670190b96de366b725bc3c7e6644d4eed8ad` |
+| `NootedRed/Regs/DCN2.hpp` | `9ca4097dd25427673f854f045f14e9cf41c8e526df3d8580df987fa94c5b14e5` |
+| `NootedRed/Regs/DCNRegisterLayout.hpp` | `bd90e856fa611d08e53a8aa4ef02f05cd96bcd1351f82e5b7355f8409feddbcb` |
 | `NootedRed/UserCacheResolver.hpp` | `c209231f0ad91756fbbc94e92a7fa5e2e637ae76e51f8bf893c4d8c53c211691` |
 | `NootedRed/UserOpenGL.cpp` | `7777b2f1c67920fd4051a542a8bb9ff18d559e37e8e91f3c2fd621ea58f82d66` |
 | `NootedRed/UserOpenGLData.hpp` | `1fa6d8f8517ccfd3785ba30acd7baf7a80b46c9f32b3f63f90b4feb6d4114b9b` |
@@ -56,7 +65,7 @@
 | `NootedRed/VPF/ValidatedPageBackend.hpp` | `4d1d1e6f2a348cd49aa7654de94462eb867abd1dc61a6a2edbc55d5c563befcd` |
 | `NootedRed/VPF/VerifiedPatchPlan.hpp` | `f21f84aff90a12f02c0af3157dafde7a9956f51af30d58a916a435bd62b5d7d4` |
 | `NootedRed/X5000.cpp` | `62232db972fe8a1beb2dffba225be1b44e9161b0c52bba71082cf1410a9216f6` |
-| `NootedRed/X6000FB.cpp` | `87c3c4b4bf0d22f2dbb183ad477120ea2ebef93b5de2c7d6e39674908fe479d8` |
+| `NootedRed/X6000FB.cpp` | `dafae7b04edede164a3543f9ec29c3ea31f8d82daff1610d3c61703e46795902` |
 | `tools/build_cache_section_targets.py` | `3188ba2e853707a216e39172fffeea0a30ea07ef8c790f481a6fd1d43c8a3b90` |
 | `tools/build_opengl_patch.py` | `592925d8aeeb594bae28e8d22a15f232b581e63fc06b64d9e88ce77e57a3e652` |
 | `tools/build_sequoia_surface.py` | `1f1e1c7cc3fc749656e74284e84df90199eb8f93e193137d913934a99567f137` |
@@ -349,6 +358,7 @@ python3 tools/test_vpf_gl_page_adapter.py
 python3 tools/test_vpf_gl_dynamic_variants.py
 python3 tools/test_vpf_gl_mounted_evidence.py
 python3 tools/test_kernel_display_evidence.py
+python3 tools/test_hardware_profiles.py
 python3 tools/test_vpf_display_semantic_variants.py
 python3 tools/vpf/build_gl_evidence.py --fixtures --check
 python3 tools/vpf/analyze_display_variants.py --fail-on-rejected

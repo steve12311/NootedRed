@@ -9,6 +9,7 @@
 #include <GPUDriversAMD/Accel/HWDisplay.hpp>
 #include <GPUDriversAMD/FB/FramebufferInfo.hpp>
 #include <PenguinWizardry/RuntimeMC.hpp>
+#include <Regs/DCNRegisterLayout.hpp>
 
 class AMDRadeonX5000_AMDGFX9DCNDisplay : public AMDRadeonX5000_AMDHWDisplay
 {
@@ -41,37 +42,6 @@ class AMDRadeonX5000_AMDGFX9DCNDisplay : public AMDRadeonX5000_AMDHWDisplay
     static AMDFlipOption getFlipOption(AMDRadeonX5000_AMDHWDisplay*);
     static UInt32        getNumberOfSupportedDisplays(AMDRadeonX5000_AMDHWDisplay*);
 
-    struct AMDDCNDisplayRegisterOffsets
-    {
-        bool   isValid;
-        UInt32 hubpretControl;
-        UInt32 hubpSurfaceConfig;
-        UInt32 hubpAddrConfig;
-        UInt32 hubpTilingConfig;
-        UInt32 hubpPriViewportStart;
-        UInt32 hubpPriViewportDimension;
-        UInt32 hubpreqSurfacePitch;
-        UInt32 hubpreqPrimarySurfaceAddress;
-        UInt32 hubpreqPrimarySurfaceAddressHigh;
-        UInt32 hubpreqFlipControl;
-        UInt32 hubpreqSurfaceEarliestInuse;
-        UInt32 hubpreqSurfaceEarliestInuseHigh;
-        UInt32 otgControl;
-        UInt32 otgInterlaceControl;
-    };
-
-    struct AMDDCNDisplayRegisterShiftsMasks
-    {
-        bool   isValid;
-        UInt32 viewportYStartMask;
-        UInt8  viewportYStartShift;
-        UInt32 viewportHeightMask;
-        UInt8  viewportHeightShift;
-        UInt32 primarySurfaceHi;
-        UInt32 otgEnable;
-        UInt32 otgInterlaceEnable;
-    };
-
     struct AMDDCNDisplaySavedState
     {
         UInt32             hubpreqflipControl;
@@ -88,11 +58,20 @@ protected:
 
     struct Expansion
     {
-        AMDDCNDisplayRegisterOffsets     regOffs[MAX_SUPPORTED_DISPLAYS_RV];
-        AMDDCNDisplayRegisterShiftsMasks regShiftsMasks;
+        DCNRegisterLayout::Offsets     regOffs[MAX_SUPPORTED_DISPLAYS_RV];
+        DCNRegisterLayout::ShiftsMasks regShiftsMasks;
         AMDDCNDisplaySavedState          savedState[MAX_SUPPORTED_DISPLAYS_RV];
         UInt64                           lastSubmitFlipOffset;
     };
+
+    void applyRegisterLayout(const DCNRegisterLayout& layout)
+    {
+        auto& expansion = getExpansion();
+        for (UInt32 i = 0; i < MAX_SUPPORTED_DISPLAYS_RV; ++i) {
+            expansion.regOffs[i] = layout.forPipe(i);
+        }
+        expansion.regShiftsMasks = DCNRegisterLayout::masks;
+    }
 
     PWDeclareAbstractRuntimeMCWithExpansion(AMDRadeonX5000_AMDGFX9DCNDisplay, Expansion)
 

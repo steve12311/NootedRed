@@ -194,9 +194,9 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
     const auto& asic    = NRed::singleton().getASICProfile();
     const bool  dcn2    = asic.display == ASICProfile::DisplayIP::DCN2;
     const bool  picasso = asic.family == ASICProfile::Family::Picasso;
-    const bool  renoirE = NRed::singleton().getASICRevision().renoirE;
+    const auto& revision = NRed::singleton().getASICRevision();
     KernelDisplayEvidence::captureKext(KernelDisplayEvidence::Kext::X6000FB, slide, size);
-    KernelDisplayEvidence::recordFramebuffer(currentKernelVersion().major(), dcn2, picasso, renoirE);
+    KernelDisplayEvidence::recordFramebuffer(currentKernelVersion().major(), dcn2, picasso, revision.renoirE);
     KernelDisplayEvidence::publish();
 
     CAILAsicCapsEntry*                   orgAsicCapsTable       = nullptr;
@@ -362,7 +362,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
     PANIC_COND(MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS, "X6000FB",
                "Failed to enable kernel writing");
     orgAsicCapsTable->familyId = AMD_FAMILY_RAVEN;
-    orgAsicCapsTable->ddiCaps  = renoirE ? ddiCapsRenoirE : dcn2 ? ddiCapsRenoir : ddiCapsRaven;
+    orgAsicCapsTable->ddiCaps  = ddiCapsFor(revision);
     orgAsicCapsTable->deviceId = NRed::singleton().getDeviceID();
     orgAsicCapsTable->revision = NRed::singleton().getDevRevision();
     orgAsicCapsTable->extRevision =

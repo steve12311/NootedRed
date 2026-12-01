@@ -7,7 +7,6 @@
 #include <AMDGFX9DCN2Display.hpp>
 #include <AMDGFX9DCNDisplay.hpp>
 #include <GPUDriversAMD/Accel/HWDisplay.hpp>
-#include <GPUDriversAMD/RavenIPOffset.hpp>
 #include <Headers/kern_util.hpp>
 #include <PenguinWizardry/RuntimeMC.hpp>
 #include <PenguinWizardry/RuntimeVFT.hpp>
@@ -40,34 +39,5 @@ void AMDRadeonX5000_AMDGFX9DCN2Display::resolve(const char* const kext)
 
 void AMDRadeonX5000_AMDGFX9DCN2Display::initDCNRegOffs(AMDRadeonX5000_AMDGFX9DCN2Display* const self)
 {
-    auto& expansion = self->getExpansion();
-    for (UInt32 i = 0; i < MAX_SUPPORTED_DISPLAYS_RV; i += 1) {
-        const UInt32 hubpRegStride               = HUBP_REG_STRIDE * i;
-        const UInt32 otgRegStride                = OTG_REG_STRIDE * i;
-        auto&        regOffs                     = expansion.regOffs[i];
-        regOffs.isValid                          = true;
-        regOffs.hubpretControl                   = DCN_BASE_2 + HUBPRET_CONTROL + hubpRegStride;
-        regOffs.hubpSurfaceConfig                = DCN_BASE_2 + HUBP_SURFACE_CONFIG + hubpRegStride;
-        regOffs.hubpAddrConfig                   = DCN_BASE_2 + HUBP_ADDR_CONFIG + hubpRegStride;
-        regOffs.hubpTilingConfig                 = DCN_BASE_2 + HUBP_TILING_CONFIG + hubpRegStride;
-        regOffs.hubpPriViewportStart             = DCN_BASE_2 + HUBP_PRI_VIEWPORT_START + hubpRegStride;
-        regOffs.hubpPriViewportDimension         = DCN_BASE_2 + HUBP_PRI_VIEWPORT_DIMENSION + hubpRegStride;
-        regOffs.hubpreqSurfacePitch              = DCN_BASE_2 + HUBPREQ_SURFACE_PITCH + hubpRegStride;
-        regOffs.hubpreqPrimarySurfaceAddress     = DCN_BASE_2 + HUBPREQ_PRIMARY_SURFACE_ADDRESS + hubpRegStride;
-        regOffs.hubpreqPrimarySurfaceAddressHigh = DCN_BASE_2 + HUBPREQ_PRIMARY_SURFACE_ADDRESS_HIGH + hubpRegStride;
-        regOffs.hubpreqFlipControl               = DCN_BASE_2 + HUBPREQ_FLIP_CONTROL + hubpRegStride;
-        regOffs.hubpreqSurfaceEarliestInuse      = DCN_BASE_2 + HUBPREQ_SURFACE_EARLIEST_INUSE + hubpRegStride;
-        regOffs.hubpreqSurfaceEarliestInuseHigh  = DCN_BASE_2 + HUBPREQ_SURFACE_EARLIEST_INUSE_HIGH + hubpRegStride;
-        regOffs.otgControl                       = DCN_BASE_2 + OTG_CONTROL + otgRegStride;
-        regOffs.otgInterlaceControl              = DCN_BASE_2 + OTG_INTERLACE_CONTROL + otgRegStride;
-    }
-
-    expansion.regShiftsMasks.viewportYStartMask  = 0x3FFF0000;
-    expansion.regShiftsMasks.viewportYStartShift = 16;
-    expansion.regShiftsMasks.viewportHeightMask  = 0x3FFF0000;
-    expansion.regShiftsMasks.viewportHeightShift = 16;
-    expansion.regShiftsMasks.primarySurfaceHi    = 0xFFFF;
-    expansion.regShiftsMasks.otgEnable           = 1;
-    expansion.regShiftsMasks.otgInterlaceEnable  = 1;
-    expansion.regShiftsMasks.isValid             = true;
+    self->applyRegisterLayout(DCN2Registers);
 }

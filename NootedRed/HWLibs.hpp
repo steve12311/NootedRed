@@ -94,11 +94,11 @@ private:
     static CAILResult smu12NotifyEvent(void* ctx, TTLEventInput* input);
     static CAILResult smuFullScreenEvent(void* ctx, TTLFullScreenEvent event);
     static CAILResult wrapSmuInitFunctionPointerList(void* ctx, SWIPIPVersion ipVersion);
-    static void       gc91GetFwConstants(void* ctx, GCFirmwareInfo* fwData);
-    static void       gc92GetFwConstants(void* ctx, GCFirmwareInfo* fwData);
-    static void       gc93GetFwConstants(void* ctx, GCFirmwareInfo* fwData);
     static void       processGCFWEntries(void* ctx, void* initData);
     static CAILResult wrapGcSetFwEntryInfo(void* ctx, SWIPIPVersion ipVersion, void* initData);
+    struct DMCUFirmwarePair;
+    static bool       loadDMCUFirmware(void* ctx, DMCUFirmwareInfo* fwData, const DMCUFirmwarePair* levels,
+                                       UInt32 levelCount, const char* generation);
     static bool       getDcn1FwConstants(void* ctx, DMCUFirmwareInfo* fwData);
     static bool       getDcn21FwConstants(void* ctx, DMCUFirmwareInfo* fwData);
     static bool       sdma412StartEngine(void* ctx);
