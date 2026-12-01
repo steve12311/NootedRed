@@ -29,8 +29,8 @@
 | `NootedRed/UserOpenGL.cpp` | `7777b2f1c67920fd4051a542a8bb9ff18d559e37e8e91f3c2fd621ea58f82d66` |
 | `NootedRed/UserOpenGLData.hpp` | `1fa6d8f8517ccfd3785ba30acd7baf7a80b46c9f32b3f63f90b4feb6d4114b9b` |
 | `NootedRed/UserOpenGLResolver.hpp` | `ce9985d4711ad9e36e50f39c8287e1162a0caf60cad614d6ce486d33124ddb5d` |
-| `NootedRed/UserPatchCoordinator.cpp` | `65755f3abdfce7509be7d825fd22debedf4187e573f7fa7772ea83324bbdca50` |
-| `NootedRed/UserPatchCoordinator.hpp` | `f1d02c5a0977d016f18a4fd2d5991deb242ebf364c4b119b901cafbe93dd7452` |
+| `NootedRed/UserPatchCoordinator.cpp` | `447ddab1a3acbc28ac9ccb4faf48f0a019077ae944eb8e2803d9aedf7ad6726e` |
+| `NootedRed/UserPatchCoordinator.hpp` | `3d6a62a93e424d73350e29a69f3c690280acc5df88c1eda0880733862cf6100f` |
 | `NootedRed/UserPatchMapGate.hpp` | `6d0b86ad16a7453f85f4e03a087eeb6e7ee6c557deaa51648a951e492f8144c0` |
 | `NootedRed/UserPatchMemory.hpp` | `aed903b82c278a2a5eeac726f9eb39cda2877f8d74d1574cabf291e42571335b` |
 | `NootedRed/UserPatchProfiles.hpp` | `eb65624efc69eef03eaa5094b657b0b39cb522efd7ef7330c65890ede1a36a7b` |

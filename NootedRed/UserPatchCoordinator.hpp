@@ -90,7 +90,7 @@ namespace UserPatchCoordinator
         participant      = {};
         const auto primaryCount = plan.siteCount();
         const auto count = primaryCount + (additional ? additional->siteCount() : 0);
-        const auto siteAt = [&](const UInt32 i) -> const auto&
+        const auto siteAt = [&](const UInt32 i) -> decltype(auto)
         { return i < primaryCount ? plan.site(i) : additional->site(i - primaryCount); };
         if (count == 0 || count > MaxProofSites) { return; }
         bool differs = false;

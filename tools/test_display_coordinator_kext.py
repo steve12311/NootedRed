@@ -315,6 +315,14 @@ int main(int argc,char** argv){
         p.count=MaxProofSites+1;settlePatched(part,p);assert(!part.proof);
         p.count=1;p.value.size=513;settlePatched(part,p);assert(!part.proof);
         p.value.size=512;p.value.address=UserSharedCache::UserLimit-4;settlePatched(part,p);assert(!part.proof);
+
+        struct ValuePlan{Site value;unsigned siteCount()const{return 1;}Site site(unsigned)const{return value;}};
+        const ValuePlan primary{{0x30000,512,original,replacement}};
+        const ValuePlan additional{{0x31000,512,original,replacement}};
+        settlePatched(part,primary,&additional);
+        assert(part.outcome==Outcome::Patched && part.proof->siteCount==2);
+        assert(part.proof->sites[0].address==0x30000 && part.proof->sites[0].bytes[511]==2);
+        assert(part.proof->sites[1].address==0x31000 && part.proof->sites[1].bytes[511]==2);
     }
     assert(allocations==frees);
     clearDisplay();clearVideo();
@@ -356,7 +364,7 @@ def main():
                                       'SharedRegionCheckArgs args{0x1000};int value=0;')
             main_source = WORK / 'sanitized-main.cpp'
             main_source.write_text(checked)
-        subprocess.run(['xcrun', 'clang++', '-arch', 'x86_64', '-std=c++23',
+        subprocess.run(['xcrun', 'clang++', '-arch', 'x86_64', '-std=c++23', '-Werror=return-stack-address',
                         *(['-fsanitize=address,undefined', '-fno-sanitize-recover=all'] if mode == 'sanitized' else []),
                         '-I' + str(WORK / 'stubs'),
                         '-I' + str(ROOT / 'NootedRed'), str(main_source), *objects,

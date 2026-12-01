@@ -13,7 +13,6 @@
 #include <VPF/CapabilityState.hpp>
 #include <VPF/DependencyPlanner.hpp>
 #include <VPF/PatchManifestData.hpp>
-#include <VPF/ExecutableTrampolineResource.hpp>
 #include <VPF/MetalTransactionExecutor.hpp>
 #include <VPF/ResolverAdapters.hpp>
 #include <VPF/TransactionExecutor.hpp>
