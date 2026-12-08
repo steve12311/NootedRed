@@ -1,12 +1,13 @@
 # 修复功能启动参数
 
-本版使用以下三个修复入口：
+功能启动参数如下。
 
 | 参数 | 功能 | 省略时 |
 | --- | --- | --- |
 | `-NRedDisplayFix` | 原生 RB+ 双源混合、Metal 与 OpenGL 拓扑、共享 SRD 同步 | 显示修复全部关闭 |
 | `-NRedVideoFix` | VCN 硬件视频加速，包含 VP9 硬解及现有解码和编码路径 | VCN 桥接关闭 |
 | `NRedECFix=1` | 使用固件报告的 EC 背光来源 | EC 服务关闭 |
+| `-NRedUMA` | 动态核验内核驱动与 Metal ABI 后，启用核显的共享内存预算和 Metal UMA 属性 | 使用原驱动的预算和属性 |
 
 三项均启用的启动参数：
 
@@ -23,6 +24,7 @@
 Metal 和 OpenGL 在硬件信息初始化时采用当前核显的物理 SE 数。原生代码据此计算总 CU，Metal Scratch 分配读取初始化后的拓扑。可在 IORegistry 检查 `NRedRBPlusABIRevision`、`NRedMetalTopologyApplied` 和 `NRedOpenGLTopologyApplied`。
 
 显示、视频和 EC 三项可独立启用，关闭某一项只需移除对应参数并重启。
+UMA 可单独启用。参考构建、状态值和实机验证见 [动态 UMA](uma.md)。
 共享缓存解析位置缓存（FVRC）默认启用，无需添加 `-NRedFVRC`。
 `-NRedNoFVRC` 可关闭该缓存并回退完整扫描，不改变显示／视频修复开关。
 映射身份使用短 VM 查询，保留共享对象、COW、完整函数及引用核验；不统计共享区域的驻留页。

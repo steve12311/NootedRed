@@ -24,6 +24,7 @@ jobs:
         run: |
           python3 tools/test_patch_profiles.py
           python3 tools/test_hardware_profiles.py
+          python3 tools/test_uma_profiles.py
           python3 tools/test_sequoia_section_compat.py
           python3 tools/test_cache_section_resolver.py
           python3 tools/test_display_coordinator_kext.py

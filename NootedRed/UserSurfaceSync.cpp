@@ -3,8 +3,10 @@
 #include <IOKit/IOLib.h>
 #include <NRed.hpp>
 #include <MetalTopology.hpp>
+#include <MetalUMA.hpp>
 #include <IOKit/IOLocks.h>
 #include <PenguinWizardry/KernelVersion.hpp>
+#include <UMA.hpp>
 #include <UserPatchCoordinator.hpp>
 #include <UserPatchMemory.hpp>
 #include <UserPhaseTiming.hpp>
@@ -83,6 +85,8 @@ constexpr auto TopologyFeature = VPF::FeatureId::DisplayMetalTopology;
 const VPF::DisplayManifest* topologyManifest{nullptr};
 const VPF::FeatureManifest* topologyFeatureManifest{nullptr};
 IOLock* topologyLock{nullptr};
+IOLock* umaLock{nullptr};
+UInt32 umaPublished{0};
 
 constexpr auto PatchCount = arrsize(UserSurfaceSyncData::SrdSharedPatches);
 static_assert(PatchCount <= 16);
@@ -190,6 +194,7 @@ struct PatchWorkspace
     UInt8                         saved[PatchCount][BufferSize];
     VPF::VerifiedPatchPlan        requestPlan, topologyPlan;
     MetalTopology::Plan           topology;
+    MetalUMA::Plan                uma;
     Page                          pages[MaxPageCount];
     VPF::FastResolution           fast;
     VPF::DisplayRuntime<>         runtime;
@@ -257,11 +262,43 @@ bool installTopology(vm_map_t map, const UInt64 base, const UInt32 major, const 
     return ready;
 }
 
+__attribute__((noinline))
+void installUMA(vm_map_t map, UInt64 base, UInt32 major, UserSharedCache::Input& input, MetalUMA::Plan& plan,
+                UserPatchCoordinator::Transaction* coordinator)
+{
+    if (!UMA::kernelReady()) { return; }
+
+    constexpr auto Sites = MetalUMA::SiteCount;
+    UInt8 saved[Sites][MetalUMA::CodeSize];
+    Page pages[2 * Sites]{};
+    ExecutorOps ops{map, queryRegion, error, readUser, writeUser};
+    VPF::MetalTransaction<ExecutorOps, Page, MetalUMA::CodeSize, 2 * Sites, Sites>
+        transaction(ops, plan.verified, base, saved, pages);
+    VPF::MetalPrepareResult prepared;
+    bool installed = false;
+    IOLockLock(umaLock);
+    if (MetalUMA::resolve(input, base, major, plan) && transaction.prepare(prepared)) {
+        if (prepared.state == VPF::MetalPrepareState::AllPatched) { installed = true; }
+        else if (prepared.state == VPF::MetalPrepareState::AllOriginal) {
+            installed = transaction.commit([] { return UMA::kernelReady(); }).status == VPF::TransactionStatus::Installed;
+        }
+    }
+    IOLockUnlock(umaLock);
+
+    if (installed) {
+        if (coordinator) { UserPatchCoordinator::settlePatched(coordinator->uma, plan.verified); }
+        if (__atomic_exchange_n(&umaPublished, 1U, __ATOMIC_RELAXED) == 0) {
+            NRed::singleton().setProp32("NRedUMAMetalApplied", 1);
+        }
+    }
+}
+
 // Keep this frame out of wrappedSharedRegionCheck, including in optimized Release builds.
 __attribute__((noinline))
 int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int result,
                       UserPatchCoordinator::Transaction* coordinated = nullptr)
 {
+    if (umaLock && coordinated) { coordinated->uma = {}; }
     if (args == nullptr || args->startAddress == 0) { stage(Stage::Argument); return result; }
     using namespace UserSurfaceSyncData;
     const UserSurfaceSyncData::Patch* patches{nullptr};
@@ -298,6 +335,10 @@ int patchSharedRegion(proc_t process, SharedRegionCheckArgs* args, const int res
         return result;
     }
     MappingProbeState probeState{map, queryRegion};
+    if (umaLock) {
+        installUMA(map, base, major, input, workspace.value->uma, coordinated);
+        UserSurfaceSyncResolver::restoreBudget(input, {});
+    }
     bool topologyReady = false;
     if (topologyLock) {
         topologyReady = installTopology(map, base, major, deviceID, input, probeState, *workspace.value);
@@ -547,7 +588,8 @@ void UserSurfaceSync::init(KernelPatcher& patcher)
             topologyLock = IOLockAlloc();
         }
     }
-    if (!renderRequested && !topologyLock) { return; }
+    if (UMA::enabled()) { umaLock = IOLockAlloc(); }
+    if (!renderRequested && !topologyLock && !umaLock) { return; }
     if (renderRequested) { NRed::singleton().setProp32("NRedSrdSharedRequested", 1); }
     getTaskMap = reinterpret_cast<GetTaskMap>(patcher.solveSymbol(KernelPatcher::KernelID, "_get_task_map"));
     patcher.clearError();
@@ -560,6 +602,7 @@ void UserSurfaceSync::init(KernelPatcher& patcher)
     patcher.clearError();
     if (!getTaskMap || !queryRegion || !readUser || !writeUser) {
         if (topologyLock) { IOLockFree(topologyLock); topologyLock = nullptr; }
+        if (umaLock) { IOLockFree(umaLock); umaLock = nullptr; }
         NRed::singleton().setProp32("NRedSrdSharedRejected", 1);
         return;
     }
@@ -567,6 +610,7 @@ void UserSurfaceSync::init(KernelPatcher& patcher)
     if (!patcher.routeMultipleLong(KernelPatcher::KernelID, &request, 1)) {
         patcher.clearError();
         if (topologyLock) { IOLockFree(topologyLock); topologyLock = nullptr; }
+        if (umaLock) { IOLockFree(umaLock); umaLock = nullptr; }
         NRed::singleton().setProp32("NRedSrdSharedRejected", 2);
         return;
     }

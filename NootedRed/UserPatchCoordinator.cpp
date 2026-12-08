@@ -35,6 +35,7 @@ namespace
         UInt64                            base{0};
         UInt8                             header[UserPatchCoordinator::HeaderSize]{};
         UserPatchCoordinator::Participant display{}, video{}, vp9{UserPatchCoordinator::Outcome::Idle, nullptr};
+        UserPatchCoordinator::Participant uma{UserPatchCoordinator::Outcome::Idle, nullptr};
     };
     constexpr UInt32 CompletedSlots = UserPatchCoordinator::MaxMapSlots;
     CompletedMap     completed[CompletedSlots]{};
@@ -72,6 +73,7 @@ namespace
         UserPatchCoordinator::releaseProof(value.display.proof);
         UserPatchCoordinator::releaseProof(value.video.proof);
         UserPatchCoordinator::releaseProof(value.vp9.proof);
+        UserPatchCoordinator::releaseProof(value.uma.proof);
     }
 
     struct CompletedSnapshot
@@ -91,6 +93,7 @@ namespace
                 UserPatchCoordinator::retainProof(out.display.proof);
                 UserPatchCoordinator::retainProof(out.video.proof);
                 UserPatchCoordinator::retainProof(out.vp9.proof);
+                UserPatchCoordinator::retainProof(out.uma.proof);
                 found = true;
                 break;
             }
@@ -119,6 +122,7 @@ namespace
         UserPatchCoordinator::retainProof(value.display.proof);
         UserPatchCoordinator::retainProof(value.video.proof);
         UserPatchCoordinator::retainProof(value.vp9.proof);
+        UserPatchCoordinator::retainProof(value.uma.proof);
         IOLockUnlock(UserPatchCoordinator::gateLock());
         releaseCompleted(previous);
     }
@@ -320,7 +324,7 @@ namespace UserPatchCoordinator
             const bool        skip =
                 transaction.cacheRead && lookupCompleted(mapKey, previous) && previous.base == transaction.base
                 && memcmp(previous.header, transaction.header, HeaderSize) == 0 && proven(read, previous.display)
-                && proven(read, previous.video) && proven(read, previous.vp9);
+                && proven(read, previous.video) && proven(read, previous.vp9) && proven(read, previous.uma);
             skipTimer.stop();
             if (skip) {
                 total.retarget(UserPhaseTiming::Phase::CoordinateSkipped);
@@ -340,9 +344,9 @@ namespace UserPatchCoordinator
             }
             __atomic_fetch_add(&coordinatedRuns(), 1U, __ATOMIC_RELAXED);
             const bool provable = transaction.display.outcome == Outcome::Patched
-                                  || transaction.video.outcome == Outcome::Patched;
+                                  || transaction.video.outcome == Outcome::Patched || transaction.uma.outcome == Outcome::Patched;
             if (transaction.cacheRead && settled(transaction.display) && settled(transaction.video)
-                && settled(transaction.vp9) && provable)
+                && settled(transaction.vp9) && settled(transaction.uma) && provable)
             {
                 CompletedMap value{};
                 value.map  = mapKey;
@@ -351,6 +355,7 @@ namespace UserPatchCoordinator
                 value.display = transaction.display;
                 value.video   = transaction.video;
                 value.vp9     = transaction.vp9;
+                value.uma     = transaction.uma;
                 storeCompleted(value);
             }
             else if (previous.map) {

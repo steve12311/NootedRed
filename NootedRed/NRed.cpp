@@ -29,6 +29,7 @@
 #include <Regs/GC.hpp>
 #include <Regs/NBIO.hpp>
 #include <Regs/SMU.hpp>
+#include <UMA.hpp>
 #include <UserOpenGL.hpp>
 #include <UserPatchCoordinator.hpp>
 #include <UserProcessFilter.hpp>
@@ -57,6 +58,7 @@ void NRed::init()
 
     Backlight::singleton().init();
     VCN::init();
+    UMA::init();
     UserOpenGL::registerKext();
 
     lilu.onKextLoadForce(&kextRadeonX6000Framebuffer);
@@ -94,6 +96,7 @@ void NRed::init()
             X5000HWLibs::singleton().processKext(patcher, id, slide, size);
             VCN::processKext(patcher, id, slide, size);
             X5000::singleton().processKext(patcher, id, slide, size);
+            UMA::processKext(patcher, id, slide, size);
         },
         nullptr);
 }

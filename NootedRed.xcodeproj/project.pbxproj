@@ -10,6 +10,7 @@
 		40B932002F20000100000004 /* MetalTopologyPayload.s in Sources */ = {isa = PBXBuildFile; fileRef = 40B932002F20000100000002 /* MetalTopologyPayload.s */; };
 		40B932002F20000100000003 /* MetalTopology.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 40B932002F20000100000001 /* MetalTopology.cpp */; };
 		ECB100010000000000000001 /* ECBacklight.cpp in Sources */ = {isa = PBXBuildFile; fileRef = ECB100020000000000000001 /* ECBacklight.cpp */; };
+		EF0500010000000000000001 /* UMA.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0500020000000000000001 /* UMA.cpp */; };
 		EF0400010000000000000005 /* UserVideoDecode.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000005 /* UserVideoDecode.cpp */; };
 		EF0400010000000000000002 /* VCN.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000002 /* VCN.cpp */; };
 		EF0400010000000000000001 /* UserSurfaceSync.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000001 /* UserSurfaceSync.cpp */; };
@@ -120,6 +121,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		EF0500020000000000000001 /* UMA.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = UMA.cpp; sourceTree = "<group>"; };
+		EF0500020000000000000002 /* UMA.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = UMA.hpp; sourceTree = "<group>"; };
+		EF0500020000000000000003 /* UMAProfiles.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = UMAProfiles.hpp; sourceTree = "<group>"; };
+		EF0500020000000000000004 /* MetalUMA.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = MetalUMA.hpp; sourceTree = "<group>"; };
 		40B932002F20000100000002 /* MetalTopologyPayload.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = MetalTopologyPayload.s; sourceTree = "<group>"; };
 		40B932002F20000100000001 /* MetalTopology.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = MetalTopology.cpp; sourceTree = "<group>"; };
 		ECB100020000000000000001 /* ECBacklight.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ECBacklight.cpp; sourceTree = "<group>"; };
@@ -387,6 +392,10 @@
 				CEA03B5D20EE825A00BA842F /* NRed.hpp */,
 				CEA03B5C20EE825A00BA842F /* NRed.cpp */,
 				1C748C2C1C21952C0024EED2 /* Plugin.cpp */,
+				EF0500020000000000000001 /* UMA.cpp */,
+				EF0500020000000000000002 /* UMA.hpp */,
+				EF0500020000000000000003 /* UMAProfiles.hpp */,
+				EF0500020000000000000004 /* MetalUMA.hpp */,
 				40FC5FD829BF995E00367F9D /* X5000.hpp */,
 				40B932002F20000100000001 /* MetalTopology.cpp */,
 				40B932002F20000100000002 /* MetalTopologyPayload.s */,
@@ -804,6 +813,7 @@
 				EF0400010000000000000010 /* UserOpenGL.cpp in Sources */,
 				EF0400010000000000000005 /* UserVideoDecode.cpp in Sources */,
 				EF0400010000000000000002 /* VCN.cpp in Sources */,
+				EF0500010000000000000001 /* UMA.cpp in Sources */,
 				4068898B2A229BF600028D22 /* PatcherPlus.cpp in Sources */,
 				40A02CF82EAE40BD00ECB6DA /* KernelVersion.cpp in Sources */,
 				4003B5C330265153006F74E8 /* SurfaceInfo.hpp in Sources */,

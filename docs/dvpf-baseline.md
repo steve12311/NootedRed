@@ -31,7 +31,7 @@
 | `NootedRed/MetalTopology.cpp` | `d51267aa24a820ad39450a7ad854743602a457e389a986e8f7199c1f2010ba67` |
 | `NootedRed/MetalTopologyOriginal.inc` | `d9aaab38fb9f1b9842205eb8033825c28158b36508a2cb2c19da574d2692c5b3` |
 | `NootedRed/MetalTopologyPayload.s` | `7a6a9eb19b14e6bd4418b1fc61dd40de857f602ed8df10e231fd62b124ece909` |
-| `NootedRed/NRed.cpp` | `089f4a44ea95c36b717468d31d3b14b728831ec111e44fcf09166302edbc7c5a` |
+| `NootedRed/NRed.cpp` | `c0add453edbfa87c8a1629f2cb13a8c5e4902a9a62c36eb2552168749254bb21` |
 | `NootedRed/Regs/DCN1.hpp` | `73846cec2ad0905d47f882785358670190b96de366b725bc3c7e6644d4eed8ad` |
 | `NootedRed/Regs/DCN2.hpp` | `9ca4097dd25427673f854f045f14e9cf41c8e526df3d8580df987fa94c5b14e5` |
 | `NootedRed/Regs/DCNRegisterLayout.hpp` | `bd90e856fa611d08e53a8aa4ef02f05cd96bcd1351f82e5b7355f8409feddbcb` |
@@ -39,15 +39,15 @@
 | `NootedRed/UserOpenGL.cpp` | `7777b2f1c67920fd4051a542a8bb9ff18d559e37e8e91f3c2fd621ea58f82d66` |
 | `NootedRed/UserOpenGLData.hpp` | `1fa6d8f8517ccfd3785ba30acd7baf7a80b46c9f32b3f63f90b4feb6d4114b9b` |
 | `NootedRed/UserOpenGLResolver.hpp` | `ce9985d4711ad9e36e50f39c8287e1162a0caf60cad614d6ce486d33124ddb5d` |
-| `NootedRed/UserPatchCoordinator.cpp` | `447ddab1a3acbc28ac9ccb4faf48f0a019077ae944eb8e2803d9aedf7ad6726e` |
-| `NootedRed/UserPatchCoordinator.hpp` | `3d6a62a93e424d73350e29a69f3c690280acc5df88c1eda0880733862cf6100f` |
+| `NootedRed/UserPatchCoordinator.cpp` | `6eae966b9c1ebcee4f47bda38d96ee30c39ee4a1e914f0ee93ec6f8b8970d4b0` |
+| `NootedRed/UserPatchCoordinator.hpp` | `d260050c545cd5a7444c9e5384b2e6006a3d6360b7c583d837625ded4523892f` |
 | `NootedRed/UserPatchMapGate.hpp` | `6d0b86ad16a7453f85f4e03a087eeb6e7ee6c557deaa51648a951e492f8144c0` |
 | `NootedRed/UserPatchMemory.hpp` | `aed903b82c278a2a5eeac726f9eb39cda2877f8d74d1574cabf291e42571335b` |
 | `NootedRed/UserPatchProfiles.hpp` | `2d64c27d9b3fe7c6ac86eb9487512d8ad93ed7fc8a9cde306e51421134263f64` |
 | `NootedRed/UserSequoiaSurfaceData.hpp` | `1104b7debc95509a1324f36605915fccb96a84e04f1d6cfe106d32e80cd8869b` |
 | `NootedRed/UserSharedCache.hpp` | `b70f6bcf15a994ca010ef7c11bd667b0a2abed158c7672a00c6fb8964ec39aac` |
 | `NootedRed/UserSonomaSurfaceData.hpp` | `ddfec585505093cb207c29344ca88b1f17328a2ecc542d54da1294f8c5545f64` |
-| `NootedRed/UserSurfaceSync.cpp` | `d44ce82b7e5299dfe878eb24c2cd5b7c0b305462a6b17fb81eb8a6f96618a31d` |
+| `NootedRed/UserSurfaceSync.cpp` | `67427021baf54b8b4cac332dbe9d0cb3124133e8d14f879c8cef266d87442ea6` |
 | `NootedRed/UserSurfaceSyncData.hpp` | `57ddd67f7717e85229d91c7ded68b30f5c5787d9caf5be4fcae6116ba0af47ef` |
 | `NootedRed/UserSurfaceSyncResolver.hpp` | `70a32ecd1a9dc233f054f8d6760fceb91c9d3e29e7537dcc1c9225aac07c455e` |
 | `NootedRed/UserVideoDecode.cpp` | `fd6a91c2f6b44f72c897691834f721f1b168ae18a147561199133290ae66919d` |
@@ -206,6 +206,7 @@
 - `NRedSrdSharedRequested`
 - `NRedSrdSharedWindowServerApplied`
 - `NRedSrdSharedWindowServerPID`
+- `NRedUMAMetalApplied`
 
 ## 4. 设备白名单
 

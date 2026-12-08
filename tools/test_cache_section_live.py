@@ -17,6 +17,7 @@ def main():
     parser.add_argument('--major',type=int,choices=[23,24,25],default=25)
     parser.add_argument('--rdd-only', action='store_true', help='仅核验 VideoToolbox 解码候选')
     parser.add_argument('--topology-only', action='store_true', help='仅核验 Metal 拓扑初始化')
+    parser.add_argument('--uma-only', action='store_true', help='仅核验 Metal UMA 属性函数')
     parser.add_argument('--display-only', action='store_true', help='仅验证 SRD，不加载视频版本数据')
     parser.add_argument('--repeat', type=int, default=1, choices=range(1, 21))
     parser.add_argument('--label', default='result')
@@ -69,6 +70,9 @@ static void* kernelMemchr(const void* source,int value,size_t count){
 #endif
 #include <UserSurfaceSyncResolver.hpp>
 #include <UserVideoDecodeResolver.hpp>
+#if UMA_ONLY
+#include <MetalUMA.hpp>
+#endif
 #if TOPOLOGY_ONLY
 #include <MetalTopology.hpp>
 #include <VPF/DisplayManifestData.hpp>
@@ -84,7 +88,7 @@ static int readReference(uint64_t address,void* bytes,size_t length){
  for(auto&m:mappings)if(m.start<=address&&address<m.end&&length<=m.end-address){
   if(m.fd<0)m.fd=open(m.path,O_RDONLY);if(m.fd<0)return 1;
   if(pread(m.fd,bytes,length,m.offset+address-m.start)!=ssize_t(length))return 1;
-  if(length==8&&m.mask){uint64_t value;memcpy(&value,bytes,8);value&=~m.mask;if(value)value+=m.add;memcpy(bytes,&value,8);}
+  if(!UMA_ONLY&&length==8&&m.mask){uint64_t value;memcpy(&value,bytes,8);value&=~m.mask;if(value)value+=m.add;memcpy(bytes,&value,8);}
   return 0;
  }
  return 1;
@@ -114,7 +118,23 @@ template<class Plan>static void originals(const Plan& plan,unsigned count){
 }
 int main(){
  auto base=UserSurfaceSyncData::CacheBase;
-#if TOPOLOGY_ONLY
+#if UMA_ONLY
+ UserSharedCache::Input input{reader, {}};
+ UInt8 scan[UserSharedCache::Input::ScanSize];
+ input.scanBuffer=scan;
+ MetalUMA::Plan plan{};
+ if(!MetalUMA::resolve(input,base,MAJOR,plan)){
+  fprintf(stderr,"Metal UMA resolution failed on Darwin %u (reads=%u, candidates=%u)\n",MAJOR,input.reads,input.candidates);
+  return 1;
+ }
+ assert(plan.verified.siteCount()==MetalUMA::SiteCount);
+ for(const auto& site:plan.sites){
+  UInt8 original[MetalUMA::CodeSize];
+  assert(reader(site.address,original,site.size)==0);
+  assert(memcmp(original,site.original,site.size)==0);
+ }
+ printf("PASS real Metal UMA getters Darwin %u reads=%u\n", MAJOR, input.reads);
+#elif TOPOLOGY_ONLY
  hostMajor = MAJOR;
  NRed::singleton().device = 0x1638;
  const auto* feature = VPF::ManifestData::find(VPF::FeatureId::DisplayMetalTopology, VPF::displayOsMask(MAJOR), 0x1638);
@@ -193,6 +213,7 @@ int main(){
 '''.replace('MAPPINGS', ',\n'.join(mappings)).replace('MAJOR',str(args.major)).replace('REPEAT', str(args.repeat)).replace('VIDEO_DATA',{23: 'UserSonomaVideoData', 24: 'UserSequoiaVideoData', 25: 'UserVideoDecodeData'}[args.major])
     source = source.replace('SURFACE_DATA', {23: 'UserSonomaSurfaceData', 24: 'UserSequoiaSurfaceData', 25: 'UserSurfaceSyncData'}[args.major])
     source = source.replace('DISPLAY_ONLY', str(int(args.display_only))).replace('RDD_ONLY', str(int(args.rdd_only))).replace('TOPOLOGY_ONLY', str(int(args.topology_only)))
+    source = source.replace('UMA_ONLY', str(int(args.uma_only)))
     if args.memory_reader:
         source = source.replace('#include <ctime>', '#include <ctime>\n#include <sys/mman.h>\n#include <sys/stat.h>')
         source = source.replace('int fd=-1;', 'int fd=-1;void* memory=nullptr;size_t fileSize=0;')
