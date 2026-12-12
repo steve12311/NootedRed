@@ -27,11 +27,15 @@ def main():
     backlight = (ROOT / 'NootedRed/Backlight.cpp').read_text()
     source = fixture.replace('SERVICE_HEADER', without_includes((ROOT / 'NootedRed/ECBacklight.hpp').read_text()))
     source = source.replace('SERVICE_SOURCE', without_includes((ROOT / 'NootedRed/ECBacklight.cpp').read_text()))
+    source = source.replace('COMMON_CALLBACKS', extract(backlight, 'static IOService* getInternalFramebuffer('))
     source = source.replace('SET_CALLBACK', extract(backlight, 'IOReturn Backlight::wrapSetAttributeForConnection('))
     source = source.replace('GET_CALLBACK', extract(backlight, 'IOReturn Backlight::wrapGetAttributeForConnection('))
+    source = source.replace('DISPLAY_CALLBACK', extract(backlight, 'bool Backlight::OnAppleBacklightDisplayLoad('))
     panel_data = extract(backlight, 'struct ApplePanelData') + ';\n'
     panel_data += extract(backlight, 'static ApplePanelData appleBacklightData') + ';'
     source = source.replace('PANEL_DATA', panel_data)
+    source = source.replace('MCCS_CALLBACK', backlight[backlight.index('struct PanelBinding'):
+                                                       backlight.index('static OSCollection* copyApplePanelsWithCurve(')])
     panel_callback = extract(backlight, 'static OSCollection* copyApplePanelsWithCurve(') + '\n'
     panel_callback += extract(backlight, 'bool Backlight::wrapApplePanelSetDisplay(')
     source = source.replace('PANEL_CALLBACK', panel_callback)
@@ -49,6 +53,7 @@ def main():
         subprocess.run(['xcrun', 'clang++', '-std=c++23', '-Wall', '-Wextra', '-Werror',
                         f'-fsanitize={sanitizer}', str(cpp), '-o', str(exe)], check=True, timeout=60)
         subprocess.run([str(exe)], check=True, timeout=60)
+        subprocess.run([str(exe), '--mccs-panel'], check=True, timeout=60)
 
 
 if __name__ == '__main__':

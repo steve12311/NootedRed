@@ -150,6 +150,8 @@ struct IOService : OSObject
     void                               setProperty(const char* key, UInt64 value, unsigned) { numbers[key] = value; }
     OSDictionary* properties = nullptr;
     IOService* provider = nullptr;
+    const char* className = "";
+    IOService* metaCast(const char* name) { return strcmp(className, name) == 0 ? this : nullptr; }
     bool failProperty = false;
     ~IOService() override { OSSafeReleaseNULL(properties); }
     IOService* getProvider() const { return provider; }
@@ -168,6 +170,21 @@ struct IOService : OSObject
     }
 };
 struct IODisplay : IOService {};
+struct IONotifier;
+template<typename T, size_t N>
+struct ThreadLocal
+{
+    static inline thread_local T value{};
+    static inline thread_local bool present = false;
+    T* get() { return present ? &value : nullptr; }
+    bool set(T v)
+    {
+        value = v;
+        present = true;
+        return true;
+    }
+    void erase() { present = false; }
+};
 struct IOTimerEventSource : OSObject
 {
     using Action = void        (*)(OSObject*, IOTimerEventSource*);
@@ -334,6 +351,8 @@ bool originalSetDisplay(IOService* panel, IODisplay* display)
     selected->release();
     return installed;
 }
+bool originalMCCS(IOService*, UInt32 product) { return (product & 0xFFFFF000U) == 0xB000; }
+bool originalPanelASetDisplay(IOService*, IODisplay*);
 class Backlight
 {
 public:
@@ -345,6 +364,8 @@ public:
     decltype(&pwm)         orgDcLinkSetBacklightLevel     = pwm;
     decltype(&aux)         orgDcLinkSetBacklightLevelNits = aux;
     decltype(&originalSetDisplay) orgApplePanelSetDisplay = originalSetDisplay;
+    decltype(&originalPanelASetDisplay) orgApplePanelASetDisplay = originalPanelASetDisplay;
+    decltype(&originalMCCS) orgIsMCCSEnabledBuiltInPanel = originalMCCS;
     static Backlight&      singleton()
     {
         static Backlight b;
@@ -353,11 +374,39 @@ public:
     static IOReturn wrapSetAttributeForConnection(IOService*, IOIndex, IOSelect, uintptr_t);
     static IOReturn wrapGetAttributeForConnection(IOService*, IOIndex, IOSelect, uintptr_t*);
     static bool wrapApplePanelSetDisplay(IOService*, IODisplay*);
+    static bool OnAppleBacklightDisplayLoad(void*, void*, IOService*, IONotifier*);
+    static bool wrapApplePanelASetDisplay(IOService*, IODisplay*);
+    static bool wrapIsMCCSEnabledBuiltInPanel(IOService*, UInt32);
 };
+COMMON_CALLBACKS
 SET_CALLBACK
 GET_CALLBACK
+DISPLAY_CALLBACK
 PANEL_DATA
+MCCS_CALLBACK
 PANEL_CALLBACK
+
+// 24H241 的子类在调用基类前先检查产品号，只有基类选中曲线后才发布亮度参数。
+bool originalPanelASetDisplay(IOService* panel, IODisplay* display)
+{
+    auto product = OSDynamicCast(OSNumber, display->getProperty("DisplayProductID"));
+    if (!product || Backlight::wrapIsMCCSEnabledBuiltInPanel(panel, product->unsigned32BitValue())) { return false; }
+    if (!Backlight::wrapApplePanelSetDisplay(panel, display)) { return false; }
+    uintptr_t initial = 24182;
+    auto params = new OSDictionary;
+    auto linear = new OSDictionary;
+    auto maximum = new OSNumber(65403, 32);
+    auto value = new OSNumber(initial, 32);
+    linear->setObject("max", maximum);
+    linear->setObject("value", value);
+    params->setObject("linear-brightness", linear);
+    display->setProperty("IODisplayParameters", params);
+    value->release();
+    maximum->release();
+    linear->release();
+    params->release();
+    return true;
+}
 
 using mach_vm_address_t = uintptr_t;
 static const char* safeString(const char* value) { return value == nullptr ? "" : value; }
@@ -495,8 +544,95 @@ void testPanelSelection()
     assert(live == before);
 }
 
-int main()
+void testMCCSPanel()
 {
+    IOACPIPlatformDevice pnlf, wmi;
+    IOService panel, framebuffer, connection;
+    IODisplay display;
+    panel.provider = &pnlf;
+    display.provider = &connection;
+    connection.provider = &framebuffer;
+    auto panels = new OSDictionary;
+    assert(panel.setProperty("ApplePanels", panels));
+    panels->release();
+    auto product = new OSNumber(0xB69B, 32);
+    assert(display.setProperty("DisplayProductID", product));
+    product->release();
+    auto params = new OSDictionary;
+    assert(display.setProperty("IODisplayParameters", params));
+    params->release();
+    assert(originalMCCS(&panel, 0xB69B) && !originalMCCS(&panel, 0x5895));
+    assert(!originalPanelASetDisplay(&panel, &display));
+    assert(!Backlight::OnAppleBacklightDisplayLoad(nullptr, nullptr, &display, nullptr));
+    display.className = "AppleBacklightDisplay";
+    framebuffer.className = "AMDRadeonX6000_AmdRadeonFramebuffer";
+    assert(!Backlight::wrapApplePanelASetDisplay(&panel, &display));
+    auto vendor = new OSNumber(0x0610, 32);
+    assert(display.setProperty("DisplayVendorID", vendor));
+    vendor->release();
+    assert(!Backlight::wrapApplePanelASetDisplay(&panel, &display));
+    vendor = new OSNumber(0x06AF, 32);
+    assert(display.setProperty("DisplayVendorID", vendor));
+    vendor->release();
+    display.className = "AppleDisplay";
+    assert(!Backlight::wrapApplePanelASetDisplay(&panel, &display));
+    display.className = "AppleBacklightDisplay";
+    framebuffer.className = "IOFramebuffer";
+    assert(!Backlight::wrapApplePanelASetDisplay(&panel, &display));
+    framebuffer.className = "AMDRadeonX6000_AmdRadeonFramebuffer";
+    assert(panel.getProperty("ApplePanels") == panels);
+    assert(firstPanelLogs.empty());
+
+    // 嵌套匹配恢复外层绑定，其他面板、产品号和线程仍使用系统判断。
+    IOService other;
+    assert(activePanel.set({&other, &display}));
+    assert(!Backlight::wrapIsMCCSEnabledBuiltInPanel(&other, 0xB69B));
+    assert(Backlight::wrapIsMCCSEnabledBuiltInPanel(&other, 0xB001));
+    assert(Backlight::wrapIsMCCSEnabledBuiltInPanel(&panel, 0xB69B));
+    std::thread check([&] { assert(Backlight::wrapIsMCCSEnabledBuiltInPanel(&other, 0xB69B)); });
+    check.join();
+    IODisplay unrelated;
+    assert(!Backlight::wrapApplePanelASetDisplay(&panel, &unrelated));
+    assert(!Backlight::wrapIsMCCSEnabledBuiltInPanel(&other, 0xB69B));
+    activePanel.erase();
+
+    bootArgs = {{"NRedECFix", 1}};
+    NRedECBacklight service;
+    SInt32 score = 0;
+    assert(service.probe(&wmi, &score) && service.start(&wmi));
+    auto timer = IOTimerEventSource::last;
+    timer->fire();
+    assert(service.strings["State"] == "waiting" && !wmi.wdgCalls);
+    assert(Backlight::wrapApplePanelASetDisplay(&panel, &display));
+    assert(Backlight::wrapIsMCCSEnabledBuiltInPanel(&panel, 0xB69B));
+    assert(display.getProperty("DisplayProductID") == product && product->value == 0xB69B);
+    auto selected = OSDynamicCast(OSDictionary, panel.getProperty("ApplePanel"));
+    assert(selected && selected->getObject("F19Tb69b"));
+    framebuffer.className = "IOFramebuffer";
+    assert(!Backlight::OnAppleBacklightDisplayLoad(nullptr, nullptr, &display, nullptr));
+    timer->fire();
+    assert(!wmi.wdgCalls);
+    framebuffer.className = "AMDRadeonX6000_AmdRadeonFramebuffer";
+    assert(Backlight::OnAppleBacklightDisplayLoad(nullptr, nullptr, &display, nullptr));
+    timer->fire();
+    assert(service.strings["State"] == "ready" && !wmi.writes && !wmi.sourceWrites);
+    assert(NRedECBacklight::currentLevel() == 24182 && Backlight::singleton().maxBacklightLvl == 65403);
+    assert(Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, 65403) == 0);
+    timer->fire();
+    assert(wmi.writes == 1 && wmi.lastLevel == 800);
+    service.stop(&wmi);
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2) {
+        const std::string mode = argv[1];
+        assert(mode == "--mccs-panel");
+        testMCCSPanel();
+        assert(live == 0);
+        printf("PASS: display selection, backend and brightness %s\n", argv[1]);
+        return 0;
+    }
     testPanelRoute();
     testPanelSelection();
     IOACPIPlatformDevice device;

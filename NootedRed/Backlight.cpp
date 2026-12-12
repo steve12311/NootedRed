@@ -90,6 +90,7 @@ void Backlight::init()
     if (!bkltArg) { return; }
 
     lilu.onKextLoadForce(&kextAppleBacklight);
+    lilu.onKextLoadForce(&kextAppleBacklightExpert);
     lilu.onKextLoadForce(&kextAppleMCCSControl);
 
     auto matching = IOService::serviceMatching("AppleBacklightDisplay");
@@ -142,10 +143,21 @@ void Backlight::processKext(KernelPatcher& patcher, const size_t id, const mach_
         if (request.route(patcher, id, slide, size, true)) {
             SYSLOG("Backlight", "Installed AppleIntelPanel::setDisplay route via %s",
                    request.resolvedByPattern ? "masked pattern" : "symbol");
+            PenguinWizardry::PatternRouteRequest panelA{"__ZN16AppleIntelPanelA10setDisplayEP9IODisplay",
+                                                        wrapApplePanelASetDisplay, this->orgApplePanelASetDisplay};
+            SYSLOG_COND(!panelA.route(patcher, id, slide, size), "Backlight",
+                        "Failed to route AppleIntelPanelA::setDisplay");
         }
         else {
             SYSLOG("Backlight", "Failed to route AppleIntelPanel::setDisplay");
         }
+        patcher.clearError();
+    }
+    else if (kextAppleBacklightExpert.loadIndex == id) {
+        PenguinWizardry::PatternRouteRequest request{
+            "__ZN30AppleBacklightParameterHandler25isMCCSEnabledBuiltInPanelEj", wrapIsMCCSEnabledBuiltInPanel,
+            this->orgIsMCCSEnabledBuiltInPanel};
+        SYSLOG_COND(!request.route(patcher, id, slide, size), "Backlight", "Failed to route built-in panel MCCS check");
         patcher.clearError();
     }
     else if (kextAppleMCCSControl.loadIndex == id) {
@@ -158,8 +170,20 @@ void Backlight::processKext(KernelPatcher& patcher, const size_t id, const mach_
     }
 }
 
+static IOService* getInternalFramebuffer(IOService* display)
+{
+    if (display == nullptr || display->metaCast("AppleBacklightDisplay") == nullptr) { return nullptr; }
+    const auto connection  = display->getProvider();
+    const auto framebuffer = connection == nullptr ? nullptr : connection->getProvider();
+    if (framebuffer == nullptr || framebuffer->metaCast("AMDRadeonX6000_AmdRadeonFramebuffer") == nullptr) {
+        return nullptr;
+    }
+    return framebuffer;
+}
+
 bool Backlight::OnAppleBacklightDisplayLoad(void* const, void* const, IOService* const newService, IONotifier* const)
 {
+    if (getInternalFramebuffer(newService) == nullptr) { return false; }
     const auto params = OSDynamicCast(OSDictionary, newService->getProperty("IODisplayParameters"));
     if (params == nullptr) { return false; }
 
@@ -303,6 +327,53 @@ static ApplePanelData appleBacklightData[] = {
 };
 
 size_t Backlight::returnZero() { return 0; }
+
+// AppleBacklightExpert 只收到产品号。仅在当前线程为同一个面板执行 setDisplay 时核对显示器身份。
+struct PanelBinding
+{
+    IOService* panel;
+    IODisplay* display;
+};
+
+static ThreadLocal<PanelBinding, 4> activePanel;
+
+bool Backlight::wrapApplePanelASetDisplay(IOService* self, IODisplay* display)
+{
+    PanelBinding binding{self, display};
+    const auto slot     = activePanel.get();
+    const auto previous = slot != nullptr ? *slot : PanelBinding{};
+    const auto stored   = activePanel.set(binding);
+    const auto result   = FunctionCast(wrapApplePanelASetDisplay, singleton().orgApplePanelASetDisplay)(self, display);
+    if (stored) {
+        if (slot != nullptr) { *slot = previous; }
+        else {
+            activePanel.erase();
+        }
+    }
+    return result;
+}
+
+bool Backlight::wrapIsMCCSEnabledBuiltInPanel(IOService* self, const UInt32 product)
+{
+    const auto mccs =
+        FunctionCast(wrapIsMCCSEnabledBuiltInPanel, singleton().orgIsMCCSEnabledBuiltInPanel)(self, product);
+    // 24H241 将所有 0xBxxx 产品都归为 MCCS，包括 AUO 0xB69B，导致子类在选取曲线前返回。
+    if (!mccs || (product & 0xFFFFF000U) != 0xB000) { return mccs; }
+    const auto binding = activePanel.get();
+    if (binding == nullptr || binding->panel != self || binding->display == nullptr) { return mccs; }
+    const auto display = binding->display;
+    if (getInternalFramebuffer(display) == nullptr) { return mccs; }
+    const auto displayProduct = OSDynamicCast(OSNumber, display->getProperty("DisplayProductID"));
+    if (displayProduct == nullptr || displayProduct->unsigned32BitValue() != product) { return mccs; }
+    const auto       vendor      = OSDynamicCast(OSNumber, display->getProperty("DisplayVendorID"));
+    const auto       vendorId    = vendor == nullptr ? 0 : vendor->unsigned32BitValue();
+    constexpr UInt32 appleVendor = 0x0610;
+    if (vendorId == 0 || vendorId > 0x7FFF || vendorId == appleVendor) { return mccs; }
+
+    SYSLOG("Backlight", "AppleIntelPanelA::setDisplay bypassed MCCS for AMD internal display %04x:%04x", vendorId,
+           product);
+    return false;
+}
 
 static OSCollection* copyApplePanelsWithCurve(IOService* panel, OSDictionary* panels, const UInt32 uid,
                                               const UInt32 product)

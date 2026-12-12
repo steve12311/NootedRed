@@ -32,6 +32,8 @@ class Backlight
     mach_vm_address_t             orgSetAttributeForConnection{0};
     mach_vm_address_t             orgGetAttributeForConnection{0};
     mach_vm_address_t             orgApplePanelSetDisplay{0};
+    mach_vm_address_t             orgApplePanelASetDisplay{0};
+    mach_vm_address_t             orgIsMCCSEnabledBuiltInPanel{0};
 
 public:
     static Backlight& singleton();
@@ -52,4 +54,6 @@ private:
                                                   uintptr_t* value);
     static size_t   returnZero();
     static bool     wrapApplePanelSetDisplay(IOService* self, IODisplay* display);
+    static bool     wrapApplePanelASetDisplay(IOService* self, IODisplay* display);
+    static bool     wrapIsMCCSEnabledBuiltInPanel(IOService* self, UInt32 product);
 };

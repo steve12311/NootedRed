@@ -12,6 +12,8 @@ static const char* pathRadeonX5000HWLibs = "/System/Library/Extensions/AMDRadeon
                                            "AMDRadeonX5000HWLibs.kext/Contents/MacOS/AMDRadeonX5000HWLibs";
 static const char* pathRadeonX5000 = "/System/Library/Extensions/AMDRadeonX5000.kext/Contents/MacOS/AMDRadeonX5000";
 static const char* pathBacklight   = "/System/Library/Extensions/AppleBacklight.kext/Contents/MacOS/AppleBacklight";
+static const char* pathBacklightExpert =
+    "/System/Library/Extensions/AppleBacklightExpert.kext/Contents/MacOS/AppleBacklightExpert";
 static const char* pathMCCSControl = "/System/Library/Extensions/AppleMCCSControl.kext/Contents/MacOS/AppleMCCSControl";
 static const char* pathAGDP        = "/System/Library/Extensions/AppleGraphicsControl.kext/Contents/PlugIns/"
                                      "AppleGraphicsDevicePolicy.kext/Contents/MacOS/AppleGraphicsDevicePolicy";
@@ -32,6 +34,10 @@ KernelPatcher::KextInfo kextRadeonX5000{
 
 KernelPatcher::KextInfo kextAppleBacklight{
     "com.apple.driver.AppleBacklight", &pathBacklight, 1, {true}, {}, KernelPatcher::KextInfo::Unloaded,
+};
+
+KernelPatcher::KextInfo kextAppleBacklightExpert{
+    "com.apple.driver.AppleBacklightExpert", &pathBacklightExpert, 1, {true}, {}, KernelPatcher::KextInfo::Unloaded,
 };
 
 KernelPatcher::KextInfo kextAppleMCCSControl{
