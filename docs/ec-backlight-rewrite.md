@@ -17,6 +17,10 @@ AMD PWM、AMD AUX 和 EC 共用系统的线性亮度与面板量程。驱动使�
 
 `NRedECBacklight` 作为独立 IOKit 服务匹配 `PNP0C14`，使用自己的匹配类别，与现有 WMI 驱动共存。显示对象就绪后，服务在自己的工作循环中验证 `_WDG` 的 GUID、读取来源与量程。模式 1 不切换背光来源。
 
+驱动在 AMD 帧缓冲加载时读取系统保存的两字节 `backlight-level`，不写入 NVRAM。只有在 `AppleIntelPanelA::setDisplay` 为当前内屏查询启动亮度 `bksv`、原查询失败或返回零时，驱动才用非零保存值补足读数。这样可以避免 AppleBacklight 因缺少启动读数而请求满亮度。系统仍需能跨重启保存这个值。本机关闭 OpenCore 的 `DisableVariableWrite` 后，用户确认开机亮度恢复正常。该选项影响所有 NVRAM 变量。
+
+如果系统发布的 `linear-brightness` 与非零保存值相同且在量程内，EC 接管时会应用一次该值。显示器发布后、EC 接管前收到的新亮度请求优先，仍由原生路径即时处理，并在接管时同步到 EC。没有匹配的保存值或新请求时，服务不主动写入亮度。
+
 显卡回调通过无锁原子变量提交一份完整的“亮度、量程”数据；回调中不调用 ACPI、不取得互斥锁、不唤醒或等待工作线程。服务每 100 ms 消费最新请求，空闲时不查询或写入 WMI。新请求即使数值不变也会执行，避免唤醒后的恢复请求被永久去重。
 
 EC 已接管时，亮度读写都跳过 AMD 的原处理函数。探测未通过时继续使用 AMD。固件调用返回错误后停止写入，后续请求返回错误，不在后台反复重试，也不静默改走 AMD 背光。
@@ -34,7 +38,7 @@ EC 已接管时，亮度读写都跳过 AMD 的原处理函数。探测未通过
 
 ## 验证与边界
 
-`python3 tools/test_ec_backlight_service.py` 对完整生产服务和显卡回调执行宿主测试，启用 AddressSanitizer 与 UndefinedBehaviorSanitizer。加 `--thread-sanitizer` 验证并发提交与读取。测试覆盖自动选择、指定 AMD、接口或量程无效时的回退、PWM／AUX／EC 换算、接管前的按键请求、高亮档位、显示未就绪不访问 ACPI、工作循环隔离、最新请求合并、读写绕过 AMD、错误停止、多个设备的归属和资源释放。
+`python3 tools/test_ec_backlight_service.py` 对完整生产服务和显卡回调执行宿主测试，启用 AddressSanitizer 与 UndefinedBehaviorSanitizer。加 `--thread-sanitizer` 验证并发提交与读取。测试覆盖自动选择、指定 AMD、接口或量程无效时的回退、PWM／AUX／EC 换算、启动亮度恢复、无保存值时不主动调光、接管前的按键请求、高亮档位、显示未就绪不访问 ACPI、工作循环隔离、最新请求合并、读写绕过 AMD、错误停止、多个设备的归属和资源释放。
 
 `python3 tools/test_ec_backlight_binary.py path/to/NootedRed.kext` 检查最终产物中的 IOKit 类元数据及 ACPI 直接依赖。两类测试已接入 CI，二进制检查覆盖 Debug、Research Release 和 Release。
 

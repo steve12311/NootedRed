@@ -21,6 +21,7 @@ class Backlight
 
     ObjectField<DPCDSinkExtCaps> dcLinkCapsField;
     UInt64                       brightness{0};
+    UInt32                       bootBacklightLvl{0};
     // TODO: Obtain the actual max brightness for the screen
     UInt32                        maxBacklightMillinits{1000 * 512};
     IONotifier*                   dispNotif{nullptr};
@@ -31,6 +32,7 @@ class Backlight
     t_DcLinkSetBacklightLevelNits orgDcLinkSetBacklightLevelNits{0};
     mach_vm_address_t             orgSetAttributeForConnection{0};
     mach_vm_address_t             orgGetAttributeForConnection{0};
+    mach_vm_address_t             orgGetAttribute{0};
     mach_vm_address_t             orgApplePanelSetDisplay{0};
     mach_vm_address_t             orgApplePanelASetDisplay{0};
     mach_vm_address_t             orgIsMCCSEnabledBuiltInPanel{0};
@@ -49,7 +51,8 @@ public:
     void processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size);
 
 private:
-    static bool   setDisplayReady(UInt32 level, UInt32 maximum);
+    static UInt32 savedLevel();
+    static bool   setDisplayReady(UInt32 level, UInt32 maximum, bool restore);
     static bool   OnAppleBacklightDisplayLoad(void* target, void* refCon, IOService* newService, IONotifier* notifier);
 
     static void*    wrapLinkCreate(void* data);
@@ -57,6 +60,7 @@ private:
                                                   uintptr_t value);
     static IOReturn wrapGetAttributeForConnection(IOService* framebuffer, IOIndex connectIndex, IOSelect attribute,
                                                   uintptr_t* value);
+    static IOReturn wrapGetAttribute(IOService* framebuffer, IOSelect attribute, uintptr_t* value);
     static size_t   returnZero();
     static bool     wrapApplePanelSetDisplay(IOService* self, IODisplay* display);
     static bool     wrapApplePanelASetDisplay(IOService* self, IODisplay* display);

@@ -8,6 +8,7 @@
 #include <thread>
 #include <vector>
 using UInt8                    = uint8_t;
+using UInt16                   = uint16_t;
 using UInt32                   = uint32_t;
 using UInt64                   = uint64_t;
 using SInt32                   = int32_t;
@@ -170,6 +171,17 @@ struct IOService : OSObject
     }
 };
 struct IODisplay : IOService {};
+constexpr int gIODTPlane = 1;
+struct IORegistryEntry : IOService
+{
+    static inline IORegistryEntry* options = nullptr;
+    static IORegistryEntry* fromPath(const char* path, int plane)
+    {
+        assert(!strcmp(path, "/options") && plane == gIODTPlane);
+        if (options) { options->retain(); }
+        return options;
+    }
+};
 struct IONotifier;
 template<typename T, size_t N>
 struct ThreadLocal
@@ -365,6 +377,13 @@ bool originalSetDisplay(IOService* panel, IODisplay* display)
     return installed;
 }
 bool originalMCCS(IOService*, UInt32 product) { return (product & 0xFFFFF000U) == 0xB000; }
+uintptr_t nativeBootLevel = 0;
+int nativeBootStatus = kIOReturnUnsupported;
+int originalGetAttribute(IOService*, IOSelect, uintptr_t* value)
+{
+    if (value && nativeBootStatus == 0) { *value = nativeBootLevel; }
+    return nativeBootStatus;
+}
 bool originalPanelASetDisplay(IOService*, IODisplay*);
 class Backlight
 {
@@ -372,9 +391,12 @@ public:
     UInt64                 brightness = 0;
     UInt32                 maxBacklightMillinits = 512000;
     static bool enabled();
+    static UInt32 savedLevel();
     static UInt64 currentRequest();
     static UInt32 scale(UInt32, UInt32, UInt32);
-    static bool setDisplayReady(UInt32, UInt32);
+    static bool setDisplayReady(UInt32, UInt32, bool);
+    UInt32                 bootBacklightLvl = 0;
+    decltype(&originalGetAttribute) orgGetAttribute = originalGetAttribute;
     bool                   supportsAUX                    = false;
     void*                  embeddedPanelLink              = this;
     decltype(&originalSet) orgSetAttributeForConnection   = originalSet;
@@ -391,6 +413,7 @@ public:
     }
     static IOReturn wrapSetAttributeForConnection(IOService*, IOIndex, IOSelect, uintptr_t);
     static IOReturn wrapGetAttributeForConnection(IOService*, IOIndex, IOSelect, uintptr_t*);
+    static IOReturn wrapGetAttribute(IOService*, IOSelect, uintptr_t*);
     static bool wrapApplePanelSetDisplay(IOService*, IODisplay*);
     static bool OnAppleBacklightDisplayLoad(void*, void*, IOService*, IONotifier*);
     static bool wrapApplePanelASetDisplay(IOService*, IODisplay*);
@@ -412,6 +435,20 @@ bool originalPanelASetDisplay(IOService* panel, IODisplay* display)
     if (!product || Backlight::wrapIsMCCSEnabledBuiltInPanel(panel, product->unsigned32BitValue())) { return false; }
     if (!Backlight::wrapApplePanelSetDisplay(panel, display)) { return false; }
     uintptr_t initial = 24182;
+    if (Backlight::singleton().bootBacklightLvl) {
+        auto fb = display->getProvider()->getProvider();
+        assert(Backlight::wrapGetAttribute(fb, 'bksv', &initial) == 0 && initial == 17497);
+        IOService external;
+        uintptr_t boot = 0;
+        assert(Backlight::wrapGetAttribute(&external, 'bksv', &boot) == kIOReturnUnsupported);
+        assert(Backlight::wrapGetAttribute(fb, 'bklt', &boot) == kIOReturnUnsupported);
+        nativeBootStatus = 0;
+        assert(Backlight::wrapGetAttribute(fb, 'bksv', &boot) == 0 && boot == initial);
+        nativeBootLevel = 33553;
+        assert(Backlight::wrapGetAttribute(fb, 'bksv', &boot) == 0 && boot == 33553);
+        nativeBootLevel = 0;
+        nativeBootStatus = kIOReturnUnsupported;
+    }
     auto params = new OSDictionary;
     auto linear = new OSDictionary;
     auto maximum = new OSNumber(65403, 32);
@@ -563,7 +600,7 @@ void testPanelSelection()
     assert(live == before);
 }
 
-void testMCCSPanel()
+void testMCCSPanel(bool earlyKey, bool restore)
 {
     IOACPIPlatformDevice pnlf, wmi;
     IOService panel, framebuffer, connection;
@@ -616,6 +653,33 @@ void testMCCSPanel()
     activePanel.erase();
 
     bootArgs = {{"NRedECFix", 1}};
+    IORegistryEntry options;
+    if (restore) {
+        assert(Backlight::savedLevel() == 0);
+        IORegistryEntry::options = &options;
+        assert(Backlight::savedLevel() == 0);
+        for (UInt32 raw : {0U, 17497U}) {
+            for (unsigned length : {1U, 4U, 2U}) {
+                auto data = OSData::withBytes(&raw, length);
+                assert(options.setProperty("backlight-level", data));
+                data->release();
+                assert(Backlight::savedLevel() == (length == 2 ? raw : 0));
+            }
+        }
+        bootArgs = {{"AMDBacklight", 0}};
+        assert(Backlight::savedLevel() == 0);
+        bootArgs = {{"NRedECFix", 0}};
+        assert(Backlight::savedLevel() == 17497);
+        bootArgs.clear();
+        Backlight::singleton().bootBacklightLvl = Backlight::savedLevel();
+        assert(options.refs == 1);
+        IORegistryEntry::options = nullptr;
+        uintptr_t boot = 0;
+        assert(Backlight::wrapGetAttribute(&framebuffer, 'bksv', &boot) == kIOReturnUnsupported);
+        product = new OSNumber(0x5895, 32);
+        assert(display.setProperty("DisplayProductID", product));
+        product->release();
+    }
     NRedECBacklight service;
     SInt32 score = 0;
     assert(service.probe(&wmi, &score) && service.start(&wmi));
@@ -624,16 +688,40 @@ void testMCCSPanel()
     assert(service.strings["State"] == "waiting" && !wmi.wdgCalls);
     assert(Backlight::wrapApplePanelASetDisplay(&panel, &display));
     assert(Backlight::wrapIsMCCSEnabledBuiltInPanel(&panel, 0xB69B));
-    assert(display.getProperty("DisplayProductID") == product && product->value == 0xB69B);
+    assert(display.getProperty("DisplayProductID") == product && product->value == (restore ? 0x5895 : 0xB69B));
     auto selected = OSDynamicCast(OSDictionary, panel.getProperty("ApplePanel"));
-    assert(selected && selected->getObject("F19Tb69b"));
+    assert(selected && selected->getObject(restore ? "F19T5895" : "F19Tb69b"));
     framebuffer.className = "IOFramebuffer";
     assert(!Backlight::OnAppleBacklightDisplayLoad(nullptr, nullptr, &display, nullptr));
     timer->fire();
     assert(!wmi.wdgCalls);
     framebuffer.className = "AMDRadeonX6000_AmdRadeonFramebuffer";
     assert(Backlight::OnAppleBacklightDisplayLoad(nullptr, nullptr, &display, nullptr));
+    if (earlyKey) {
+        assert(Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, 33553) == 0);
+        assert(!wmi.writes && nativeSets == 1);
+        assert(Backlight::OnAppleBacklightDisplayLoad(nullptr, nullptr, &display, nullptr));
+        timer->fire();
+        assert(wmi.writes == 1 && wmi.lastLevel == 410 && static_cast<UInt32>(Backlight::currentRequest()) == 33553);
+        service.stop(&wmi);
+        return;
+    }
     timer->fire();
+    if (restore) {
+        assert(service.strings["State"] == "ready" && !wmi.sourceWrites);
+        assert(wmi.writes == 1 && wmi.lastLevel == 214 && static_cast<UInt32>(Backlight::currentRequest()) == 17497);
+        timer->fire();
+        assert(wmi.writes == 1);
+        const UInt32 steps[][2] = {{65403, 800}, {46791, 572}, {33553, 410}, {24182, 295},
+                                   {33553, 410}, {46791, 572}, {65403, 800}};
+        for (const auto& [level, ec] : steps) {
+            assert(Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, level) == 0);
+            timer->fire();
+            assert(wmi.lastLevel == ec && static_cast<UInt32>(Backlight::currentRequest()) == level);
+        }
+        service.stop(&wmi);
+        return;
+    }
     assert(service.strings["State"] == "ready" && !wmi.writes && !wmi.sourceWrites);
     assert(static_cast<UInt32>(Backlight::currentRequest()) == 24182 && (Backlight::currentRequest() >> 32) == 65403);
     assert(Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, 65403) == 0);
@@ -663,14 +751,11 @@ void testAutomatic(const std::string& mode)
         assert(!wmi.wdgCalls);
     }
     auto& backlight = Backlight::singleton();
-    assert(!Backlight::setDisplayReady(1, 0));
-    assert(!Backlight::setDisplayReady(65404, 65403));
-    assert(Backlight::setDisplayReady(24328, 65403));
+    assert(!Backlight::setDisplayReady(1, 0, true));
+    assert(!Backlight::setDisplayReady(65404, 65403, true));
+    assert(Backlight::setDisplayReady(24328, 65403, true));
     if (timer) { timer->fire(); }
     assert((NRedECBacklight::status() == kIOReturnSuccess) == ec && !wmi.sourceWrites);
-    assert(!wmi.writes);
-    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 24328) == 0);
-    if (ec) { timer->fire(); }
     assert(wmi.writes == unsigned(ec) && (!ec || wmi.lastLevel == 297));
     if (timer && !ec) { assert(!timer->armed && service.strings["State"] == "unavailable"); }
     if (!wmi.goodGuid || manual) { assert(!wmi.readCalls); }
@@ -694,7 +779,7 @@ void testAutomatic(const std::string& mode)
     assert(Backlight::wrapGetAttributeForConnection(nullptr, 0, 1, &current) == 0 && current == 65403);
     if (ec) { timer->fire(); }
     if (ec) { assert(!nativeSets && !nativeGets && !pwmSets && !auxSets && wmi.writes == 21); }
-    else { assert(!wmi.writes && nativeSets == 21 && pwmSets == 11 && auxSets == 10); }
+    else { assert(!wmi.writes && nativeSets == 20 && pwmSets == 10 && auxSets == 10); }
     if (timer) { service.stop(&wmi); }
 }
 
@@ -702,7 +787,9 @@ int main(int argc, char** argv)
 {
     if (argc == 2) {
         const std::string mode = argv[1];
-        if (mode == "--mccs-panel") { testMCCSPanel(); }
+        if (mode == "--restore" || mode == "--early-key" || mode == "--mccs-panel") {
+            testMCCSPanel(mode == "--early-key", mode != "--mccs-panel");
+        }
         else {
             testAutomatic(mode);
         }
@@ -740,7 +827,7 @@ int main(int argc, char** argv)
     assert(device.wdgCalls == 0 && device.readCalls == 0 && device.writes == 0);
     timer->fire();
     assert(device.wdgCalls == 0 && device.readCalls == 0 && device.writes == 0);
-    assert(Backlight::setDisplayReady(500, 1000));
+    assert(Backlight::setDisplayReady(500, 1000, false));
     timer->fire();
     assert((NRedECBacklight::status() == kIOReturnSuccess) && service.strings["State"] == "ready");
     assert(device.readCalls == 2 && device.writes == 0 && device.sourceWrites == 0);
@@ -784,7 +871,7 @@ int main(int argc, char** argv)
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1) == 0);
     timer->fire();
     assert(device.lastLevel == 1);
-    assert(!Backlight::setDisplayReady(0, 0));
+    assert(!Backlight::setDisplayReady(0, 0, false));
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1001) == kIOReturnBadArgument);
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1ULL << 32) == kIOReturnBadArgument);
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 2, 900) == -17 && nativeSets == 1);
@@ -841,7 +928,7 @@ int main(int argc, char** argv)
     }
     {
         Backlight::singleton().brightness = 0;
-        assert(Backlight::setDisplayReady(1, UINT32_MAX));
+        assert(Backlight::setDisplayReady(1, UINT32_MAX, false));
         IOACPIPlatformDevice wide;
         wide.maximum      = UINT32_MAX;
         wide.bufferOutput = true;

@@ -12,6 +12,7 @@
 #include <Headers/kern_iokit.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <Headers/kern_util.hpp>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IONotifier.h>
 #include <IOKit/IOReturn.h>
 #include <IOKit/IOService.h>
@@ -90,6 +91,22 @@ bool Backlight::enabled()
     return bkltArg && !checkKernelArgument("-NRedOff");
 }
 
+UInt32 Backlight::savedLevel()
+{
+    if (!enabled()) { return 0; }
+    auto options = IORegistryEntry::fromPath("/options", gIODTPlane);
+    if (options == nullptr) { return 0; }
+    auto property = options->copyProperty("backlight-level");
+    options->release();
+    const auto data  = OSDynamicCast(OSData, property);
+    UInt16     level = 0;
+    if (data != nullptr && data->getLength() == sizeof(level)) {
+        memcpy(&level, data->getBytesNoCopy(), sizeof(level));
+    }
+    OSSafeReleaseNULL(property);
+    return level;
+}
+
 void Backlight::init()
 {
     if (!enabled()) { return; }
@@ -140,6 +157,13 @@ void Backlight::processKext(KernelPatcher& patcher, const size_t id, const mach_
         };
         PANIC_COND(!PenguinWizardry::PatternRouteRequest::routeAll(patcher, id, requests, slide, size), "Backlight",
                    "Failed to route backlight symbols");
+        this->bootBacklightLvl = savedLevel();
+        if (this->bootBacklightLvl != 0) {
+            PenguinWizardry::PatternRouteRequest boot{"__ZN35AMDRadeonX6000_AmdRadeonFramebuffer12getAttributeEjPm",
+                                                       wrapGetAttribute, this->orgGetAttribute};
+            SYSLOG_COND(!boot.route(patcher, id, slide, size), "Backlight", "Failed to route boot brightness query");
+            patcher.clearError();
+        }
     }
     else if (kextAppleBacklight.loadIndex == id) {
         PenguinWizardry::PatternRouteRequest request{"__ZN15AppleIntelPanel10setDisplayEP9IODisplay",
@@ -189,7 +213,7 @@ UInt32 Backlight::scale(const UInt32 level, const UInt32 maximum, const UInt32 t
     return result == 0 ? 1 : result;
 }
 
-bool Backlight::setDisplayReady(const UInt32 level, const UInt32 maximum)
+bool Backlight::setDisplayReady(const UInt32 level, const UInt32 maximum, const bool restore)
 {
     if (maximum == 0 || level > maximum) { return false; }
     const auto initial  = (static_cast<UInt64>(maximum) << 32) | level;
@@ -198,6 +222,7 @@ bool Backlight::setDisplayReady(const UInt32 level, const UInt32 maximum)
         if (__atomic_compare_exchange_n(&singleton().brightness, &previous, initial, false, __ATOMIC_ACQ_REL,
                                         __ATOMIC_ACQUIRE))
         {
+            if (restore && level != 0) { NRedECBacklight::requestUpdate(); }
             break;
         }
     }
@@ -230,7 +255,8 @@ bool Backlight::OnAppleBacklightDisplayLoad(void* const, void* const, IOService*
     const auto current = OSDynamicCast(OSNumber, linearBrightness->getObject("value"));
     if (current != nullptr && current->unsigned64BitValue() > UINT32_MAX) { return false; }
     const auto level = current != nullptr ? current->unsigned32BitValue() : static_cast<UInt32>(currentRequest());
-    return setDisplayReady(level, maxBrightness->unsigned32BitValue());
+    return setDisplayReady(level, maxBrightness->unsigned32BitValue(),
+                           current != nullptr && level == singleton().bootBacklightLvl);
 }
 
 IOReturn Backlight::wrapSetAttributeForConnection(IOService* const framebuffer, const IOIndex connectIndex,
@@ -358,13 +384,32 @@ struct PanelBinding
 {
     IOService* panel;
     IODisplay* display;
+    IOService* bootFramebuffer{nullptr};
 };
 
 static ThreadLocal<PanelBinding, 4> activePanel;
 
+IOReturn Backlight::wrapGetAttribute(IOService* framebuffer, IOSelect attribute, uintptr_t* value)
+{
+    const auto status = FunctionCast(wrapGetAttribute, singleton().orgGetAttribute)(framebuffer, attribute, value);
+    // AppleIntelPanelA 在 bksv 缺失或为零时会先把 bklt 设为曲线最大值。
+    if (attribute != 'bksv' || value == nullptr || (status == kIOReturnSuccess && *value != 0)
+        || (currentRequest() >> 32) != 0)
+    {
+        return status;
+    }
+    const auto binding = activePanel.get();
+    if (binding == nullptr || binding->bootFramebuffer != framebuffer) { return status; }
+    *value = singleton().bootBacklightLvl;
+    return kIOReturnSuccess;
+}
+
 bool Backlight::wrapApplePanelASetDisplay(IOService* self, IODisplay* display)
 {
     PanelBinding binding{self, display};
+    if (singleton().bootBacklightLvl != 0 && (currentRequest() >> 32) == 0) {
+        binding.bootFramebuffer = getInternalFramebuffer(display);
+    }
     const auto slot     = activePanel.get();
     const auto previous = slot != nullptr ? *slot : PanelBinding{};
     const auto stored   = activePanel.set(binding);
