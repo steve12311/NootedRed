@@ -29,6 +29,19 @@ def main():
     source = source.replace('SERVICE_SOURCE', without_includes((ROOT / 'NootedRed/ECBacklight.cpp').read_text()))
     source = source.replace('SET_CALLBACK', extract(backlight, 'IOReturn Backlight::wrapSetAttributeForConnection('))
     source = source.replace('GET_CALLBACK', extract(backlight, 'IOReturn Backlight::wrapGetAttributeForConnection('))
+    panel_data = extract(backlight, 'struct ApplePanelData') + ';\n'
+    panel_data += extract(backlight, 'static ApplePanelData appleBacklightData') + ';'
+    source = source.replace('PANEL_DATA', panel_data)
+    panel_callback = extract(backlight, 'static OSCollection* copyApplePanelsWithCurve(') + '\n'
+    panel_callback += extract(backlight, 'bool Backlight::wrapApplePanelSetDisplay(')
+    source = source.replace('PANEL_CALLBACK', panel_callback)
+    patcher = ROOT / 'NootedRed/PenguinWizardry/PatcherPlus'
+    route_request = extract(patcher.with_suffix('.hpp').read_text(), 'struct PatternRouteRequest')
+    route = extract(patcher.with_suffix('.cpp').read_text(), 'bool PenguinWizardry::PatternRouteRequest::route(')
+    source = source.replace('ROUTE_REQUEST', 'namespace PenguinWizardry { ' + route_request + '; }\n' + route)
+    route_patterns = '\n'.join(extract(backlight, 'static const UInt8 ' + name) + ';' for name in
+                               ('kApplePanelSetDisplayPattern', 'kApplePanelSetDisplayMask'))
+    source = source.replace('ROUTE_PATTERNS', route_patterns)
     with tempfile.TemporaryDirectory(prefix='nred-ec-service-') as work:
         cpp, exe = Path(work) / 'test.cpp', Path(work) / 'test'
         cpp.write_text(source)

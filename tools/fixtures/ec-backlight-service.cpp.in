@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -28,9 +29,21 @@ constexpr int kIOReturnNoDevice = -4, kIOReturnInternalError = -5, kIOReturnDevi
 public:                              \
     t() = default;
 #define OSDefineMetaClassAndStructors(t, b)
-#define SYSLOG(...)        ((void)0)
+#define SYSLOG(module, ...) captureLog(__VA_ARGS__)
+#define DBGLOG(...)        ((void)0)
 #define EXPORT             __attribute__((visibility("default")))
 #define FunctionCast(f, p) (p)
+static std::vector<std::string> firstPanelLogs;
+static void captureLog(const char* format, ...)
+{
+    if (!strstr(format, "AppleIntelPanel::setDisplay first call")) { return; }
+    char line[256];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    firstPanelLogs.emplace_back(line);
+}
 unsigned                   live     = 0;
 bool                       inEcLoop = false, failLoop = false, failTimer = false, failAdd = false, failSchedule = false;
 std::map<std::string, int> bootArgs;
@@ -86,6 +99,43 @@ struct OSData : OSObject
         return start <= bytes.size() && count <= bytes.size() - start ? bytes.data() + start : nullptr;
     }
 };
+struct OSDictionary : OSObject
+{
+    std::map<std::string, OSObject*> entries;
+    bool failCopy = false;
+    ~OSDictionary() override
+    {
+        for (const auto& entry : entries) { entry.second->release(); }
+    }
+    OSObject* getObject(const char* key) const
+    {
+        auto entry = entries.find(key);
+        return entry == entries.end() ? nullptr : entry->second;
+    }
+    bool setObject(const char* key, OSObject* object)
+    {
+        object->retain();
+        auto& entry = entries[key];
+        if (entry) { entry->release(); }
+        entry = object;
+        return true;
+    }
+    OSDictionary* copyCollection() const
+    {
+        if (failCopy) { return nullptr; }
+        auto copy = new OSDictionary;
+        for (const auto& entry : entries) { copy->setObject(entry.first.c_str(), entry.second); }
+        return copy;
+    }
+    void removeObject(const char* key)
+    {
+        auto entry = entries.find(key);
+        if (entry == entries.end()) { return; }
+        entry->second->release();
+        entries.erase(entry);
+    }
+};
+using OSCollection = OSDictionary;
 struct IOWorkLoop;
 struct IOService : OSObject
 {
@@ -98,7 +148,26 @@ struct IOService : OSObject
     virtual IOWorkLoop*                getWorkLoop() const { return nullptr; }
     void                               setProperty(const char* key, const char* value) { strings[key] = value; }
     void                               setProperty(const char* key, UInt64 value, unsigned) { numbers[key] = value; }
+    OSDictionary* properties = nullptr;
+    IOService* provider = nullptr;
+    bool failProperty = false;
+    ~IOService() override { OSSafeReleaseNULL(properties); }
+    IOService* getProvider() const { return provider; }
+    OSObject* getProperty(const char* key) const { return properties ? properties->getObject(key) : nullptr; }
+    OSObject* copyProperty(const char* key) const
+    {
+        auto value = getProperty(key);
+        if (value) { value->retain(); }
+        return value;
+    }
+    bool setProperty(const char* key, OSObject* value)
+    {
+        if (failProperty) { return false; }
+        if (!properties) { properties = new OSDictionary; }
+        return properties->setObject(key, value);
+    }
 };
+struct IODisplay : IOService {};
 struct IOTimerEventSource : OSObject
 {
     using Action = void        (*)(OSObject*, IOTimerEventSource*);
@@ -151,6 +220,13 @@ struct IOWorkLoop : OSObject
 };
 struct IOACPIPlatformDevice : IOService
 {
+    UInt32 uid = 19;
+    IOReturn evaluateInteger(const char* name, UInt32* value)
+    {
+        assert(!strcmp(name, "_UID"));
+        *value = uid;
+        return kIOReturnSuccess;
+    }
     UInt32   source = 2, maximum = 800, lastLevel = 264, setStatus = 0;
     unsigned wdgCalls = 0, readCalls = 0, writes = 0, sourceWrites = 0;
     bool     goodGuid = true, bufferOutput = false, shortOutput = false, emptyOutput = false, methodError = false;
@@ -239,6 +315,25 @@ bool aux(void*, bool, unsigned, unsigned)
     ++auxSets;
     return true;
 }
+bool originalSetDisplay(IOService* panel, IODisplay* display)
+{
+    auto product = OSDynamicCast(OSNumber, display->getProperty("DisplayProductID"));
+    auto panels  = OSDynamicCast(OSDictionary, panel->getProperty("ApplePanels"));
+    auto acpi    = OSDynamicCast(IOACPIPlatformDevice, panel->getProvider());
+    auto choices = panels ? panels : OSDynamicCast(OSDictionary, panel->getProperty("ApplePanel"));
+    if (!product || !choices || !acpi) { return false; }
+    char key[24];
+    snprintf(key, sizeof(key), "F%uT%04x", acpi->uid, product->unsigned32BitValue());
+    auto curve = OSDynamicCast(OSData, choices->getObject(key));
+    if (!curve) { return false; }
+    if (!panels) { return true; }
+    panel->properties->removeObject("ApplePanels");
+    auto selected = new OSDictionary;
+    selected->setObject(key, curve);
+    const auto installed = panel->setProperty("ApplePanel", selected);
+    selected->release();
+    return installed;
+}
 class Backlight
 {
 public:
@@ -249,6 +344,7 @@ public:
     decltype(&originalGet) orgGetAttributeForConnection   = originalGet;
     decltype(&pwm)         orgDcLinkSetBacklightLevel     = pwm;
     decltype(&aux)         orgDcLinkSetBacklightLevelNits = aux;
+    decltype(&originalSetDisplay) orgApplePanelSetDisplay = originalSetDisplay;
     static Backlight&      singleton()
     {
         static Backlight b;
@@ -256,12 +352,153 @@ public:
     }
     static IOReturn wrapSetAttributeForConnection(IOService*, IOIndex, IOSelect, uintptr_t);
     static IOReturn wrapGetAttributeForConnection(IOService*, IOIndex, IOSelect, uintptr_t*);
+    static bool wrapApplePanelSetDisplay(IOService*, IODisplay*);
 };
 SET_CALLBACK
 GET_CALLBACK
+PANEL_DATA
+PANEL_CALLBACK
+
+using mach_vm_address_t = uintptr_t;
+static const char* safeString(const char* value) { return value == nullptr ? "" : value; }
+struct KernelPatcher
+{
+    struct RouteRequest
+    {
+        const char*       symbol;
+        mach_vm_address_t from = 0;
+
+        template<typename T, typename... O>
+        RouteRequest(const char* name, T, O&...) : symbol{name} { }
+    };
+
+    mach_vm_address_t resolved = 0, routed = 0;
+
+    void clearError() {}
+    int getError() const { return resolved == 0 ? 2 : 0; }
+    mach_vm_address_t solveSymbol(size_t, const char*) const { return resolved; }
+    mach_vm_address_t solveSymbol(size_t, const char*, mach_vm_address_t, size_t, bool) const { return resolved; }
+    bool routeMultiple(size_t, const RouteRequest* request, size_t count, mach_vm_address_t, size_t)
+    {
+        assert(count == 1 && request->symbol == nullptr && request->from != 0);
+        routed = request->from;
+        return true;
+    }
+    static bool findPattern(const void* pattern, const void* mask, size_t length, const void* image, size_t size,
+                            size_t* offset)
+    {
+        const auto* bytes = static_cast<const UInt8*>(image);
+        const auto* expected = static_cast<const UInt8*>(pattern);
+        const auto* flags = static_cast<const UInt8*>(mask);
+        for (size_t i = *offset; length <= size && i <= size - length; ++i) {
+            size_t j = 0;
+            while (j < length && (bytes[i + j] & flags[j]) == expected[j]) { ++j; }
+            if (j == length) {
+                *offset = i;
+                return true;
+            }
+        }
+        return false;
+    }
+};
+ROUTE_REQUEST
+ROUTE_PATTERNS
+
+void testPanelRoute()
+{
+    constexpr size_t length = sizeof(kApplePanelSetDisplayPattern);
+    UInt8 image[2 * length + 1]{};
+    const auto start = reinterpret_cast<mach_vm_address_t>(image);
+    KernelPatcher patcher;
+    bool resolvedByPattern = false;
+    const auto route = [&](size_t size, bool requireUnique) {
+        mach_vm_address_t original = 0;
+        PenguinWizardry::PatternRouteRequest request{"__ZN15AppleIntelPanel10setDisplayEP9IODisplay",
+                                                     Backlight::wrapApplePanelSetDisplay, original,
+                                                     kApplePanelSetDisplayPattern, kApplePanelSetDisplayMask};
+        patcher.routed = 0;
+        const auto routed = request.route(patcher, 1, start, size, requireUnique);
+        resolvedByPattern = request.resolvedByPattern;
+        return routed;
+    };
+
+    assert(!route(sizeof(image), true) && patcher.routed == 0);
+    memcpy(image + 1, kApplePanelSetDisplayPattern, length);
+    image[1 + 26] = 0xCE;
+    assert(route(length + 1, true) && patcher.routed == start + 1 && resolvedByPattern);
+    image[1 + 19] = 0xF7;
+    image[1 + 26] = 0x50;
+    assert(route(length + 1, true) && patcher.routed == start + 1);
+
+    memcpy(image + 1 + length, kApplePanelSetDisplayPattern, length);
+    assert(!route(sizeof(image), true) && patcher.routed == 0 && !resolvedByPattern);
+    assert(route(sizeof(image), false) && patcher.routed == start + 1);
+    patcher.resolved = start + 1 + length;
+    assert(route(sizeof(image), true) && patcher.routed == patcher.resolved && !resolvedByPattern);
+}
+
+void testPanelSelection()
+{
+    const unsigned before = live;
+    {
+        IOACPIPlatformDevice provider;
+        IODisplay display;
+        auto product = new OSNumber(0x5895, 32);
+        assert(display.setProperty("DisplayProductID", product));
+        product->release();
+        auto stock = new OSDictionary;
+        const UInt8 nativeCurve[] = {0, 1, 0, 2};
+        auto data = OSData::withBytes(nativeCurve, sizeof(nativeCurve));
+        assert(stock->setObject("Default", data));
+        data->release();
+
+        IOService first;
+        first.provider = &provider;
+        assert(!Backlight::wrapApplePanelSetDisplay(&first, &display));
+        assert(firstPanelLogs.size() == 1 && firstPanelLogs.front().find("PNLF _UID=19 uidStatus=0x0") != std::string::npos);
+        assert(firstPanelLogs.front().find("panelDictionaryPresent=0") != std::string::npos);
+        assert(first.setProperty("ApplePanels", stock));
+        stock->failCopy = true;
+        assert(!Backlight::wrapApplePanelSetDisplay(&first, &display));
+        stock->failCopy = false;
+        first.failProperty = true;
+        assert(!Backlight::wrapApplePanelSetDisplay(&first, &display));
+        first.failProperty = false;
+        assert(Backlight::wrapApplePanelSetDisplay(&first, &display));
+        auto active = OSDynamicCast(OSDictionary, first.getProperty("ApplePanel"));
+        auto selected = OSDynamicCast(OSData, active->getObject("F19T5895"));
+        assert(selected && selected->bytes.size() == 36 && selected->bytes.back() == 0x7B);
+        assert(!stock->getObject("F19T5895"));
+
+        auto laterProduct = new OSNumber(0x58A1, 32);
+        assert(display.setProperty("DisplayProductID", laterProduct));
+        laterProduct->release();
+        assert(Backlight::wrapApplePanelSetDisplay(&first, &display));
+        active = OSDynamicCast(OSDictionary, first.getProperty("ApplePanel"));
+        assert(active && active->getObject("F19T58a1"));
+
+        IOService second;
+        second.provider = &provider;
+        assert(second.setProperty("ApplePanels", stock));
+        assert(Backlight::wrapApplePanelSetDisplay(&second, &display));
+
+        IOService withNativeCurve;
+        withNativeCurve.provider = &provider;
+        assert(stock->setObject("F19T58a1", stock->getObject("Default")));
+        assert(withNativeCurve.setProperty("ApplePanels", stock));
+        assert(Backlight::wrapApplePanelSetDisplay(&withNativeCurve, &display));
+        active = OSDynamicCast(OSDictionary, withNativeCurve.getProperty("ApplePanel"));
+        assert(active && active->getObject("F19T58a1") == stock->getObject("Default"));
+        stock->release();
+    }
+    assert(firstPanelLogs.size() == 1);
+    assert(live == before);
+}
 
 int main()
 {
+    testPanelRoute();
+    testPanelSelection();
     IOACPIPlatformDevice device;
     SInt32               score = 0;
     assert(!NRedECBacklight::hasBackend());

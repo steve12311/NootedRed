@@ -15,6 +15,8 @@
 #include <IOKit/IONotifier.h>
 #include <IOKit/IOReturn.h>
 #include <IOKit/IOService.h>
+#include <IOKit/acpi/IOACPIPlatformDevice.h>
+#include <IOKit/graphics/IODisplay.h>
 #include <IOKit/graphics/IOFramebuffer.h>
 #include <IOKit/graphics/IOGraphicsTypes.h>
 #include <Kexts.hpp>
@@ -48,6 +50,18 @@ static const UInt8 kDcLinkSetBacklightLevelNitsPattern[]     = {0x55, 0x48, 0x89
                                                                 0x75, 0x00, 0x48, 0x85, 0xFF, 0x74, 0x00};
 static const UInt8 kDcLinkSetBacklightLevelNitsPatternMask[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
                                                                 0xFF, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+
+// Sonoma 使用 r12 保存 display，Sequoia 和 Tahoe 使用 r15。掩码也忽略栈保护值的 RIP 相对位移。
+static const UInt8 kApplePanelSetDisplayPattern[] = {
+    0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83,
+    0xEC, 0x78, 0x49, 0x89, 0xF4, 0x48, 0x89, 0xFB, 0x48, 0x8B, 0x05, 0x00, 0x00, 0x00, 0x00,
+    0x48, 0x8B, 0x00, 0x48, 0x89, 0x45, 0xD0,
+};
+static const UInt8 kApplePanelSetDisplayMask[] = {
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFC, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+};
 
 static constexpr UInt32 kIOAppleBacklightAttribute = 'bklt';
 
@@ -122,13 +136,15 @@ void Backlight::processKext(KernelPatcher& patcher, const size_t id, const mach_
                    "Failed to route backlight symbols");
     }
     else if (kextAppleBacklight.loadIndex == id) {
-        KernelPatcher::RouteRequest request{"__ZN15AppleIntelPanel10setDisplayEP9IODisplay", wrapApplePanelSetDisplay,
-                                            orgApplePanelSetDisplay};
-        if (patcher.routeMultiple(kextAppleBacklight.loadIndex, &request, 1, slide, size)) {
-            static const UInt8                       find[]    = "F%uT%04x";
-            static const UInt8                       replace[] = "F%uTxxxx";
-            const PenguinWizardry::MaskedLookupPatch patch{&kextAppleBacklight, find, replace, 1};
-            SYSLOG_COND(!patch.apply(patcher, slide, size), "Backlight", "Failed to apply backlight patch");
+        PenguinWizardry::PatternRouteRequest request{"__ZN15AppleIntelPanel10setDisplayEP9IODisplay",
+                                                     wrapApplePanelSetDisplay, this->orgApplePanelSetDisplay,
+                                                     kApplePanelSetDisplayPattern, kApplePanelSetDisplayMask};
+        if (request.route(patcher, id, slide, size, true)) {
+            SYSLOG("Backlight", "Installed AppleIntelPanel::setDisplay route via %s",
+                   request.resolvedByPattern ? "masked pattern" : "symbol");
+        }
+        else {
+            SYSLOG("Backlight", "Failed to route AppleIntelPanel::setDisplay");
         }
         patcher.clearError();
     }
@@ -258,66 +274,91 @@ void* Backlight::wrapLinkCreate(void* data)
 
 struct ApplePanelData
 {
-    const char* deviceName;
-    UInt8       deviceData[36];
+    UInt32 uid;
+    UInt8  deviceData[36];
 };
 
 static ApplePanelData appleBacklightData[] = {
-    {"F14Txxxx",
+    {14,
      {0x00, 0x11, 0x00, 0x00, 0x00, 0x34, 0x00, 0x52, 0x00, 0x73, 0x00, 0x94, 0x00, 0xBE, 0x00, 0xFA, 0x01, 0x36,
       0x01, 0x72, 0x01, 0xC5, 0x02, 0x2F, 0x02, 0xB9, 0x03, 0x60, 0x04, 0x1A, 0x05, 0x0A, 0x06, 0x0E, 0x07, 0x10}},
-    {"F15Txxxx",
+    {15,
      {0x00, 0x11, 0x00, 0x00, 0x00, 0x36, 0x00, 0x54, 0x00, 0x7D, 0x00, 0xB2, 0x00, 0xF5, 0x01, 0x49, 0x01, 0xB1,
       0x02, 0x2B, 0x02, 0xB8, 0x03, 0x59, 0x04, 0x13, 0x04, 0xEC, 0x05, 0xF3, 0x07, 0x34, 0x08, 0xAF, 0x0A, 0xD9}},
-    {"F16Txxxx",
+    {16,
      {0x00, 0x11, 0x00, 0x00, 0x00, 0x18, 0x00, 0x27, 0x00, 0x3A, 0x00, 0x52, 0x00, 0x71, 0x00, 0x96, 0x00, 0xC4,
       0x00, 0xFC, 0x01, 0x40, 0x01, 0x93, 0x01, 0xF6, 0x02, 0x6E, 0x02, 0xFE, 0x03, 0xAA, 0x04, 0x78, 0x05, 0x6C}},
-    {"F17Txxxx",
+    {17,
      {0x00, 0x11, 0x00, 0x00, 0x00, 0x1F, 0x00, 0x34, 0x00, 0x4F, 0x00, 0x71, 0x00, 0x9B, 0x00, 0xCF, 0x01, 0x0E,
       0x01, 0x5D, 0x01, 0xBB, 0x02, 0x2F, 0x02, 0xB9, 0x03, 0x60, 0x04, 0x29, 0x05, 0x1E, 0x06, 0x44, 0x07, 0xA1}},
-    {"F18Txxxx",
+    {18,
      {0x00, 0x11, 0x00, 0x00, 0x00, 0x53, 0x00, 0x8C, 0x00, 0xD5, 0x01, 0x31, 0x01, 0xA2, 0x02, 0x2E, 0x02, 0xD8,
       0x03, 0xAE, 0x04, 0xAC, 0x05, 0xE5, 0x07, 0x59, 0x09, 0x1C, 0x0B, 0x3B, 0x0D, 0xD0, 0x10, 0xEA, 0x14, 0x99}},
-    {"F19Txxxx",
+    {19,
      {0x00, 0x11, 0x00, 0x00, 0x02, 0x8F, 0x03, 0x53, 0x04, 0x5A, 0x05, 0xA1, 0x07, 0xAE, 0x0A, 0x3D, 0x0E, 0x14,
       0x13, 0x74, 0x1A, 0x5E, 0x24, 0x18, 0x31, 0xA9, 0x44, 0x59, 0x5E, 0x76, 0x83, 0x11, 0xB6, 0xC7, 0xFF, 0x7B}},
-    {"F24Txxxx",
+    {24,
      {0x00, 0x11, 0x00, 0x01, 0x00, 0x34, 0x00, 0x52, 0x00, 0x73, 0x00, 0x94, 0x00, 0xBE, 0x00, 0xFA, 0x01, 0x36,
       0x01, 0x72, 0x01, 0xC5, 0x02, 0x2F, 0x02, 0xB9, 0x03, 0x60, 0x04, 0x1A, 0x05, 0x0A, 0x06, 0x0E, 0x07, 0x10}},
 };
 
 size_t Backlight::returnZero() { return 0; }
 
+static OSCollection* copyApplePanelsWithCurve(IOService* panel, OSDictionary* panels, const UInt32 uid,
+                                              const UInt32 product)
+{
+    for (const auto& entry : appleBacklightData) {
+        if (entry.uid != uid) { continue; }
+
+        char key[24];
+        snprintf(key, sizeof(key), "F%uT%04x", uid, product);
+        if (OSDynamicCast(OSData, panels->getObject(key)) != nullptr) { return nullptr; }
+
+        auto copy = panels->copyCollection();
+        const auto dictionary = OSDynamicCast(OSDictionary, copy);
+        auto curve = OSData::withBytes(entry.deviceData, sizeof(entry.deviceData));
+        const auto installed = dictionary != nullptr && curve != nullptr && dictionary->setObject(key, curve)
+            && panel->setProperty("ApplePanels", dictionary);
+        OSSafeReleaseNULL(curve);
+        if (installed) {
+            DBGLOG("Backlight", "Installed ApplePanels curve %s", key);
+            return copy;
+        }
+        SYSLOG("Backlight", "Failed to install ApplePanels curve %s", key);
+        OSSafeReleaseNULL(copy);
+        break;
+    }
+    return nullptr;
+}
+
 bool Backlight::wrapApplePanelSetDisplay(IOService* self, IODisplay* display)
 {
-    static bool once = false;
-    if (!once) {
-        once        = true;
-        auto panels = OSDynamicCast(OSDictionary, self->getProperty("ApplePanels"));
-        if (panels) {
-            auto rawPanels = panels->copyCollection();
-            panels         = OSDynamicCast(OSDictionary, rawPanels);
-
-            if (panels) {
-                for (auto& entry : appleBacklightData) {
-                    auto pd = OSData::withBytes(entry.deviceData, sizeof(entry.deviceData));
-                    if (pd) {
-                        panels->setObject(entry.deviceName, pd);
-                        // No release required by current AppleBacklight implementation.
-                    }
-                    else {
-                        SYSLOG("Backlight", "setDisplay: Cannot allocate data for %s", entry.deviceName);
-                    }
-                }
-                self->setProperty("ApplePanels", panels);
-            }
-
-            OSSafeReleaseNULL(rawPanels);
-        }
-        else {
-            SYSLOG("Backlight", "setDisplay: Missing ApplePanels property");
-        }
+    static bool loggedFirstCall = false;
+    const auto firstCall = !__atomic_exchange_n(&loggedFirstCall, true, __ATOMIC_RELAXED);
+    auto panels = self->copyProperty("ApplePanels");
+    if (panels == nullptr) { panels = self->copyProperty("ApplePanel"); }
+    auto* const dictionary = OSDynamicCast(OSDictionary, panels);
+    const auto* const product =
+        display == nullptr ? nullptr : OSDynamicCast(OSNumber, display->getProperty("DisplayProductID"));
+    const auto hasPanelData = dictionary != nullptr && product != nullptr;
+    UInt32 uid = 0;
+    IOReturn uidStatus = kIOReturnNoDevice;
+    if (firstCall || hasPanelData) {
+        const auto provider = OSDynamicCast(IOACPIPlatformDevice, self->getProvider());
+        if (provider != nullptr) { uidStatus = provider->evaluateInteger("_UID", &uid); }
     }
-
-    return FunctionCast(wrapApplePanelSetDisplay, singleton().orgApplePanelSetDisplay)(self, display);
+    if (firstCall) {
+        SYSLOG("Backlight", "AppleIntelPanel::setDisplay first call: PNLF _UID=%u uidStatus=0x%x productPresent=%d "
+                           "panelDictionaryPresent=%d",
+               uid, static_cast<unsigned>(uidStatus), product != nullptr, dictionary != nullptr);
+    }
+    auto replacement = hasPanelData && uidStatus == kIOReturnSuccess
+        ? copyApplePanelsWithCurve(self, dictionary, uid, product->unsigned32BitValue())
+        : nullptr;
+    const auto result = FunctionCast(wrapApplePanelSetDisplay, singleton().orgApplePanelSetDisplay)(self, display);
+    // Apple 在把选中的曲线存入 ApplePanel 之前会移除 ApplePanels。
+    OSSafeReleaseNULL(replacement);
+    OSSafeReleaseNULL(panels);
+    DBGLOG("Backlight", "AppleIntelPanel::setDisplay result: %d", result);
+    return result;
 }

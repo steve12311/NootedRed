@@ -89,6 +89,7 @@ namespace PenguinWizardry
     {
         const UInt8 *const pattern{nullptr}, *const mask{nullptr};
         const size_t patternSize{0};
+        bool         resolvedByPattern{false};
 
         template<typename T>
         PatternRouteRequest(const char* s, T t, mach_vm_address_t& o) :
@@ -150,7 +151,8 @@ namespace PenguinWizardry
             patternSize{N}
         { }
 
-        bool route(KernelPatcher& patcher, size_t id, mach_vm_address_t start, size_t size);
+        bool route(KernelPatcher& patcher, size_t id, mach_vm_address_t start, size_t size,
+                   bool requireUniquePattern = false);
 
         static bool routeAll(KernelPatcher& patcher, size_t id, PatternRouteRequest* requests, size_t count,
                              mach_vm_address_t start, size_t size);

@@ -122,7 +122,7 @@ bool PenguinWizardry::JumpPatternSolveRequest::solveAll(KernelPatcher& patcher, 
 }
 
 bool PenguinWizardry::PatternRouteRequest::route(KernelPatcher& patcher, const size_t id, const mach_vm_address_t start,
-                                                 const size_t size)
+                                                 const size_t size, const bool requireUniquePattern)
 {
     if (this->symbol != nullptr) {
         patcher.clearError();
@@ -141,22 +141,29 @@ bool PenguinWizardry::PatternRouteRequest::route(KernelPatcher& patcher, const s
         }
         DBGLOG("Patcher+", "Failed to solve `%s` using symbol: %d. Attempting to use pattern.",
                safeString(this->symbol), static_cast<int>(patcher.getError()));
-        assertf(start != 0, "for symbol `%s`", safeString(this->symbol));
-        assertf(size != 0, "for symbol `%s`", safeString(this->symbol));
-        size_t offset;
-        if (!KernelPatcher::findPattern(this->pattern, this->mask, this->patternSize,
-                                        reinterpret_cast<const void*>(start), size, &offset))
-        {
+        const auto* image = reinterpret_cast<const void*>(start);
+        size_t      offset = 0;
+        if (image == nullptr || !KernelPatcher::findPattern(this->pattern, this->mask, this->patternSize,
+                                                           image, size, &offset)) {
             SYSLOG("Patcher+", "Failed to route `%s` using pattern", safeString(this->symbol));
             return false;
         }
+        if (requireUniquePattern) {
+            size_t next = offset + 1;
+            if (KernelPatcher::findPattern(this->pattern, this->mask, this->patternSize, image, size, &next)) {
+                SYSLOG("Patcher+", "Ambiguous route pattern for `%s`", safeString(this->symbol));
+                return false;
+            }
+        }
         this->from = start + offset;
+        this->resolvedByPattern = true;
         DBGLOG("Patcher+", "Resolved `%s` at 0x%llX", safeString(this->symbol), this->from);
     }
 
     // Workaround as patcher internals will attempt to resolve
     // the symbol without checking if the `from` field is 0.
     this->symbol = nullptr;
+    patcher.clearError();
     return patcher.routeMultiple(id, this, 1, start, size);
 }
 
