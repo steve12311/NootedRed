@@ -15,7 +15,7 @@ using IOIndex                  = unsigned;
 using IOSelect                 = unsigned;
 using IOReturn                 = int;
 constexpr int kIOReturnSuccess = 0, kIOReturnUnsupported = -1, kIOReturnIOError = -2, kIOReturnBadArgument = -3;
-constexpr int kIOReturnNoDevice = -4, kIOReturnInternalError = -5, kIOReturnDeviceError = -6;
+constexpr int kIOReturnNoDevice = -4, kIOReturnDeviceError = -6;
 #define OSDynamicCast(t, o) dynamic_cast<t*>(o)
 #define OSSafeReleaseNULL(p) \
     do {                     \
@@ -307,9 +307,20 @@ struct IOACPIPlatformDevice : IOService
     }
 };
 SERVICE_HEADER
-SERVICE_SOURCE
+
+namespace WIOKit { enum class ComputerModel { ComputerLaptop, ComputerDesktop }; }
+struct BaseDeviceInfo
+{
+    WIOKit::ComputerModel modelType = WIOKit::ComputerModel::ComputerLaptop;
+    static BaseDeviceInfo& get()
+    {
+        static BaseDeviceInfo info;
+        return info;
+    }
+};
 
 constexpr UInt32 kIOAppleBacklightAttribute = 1;
+UInt32           lastPwm = 0, lastAux = 0;
 unsigned         nativeSets = 0, nativeGets = 0, pwmSets = 0, auxSets = 0;
 int              originalSet(IOService*, IOIndex, IOSelect, uintptr_t)
 {
@@ -322,13 +333,15 @@ int originalGet(IOService*, IOIndex, IOSelect, uintptr_t* v)
     if (v) { *v = 777; }
     return -17;
 }
-bool pwm(void*, unsigned, unsigned)
+bool pwm(void*, unsigned value, unsigned)
 {
+    lastPwm = value;
     ++pwmSets;
     return true;
 }
-bool aux(void*, bool, unsigned, unsigned)
+bool aux(void*, bool, unsigned value, unsigned)
 {
+    lastAux = value;
     ++auxSets;
     return true;
 }
@@ -356,7 +369,12 @@ bool originalPanelASetDisplay(IOService*, IODisplay*);
 class Backlight
 {
 public:
-    UInt32                 curBacklightLvl = 500, maxBacklightLvl = 1000, maxBacklightMillinits = 512000;
+    UInt64                 brightness = 0;
+    UInt32                 maxBacklightMillinits = 512000;
+    static bool enabled();
+    static UInt64 currentRequest();
+    static UInt32 scale(UInt32, UInt32, UInt32);
+    static bool setDisplayReady(UInt32, UInt32);
     bool                   supportsAUX                    = false;
     void*                  embeddedPanelLink              = this;
     decltype(&originalSet) orgSetAttributeForConnection   = originalSet;
@@ -378,6 +396,7 @@ public:
     static bool wrapApplePanelASetDisplay(IOService*, IODisplay*);
     static bool wrapIsMCCSEnabledBuiltInPanel(IOService*, UInt32);
 };
+SERVICE_SOURCE
 COMMON_CALLBACKS
 SET_CALLBACK
 GET_CALLBACK
@@ -616,19 +635,77 @@ void testMCCSPanel()
     assert(Backlight::OnAppleBacklightDisplayLoad(nullptr, nullptr, &display, nullptr));
     timer->fire();
     assert(service.strings["State"] == "ready" && !wmi.writes && !wmi.sourceWrites);
-    assert(NRedECBacklight::currentLevel() == 24182 && Backlight::singleton().maxBacklightLvl == 65403);
+    assert(static_cast<UInt32>(Backlight::currentRequest()) == 24182 && (Backlight::currentRequest() >> 32) == 65403);
     assert(Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, 65403) == 0);
     timer->fire();
     assert(wmi.writes == 1 && wmi.lastLevel == 800);
     service.stop(&wmi);
 }
 
+void testAutomatic(const std::string& mode)
+{
+    IOACPIPlatformDevice wmi;
+    NRedECBacklight service;
+    SInt32 score = 0;
+    const bool manual = mode == "--manual-amd";
+    const bool ec = mode == "--auto-ec";
+    assert(manual || ec || mode == "--no-guid" || mode == "--native-source" || mode == "--zero-range");
+    if (manual) { bootArgs = {{"NRedECFix", 0}}; }
+    wmi.goodGuid = mode != "--no-guid";
+    wmi.source = mode == "--native-source" ? 1 : 2;
+    if (mode == "--zero-range") { wmi.maximum = 0; }
+    IOTimerEventSource* timer = nullptr;
+    if (manual) { assert(!service.probe(&wmi, &score)); }
+    else {
+        assert(service.probe(&wmi, &score) && service.start(&wmi));
+        timer = IOTimerEventSource::last;
+        timer->fire();
+        assert(!wmi.wdgCalls);
+    }
+    auto& backlight = Backlight::singleton();
+    assert(!Backlight::setDisplayReady(1, 0));
+    assert(!Backlight::setDisplayReady(65404, 65403));
+    assert(Backlight::setDisplayReady(24328, 65403));
+    if (timer) { timer->fire(); }
+    assert((NRedECBacklight::status() == kIOReturnSuccess) == ec && !wmi.sourceWrites);
+    assert(!wmi.writes);
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 24328) == 0);
+    if (ec) { timer->fire(); }
+    assert(wmi.writes == unsigned(ec) && (!ec || wmi.lastLevel == 297));
+    if (timer && !ec) { assert(!timer->armed && service.strings["State"] == "unavailable"); }
+    if (!wmi.goodGuid || manual) { assert(!wmi.readCalls); }
+    uintptr_t current = 0;
+    assert(Backlight::wrapGetAttributeForConnection(nullptr, 0, 1, nullptr) == kIOReturnBadArgument);
+    assert(Backlight::wrapGetAttributeForConnection(nullptr, 0, 1, &current) == 0 && current == 24328);
+    for (bool useAux : {false, true}) {
+        backlight.supportsAUX = useAux;
+        for (UInt32 level : {0U, 1U, 654U, 655U, 17497U, 24328U, 33553U, 46791U, 65402U, 65403U}) {
+            const UInt32 limit = ec ? 800 : useAux ? 512000 : 65535;
+            auto expected = UInt64(level) * limit / 65403;
+            if (level && !expected) { expected = 1; }
+            assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, level) == 0);
+            assert(Backlight::wrapGetAttributeForConnection(nullptr, 0, 1, &current) == 0 && current == level);
+            if (ec) { timer->fire(); }
+            assert((ec ? wmi.lastLevel : useAux ? lastAux : lastPwm) == expected);
+        }
+    }
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 65404) == kIOReturnBadArgument);
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1ULL << 32) == kIOReturnBadArgument);
+    assert(Backlight::wrapGetAttributeForConnection(nullptr, 0, 1, &current) == 0 && current == 65403);
+    if (ec) { timer->fire(); }
+    if (ec) { assert(!nativeSets && !nativeGets && !pwmSets && !auxSets && wmi.writes == 21); }
+    else { assert(!wmi.writes && nativeSets == 21 && pwmSets == 11 && auxSets == 10); }
+    if (timer) { service.stop(&wmi); }
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2) {
         const std::string mode = argv[1];
-        assert(mode == "--mccs-panel");
-        testMCCSPanel();
+        if (mode == "--mccs-panel") { testMCCSPanel(); }
+        else {
+            testAutomatic(mode);
+        }
         assert(live == 0);
         printf("PASS: display selection, backend and brightness %s\n", argv[1]);
         return 0;
@@ -637,15 +714,20 @@ int main(int argc, char** argv)
     testPanelSelection();
     IOACPIPlatformDevice device;
     SInt32               score = 0;
-    assert(!NRedECBacklight::hasBackend());
-    assert(NRedECBacklight::queue(10, 100) == kIOReturnUnsupported);
+    assert(NRedECBacklight::status() == kIOReturnUnsupported && Backlight::currentRequest() == 0);
+    assert(Backlight::scale(1, UINT32_MAX, 800) == 1);
+    assert(Backlight::scale(UINT32_MAX, UINT32_MAX, UINT32_MAX) == UINT32_MAX);
     NRedECBacklight service;
+    BaseDeviceInfo::get().modelType = WIOKit::ComputerModel::ComputerDesktop;
     assert(!service.probe(&device, &score));
+    bootArgs = {{"AMDBacklight", 1}};
+    assert(service.probe(&device, &score));
+    BaseDeviceInfo::get().modelType = WIOKit::ComputerModel::ComputerLaptop;
     for (int mode : {-1, 0, 3, 256, 257}) {
         bootArgs = {{"NRedECFix", mode}};
         assert(!service.probe(&device, &score));
     }
-    bootArgs = {{"NRedECBacklight", 1}};
+    bootArgs = {{"NRedECBacklight", 1}, {"NRedECFix", 0}};
     assert(!service.probe(&device, &score));
     bootArgs = {{"NRedECFix", 1}, {"-NRedOff", 1}};
     assert(!service.probe(&device, &score));
@@ -658,9 +740,9 @@ int main(int argc, char** argv)
     assert(device.wdgCalls == 0 && device.readCalls == 0 && device.writes == 0);
     timer->fire();
     assert(device.wdgCalls == 0 && device.readCalls == 0 && device.writes == 0);
-    NRedECBacklight::setDisplayReady(500, 1000);
+    assert(Backlight::setDisplayReady(500, 1000));
     timer->fire();
-    assert(NRedECBacklight::hasBackend() && service.strings["State"] == "ready");
+    assert((NRedECBacklight::status() == kIOReturnSuccess) && service.strings["State"] == "ready");
     assert(device.readCalls == 2 && device.writes == 0 && device.sourceWrites == 0);
     // 读取或排队均不得同步进入 AMD、ACPI 或工作循环。
     uintptr_t level = 0;
@@ -691,19 +773,20 @@ int main(int argc, char** argv)
             });
     }
     for (auto& thread : producers) { thread.join(); }
-    assert(NRedECBacklight::queue(1000, 1000) == 0);
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1000) == 0);
     timer->fire();
     assert(device.lastLevel == 800);
     unsigned beforeRepeat = device.writes;
     // 同一亮度的新请求仍须执行，以便睡眠唤醒后恢复。
-    assert(NRedECBacklight::queue(1000, 1000) == 0);
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1000) == 0);
     timer->fire();
     assert(device.writes == beforeRepeat + 1);
-    assert(NRedECBacklight::queue(1, UINT32_MAX) == 0);
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1) == 0);
     timer->fire();
     assert(device.lastLevel == 1);
-    assert(NRedECBacklight::queue(0, 0) == kIOReturnBadArgument);
-    assert(NRedECBacklight::queue(1001, 1000) == kIOReturnBadArgument);
+    assert(!Backlight::setDisplayReady(0, 0));
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1001) == kIOReturnBadArgument);
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1ULL << 32) == kIOReturnBadArgument);
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 2, 900) == -17 && nativeSets == 1);
     assert(Backlight::wrapGetAttributeForConnection(nullptr, 0, 2, &level) == -17 && nativeGets == 1);
     // 同时匹配的其他服务不能抢占或清除当前后端。
@@ -714,10 +797,10 @@ int main(int argc, char** argv)
         IOTimerEventSource::last->fire();
         assert(other.readCalls == 0);
         duplicate.stop(&other);
-        assert(other.refs == 1 && NRedECBacklight::hasBackend());
+        assert(other.refs == 1 && (NRedECBacklight::status() == kIOReturnSuccess));
     }
     device.setStatus = 1;
-    assert(NRedECBacklight::queue(500, 1000) == 0);
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 500) == 0);
     timer->fire();
     assert(service.strings["State"] == "faulted" && !timer->armed);
     unsigned failedWrites = device.writes;
@@ -725,7 +808,7 @@ int main(int argc, char** argv)
     assert(device.writes == failedWrites && nativeSets == 1);
     service.stop(&device);
     service.free();
-    assert(device.refs == 1 && !NRedECBacklight::hasBackend());
+    assert(device.refs == 1 && NRedECBacklight::status() == kIOReturnUnsupported);
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 600) == 0 && nativeSets == 2 && pwmSets == 1);
     // 启动失败或不支持的 WMI 设备均需释放全部资源。
     for (unsigned scenario = 0; scenario < 4; ++scenario) {
@@ -752,11 +835,13 @@ int main(int argc, char** argv)
         NRedECBacklight rejected;
         assert(rejected.probe(&invalid, &score) && rejected.start(&invalid));
         IOTimerEventSource::last->fire();
-        assert(!NRedECBacklight::hasBackend());
+        assert(NRedECBacklight::status() == kIOReturnUnsupported);
         rejected.stop(&invalid);
         assert(invalid.refs == 1);
     }
     {
+        Backlight::singleton().brightness = 0;
+        assert(Backlight::setDisplayReady(1, UINT32_MAX));
         IOACPIPlatformDevice wide;
         wide.maximum      = UINT32_MAX;
         wide.bufferOutput = true;
@@ -764,7 +849,7 @@ int main(int argc, char** argv)
         assert(wideService.probe(&wide, &score) && wideService.start(&wide));
         auto t = IOTimerEventSource::last;
         t->fire();
-        assert(NRedECBacklight::queue(UINT32_MAX, UINT32_MAX) == 0);
+        assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, UINT32_MAX) == 0);
         t->fire();
         assert(wide.lastLevel == UINT32_MAX);
         wideService.stop(&wide);
@@ -777,10 +862,10 @@ int main(int argc, char** argv)
         assert(forcedService.probe(&forced, &score) && forcedService.start(&forced));
         IOTimerEventSource::last->fire();
         assert(forced.sourceWrites == 1 && forced.writes == 0);
-        assert(NRedECBacklight::hasBackend());
+        assert(NRedECBacklight::status() == kIOReturnSuccess);
         forcedService.stop(&forced);
     }
     assert(live == 2);
-    puts("PASS: actual EC service lifecycle, workloop isolation, atomic queue, burst coalescing, AMD bypass, WMI "
+    puts("PASS: panel route and curve selection, EC service lifecycle, workloop isolation, atomic queue, burst coalescing, AMD bypass, WMI "
          "errors, cleanup, fallback");
 }

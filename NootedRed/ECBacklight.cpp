@@ -1,6 +1,7 @@
 // EC 背光服务
 // Licensed under the Thou Shalt Not Profit License version 1.5. See LICENSE for details.
 
+#include <Backlight.hpp>
 #include <ECBacklight.hpp>
 #include <Headers/kern_util.hpp>
 #include <libkern/c++/OSData.h>
@@ -36,27 +37,18 @@ namespace
     };
     static_assert(sizeof(Arguments) == 24);
     static_assert(__atomic_always_lock_free(sizeof(UInt32), nullptr));
-    static_assert(__atomic_always_lock_free(sizeof(UInt64), nullptr));
-
 }    // namespace
 
 UInt32           NRedECBacklight::backendState = 0;
-UInt32           NRedECBacklight::displayReady = 0;
 UInt32           NRedECBacklight::pending      = 0;
-UInt64           NRedECBacklight::desired      = 0;
 NRedECBacklight* NRedECBacklight::owner        = nullptr;
 
 IOService* NRedECBacklight::probe(IOService* provider, SInt32* score)
 {
-    int mode = 0;
+    if (!Backlight::enabled() || OSDynamicCast(IOACPIPlatformDevice, provider) == nullptr) { return nullptr; }
+    int mode = 1;
     PE_parse_boot_argn("NRedECFix", &mode, sizeof(mode));
-    bool enabled = true;
-    PE_parse_boot_argn("AMDBacklight", &enabled, sizeof(enabled));
-    if (!enabled || (mode != 1 && mode != 2) || checkKernelArgument("-NRedOff")
-        || OSDynamicCast(IOACPIPlatformDevice, provider) == nullptr)
-    {
-        return nullptr;
-    }
+    if (mode != 1 && mode != 2) { return nullptr; }
     this->forceEc = mode == 2;
     return IOService::probe(provider, score);
 }
@@ -112,27 +104,16 @@ void NRedECBacklight::free()
 
 IOWorkLoop* NRedECBacklight::getWorkLoop() const { return this->loop; }
 
-bool NRedECBacklight::hasBackend() { return __atomic_load_n(&backendState, __ATOMIC_ACQUIRE) != 0; }
-
-void NRedECBacklight::setDisplayReady(const UInt32 level, const UInt32 maximum)
+IOReturn NRedECBacklight::status()
 {
-    if (maximum == 0 || level > maximum) { return; }
-    if (!hasBackend()) { __atomic_store_n(&desired, (static_cast<UInt64>(maximum) << 32) | level, __ATOMIC_RELEASE); }
-    __atomic_store_n(&displayReady, 1, __ATOMIC_RELEASE);
+    switch (__atomic_load_n(&backendState, __ATOMIC_ACQUIRE)) {
+        case kReady: return kIOReturnSuccess;
+        case kFaulted: return kIOReturnIOError;
+        default: return kIOReturnUnsupported;
+    }
 }
 
-UInt32 NRedECBacklight::currentLevel() { return static_cast<UInt32>(__atomic_load_n(&desired, __ATOMIC_ACQUIRE)); }
-
-IOReturn NRedECBacklight::queue(const UInt32 level, const UInt32 maximum)
-{
-    const auto state = __atomic_load_n(&backendState, __ATOMIC_ACQUIRE);
-    if (state == 0) { return kIOReturnUnsupported; }
-    if (state != kReady) { return kIOReturnIOError; }
-    if (maximum == 0 || level > maximum) { return kIOReturnBadArgument; }
-    __atomic_store_n(&desired, (static_cast<UInt64>(maximum) << 32) | level, __ATOMIC_RELEASE);
-    __atomic_store_n(&pending, 1, __ATOMIC_RELEASE);
-    return kIOReturnSuccess;
-}
+void NRedECBacklight::requestUpdate() { __atomic_store_n(&pending, 1, __ATOMIC_RELEASE); }
 
 bool NRedECBacklight::evaluate(const UInt32 methodId, const UInt32 mode, const UInt32 value, UInt32& result)
 {
@@ -210,7 +191,6 @@ bool NRedECBacklight::prepare()
     }
     this->setProperty("Maximum", static_cast<UInt64>(this->maximum), 32);
     this->setProperty("State", "ready");
-    __atomic_store_n(&pending, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&backendState, kReady, __ATOMIC_RELEASE);
     this->initialized = true;
     return true;
@@ -230,7 +210,7 @@ void NRedECBacklight::onTimer(OSObject* ownerObject, IOTimerEventSource* sender)
 {
     const auto self = OSDynamicCast(NRedECBacklight, ownerObject);
     if (self == nullptr) { return; }
-    if (__atomic_load_n(&displayReady, __ATOMIC_ACQUIRE) == 0) {
+    if ((Backlight::currentRequest() >> 32) == 0) {
         if (sender->setTimeoutMS(kPollMs) != kIOReturnSuccess) { self->fail(); }
         return;
     }
@@ -245,16 +225,15 @@ void NRedECBacklight::onTimer(OSObject* ownerObject, IOTimerEventSource* sender)
         }
     }
     if (__atomic_exchange_n(&pending, 0, __ATOMIC_ACQ_REL) != 0) {
-        const auto request   = __atomic_load_n(&desired, __ATOMIC_ACQUIRE);
+        const auto request   = Backlight::currentRequest();
         const auto requested = static_cast<UInt32>(request);
         const auto range     = static_cast<UInt32>(request >> 32);
         if (range == 0 || requested > range) {
             self->fail();
             return;
         }
-        auto level = static_cast<UInt32>(static_cast<UInt64>(requested) * self->maximum / range);
-        if (requested != 0 && level == 0) { level = 1; }
-        UInt32 result = 0;
+        const auto level  = Backlight::scale(requested, range, self->maximum);
+        UInt32     result = 0;
         if (!self->evaluate(1, 1, level, result)) {
             self->fail();
             return;

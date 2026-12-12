@@ -6,24 +6,27 @@
 | --- | --- | --- |
 | `-NRedDisplayFix` | 原生 RB+ 双源混合、Metal 与 OpenGL 拓扑、共享 SRD 同步 | 显示修复全部关闭 |
 | `-NRedVideoFix` | VCN 硬件视频加速，包含 VP9 硬解及现有解码和编码路径 | VCN 桥接关闭 |
-| `NRedECFix=1` | 使用固件报告的 EC 背光来源 | EC 服务关闭 |
+| `NRedECFix` | `0` 指定 AMD，`1` 按固件报告选择，`2` 请求强制切到 EC | 自动选择，与 `1` 相同 |
 | `-NRedUMA` | 动态核验内核驱动与 Metal ABI 后，启用核显的共享内存预算和 Metal UMA 属性 | 使用原驱动的预算和属性 |
 
-三项均启用的启动参数：
+启用显示和视频修复，背光自动选择后端时，使用以下参数。
 
 ```text
--NRedDisplayFix -NRedVideoFix NRedECFix=1
+-NRedDisplayFix -NRedVideoFix
 ```
 
-只有需要主动切换固件控制来源时，才把 `NRedECFix=1` 改为 `NRedECFix=2`。
-`=2` 沿用强制模式，仍须核验固件调用结果和报告来源；固件若固定返回来源值，
-不能仅凭该值证明控制权切换。`=0`、其他无效值或省略参数均不启动 EC 服务。
+已有的 `NRedECFix=1` 可以保留。省略参数或设置为 `1` 时，驱动仅在内屏就绪、WMI 接口匹配、
+固件报告 EC 来源且亮度量程有效时使用 EC，其余情况使用 AMD。自动模式不切换固件控制来源。
+需要禁用 EC 探测时，请显式设置 `NRedECFix=0`。无效数值也会禁用 EC 探测。
+
+`NRedECFix=2` 会先请求固件切换到 EC，再检查调用结果、来源和量程。
+部分固件固定返回 EC 来源，单凭返回值无法确认切换是否生效。详见 [背光实现](ec-backlight-rewrite.md)。
 
 在 macOS 14、15、26 上，`-NRedDisplayFix` 启用原生 RB+ 双源混合、Metal 和 OpenGL 的拓扑修正，以及共享 SRD 同步。
 
 Metal 和 OpenGL 在硬件信息初始化时采用当前核显的物理 SE 数。原生代码据此计算总 CU，Metal Scratch 分配读取初始化后的拓扑。可在 IORegistry 检查 `NRedRBPlusABIRevision`、`NRedMetalTopologyApplied` 和 `NRedOpenGLTopologyApplied`。
 
-显示、视频和 EC 三项可独立启用，关闭某一项只需移除对应参数并重启。
+移除对应参数并重启可单独关闭显示或视频修复，背光选择与这两项相互独立。
 UMA 可单独启用。参考构建、状态值和实机验证见 [动态 UMA](uma.md)。
 共享缓存解析位置缓存（FVRC）默认启用，无需添加 `-NRedFVRC`。
 `-NRedNoFVRC` 可关闭该缓存并回退完整扫描，不改变显示／视频修复开关。

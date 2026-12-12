@@ -23,9 +23,7 @@ class EXPORT NRedECBacklight : public IOService
     bool                  forceEc{false};
 
     static UInt32           backendState;
-    static UInt32           displayReady;
     static UInt32           pending;
-    static UInt64           desired;
     static NRedECBacklight* owner;
 
     bool        prepare();
@@ -41,8 +39,6 @@ public:
     void        free() override;
     IOWorkLoop* getWorkLoop() const override;
 
-    static bool     hasBackend();
-    static void     setDisplayReady(UInt32 level, UInt32 maximum);
-    static UInt32   currentLevel();
-    static IOReturn queue(UInt32 level, UInt32 maximum);
+    static IOReturn status();
+    static void     requestUpdate();
 };

@@ -20,7 +20,7 @@ class Backlight
                                                    UInt32 transitionTimeMs);
 
     ObjectField<DPCDSinkExtCaps> dcLinkCapsField;
-    UInt32                       curBacklightLvl{0}, maxBacklightLvl{0xFFFF};
+    UInt64                       brightness{0};
     // TODO: Obtain the actual max brightness for the screen
     UInt32                        maxBacklightMillinits{1000 * 512};
     IONotifier*                   dispNotif{nullptr};
@@ -38,6 +38,10 @@ class Backlight
 public:
     static Backlight& singleton();
 
+    static bool   enabled();
+    static UInt64 currentRequest();
+    static UInt32 scale(UInt32 level, UInt32 maximum, UInt32 target);
+
     Backlight();
 
     void init();
@@ -45,7 +49,8 @@ public:
     void processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size);
 
 private:
-    static bool OnAppleBacklightDisplayLoad(void* target, void* refCon, IOService* newService, IONotifier* notifier);
+    static bool   setDisplayReady(UInt32 level, UInt32 maximum);
+    static bool   OnAppleBacklightDisplayLoad(void* target, void* refCon, IOService* newService, IONotifier* notifier);
 
     static void*    wrapLinkCreate(void* data);
     static IOReturn wrapSetAttributeForConnection(IOService* framebuffer, IOIndex connectIndex, IOSelect attribute,

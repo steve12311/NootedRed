@@ -27,7 +27,9 @@ def main():
     backlight = (ROOT / 'NootedRed/Backlight.cpp').read_text()
     source = fixture.replace('SERVICE_HEADER', without_includes((ROOT / 'NootedRed/ECBacklight.hpp').read_text()))
     source = source.replace('SERVICE_SOURCE', without_includes((ROOT / 'NootedRed/ECBacklight.cpp').read_text()))
-    source = source.replace('COMMON_CALLBACKS', extract(backlight, 'static IOService* getInternalFramebuffer('))
+    common = ('bool Backlight::enabled(', 'UInt64 Backlight::currentRequest(',
+              'UInt32 Backlight::scale(', 'bool Backlight::setDisplayReady(', 'static IOService* getInternalFramebuffer(')
+    source = source.replace('COMMON_CALLBACKS', '\n'.join(extract(backlight, name) for name in common))
     source = source.replace('SET_CALLBACK', extract(backlight, 'IOReturn Backlight::wrapSetAttributeForConnection('))
     source = source.replace('GET_CALLBACK', extract(backlight, 'IOReturn Backlight::wrapGetAttributeForConnection('))
     source = source.replace('DISPLAY_CALLBACK', extract(backlight, 'bool Backlight::OnAppleBacklightDisplayLoad('))
@@ -52,6 +54,8 @@ def main():
         sanitizer = 'thread' if '--thread-sanitizer' in sys.argv else 'address,undefined'
         subprocess.run(['xcrun', 'clang++', '-std=c++23', '-Wall', '-Wextra', '-Werror',
                         f'-fsanitize={sanitizer}', str(cpp), '-o', str(exe)], check=True, timeout=60)
+        for mode in ('--auto-ec', '--manual-amd', '--no-guid', '--native-source', '--zero-range'):
+            subprocess.run([str(exe), mode], check=True, timeout=60)
         subprocess.run([str(exe)], check=True, timeout=60)
         subprocess.run([str(exe), '--mccs-panel'], check=True, timeout=60)
 

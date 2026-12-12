@@ -13,26 +13,28 @@
 
 ## 实现
 
-`NRedECBacklight` 作为独立 IOKit 服务匹配 `PNP0C14`，使用自己的匹配类别，与现有 WMI 驱动共存。显示对象就绪后，服务在自己的工作循环中验证 `_WDG` 的 GUID、读取来源与量程。模式 1 初始化只读，不修改启动亮度。
+AMD PWM、AMD AUX 和 EC 共用系统的线性亮度与面板量程。驱动使用 64 位中间值直接换算到各自的硬件量程，跳过整数百分比取整。系统亮度为零时输出零，非零时至少输出一个硬件单位，满档对应硬件最大值。读回值为最近一次请求的系统亮度，实际完成的 EC 写入可查看 `AppliedLevel`。
+
+`NRedECBacklight` 作为独立 IOKit 服务匹配 `PNP0C14`，使用自己的匹配类别，与现有 WMI 驱动共存。显示对象就绪后，服务在自己的工作循环中验证 `_WDG` 的 GUID、读取来源与量程。模式 1 不切换背光来源。
 
 显卡回调通过无锁原子变量提交一份完整的“亮度、量程”数据；回调中不调用 ACPI、不取得互斥锁、不唤醒或等待工作线程。服务每 100 ms 消费最新请求，空闲时不查询或写入 WMI。新请求即使数值不变也会执行，避免唤醒后的恢复请求被永久去重。
 
-EC 已接管时，亮度读写都跳过 AMD 的原处理函数。未找到支持接口时保留基线行为。固件调用返回错误后停止写入，后续请求返回错误，不在后台反复重试，也不静默改走 AMD 背光。
+EC 已接管时，亮度读写都跳过 AMD 的原处理函数。探测未通过时继续使用 AMD。固件调用返回错误后停止写入，后续请求返回错误，不在后台反复重试，也不静默改走 AMD 背光。
 
 `NRedECBacklight` 的 `State`、`Maximum` 和 `AppliedLevel` 属性仅反映已完成的状态与写入。读取这些属性不触发 WMI。内核不写阶段文件。
 
 ## 参数
 
-- `NRedECFix=0` 或省略：不启动 EC 服务。
-- `NRedECFix=1`：使用固件报告的 EC 来源。
-- `NRedECFix=2`：请求切换到 EC，检查固件调用结果和报告来源后启用。本机来源读取固定返回 2，不能据此确认实际控制权切换。
-- `AMDBacklight=0` 或 `-NRedOff`：不启动 EC 服务。
+- 省略 `NRedECFix` 或设为 `1` 时自动选择。驱动只在 AMD 内屏发布后检查 WMI 接口、来源和量程。固件报告 EC 来源且量程有效时使用 EC，否则继续使用 AMD。
+- `NRedECFix=0` 或无效数值指定 AMD，跳过 EC 探测。旧版本省略参数时也会跳过探测，需要保持这一行为的机器应显式设置 `0`。
+- `NRedECFix=2` 请求切换到 EC，检查固件调用结果、报告来源和量程后启用。本机来源读取固定返回 2，不能据此确认实际控制权切换。
+- `AMDBacklight=0` 或 `-NRedOff` 会阻止 EC 服务启动。默认仅在笔记本机型上启用背光探测。
 
-三项修复的统一入口见 [启动参数](boot-arguments.md)。
+其他设置见 [启动参数](boot-arguments.md)。
 
 ## 验证与边界
 
-`python3 tools/test_ec_backlight_service.py` 对完整生产服务和显卡回调执行宿主测试，启用 AddressSanitizer 与 UndefinedBehaviorSanitizer；加 `--thread-sanitizer` 验证并发提交与读取。测试覆盖初始化不写亮度、显示未就绪不访问 ACPI、工作循环隔离、最新请求合并、读写绕过 AMD、错误停止、多个设备的归属和资源释放。
+`python3 tools/test_ec_backlight_service.py` 对完整生产服务和显卡回调执行宿主测试，启用 AddressSanitizer 与 UndefinedBehaviorSanitizer。加 `--thread-sanitizer` 验证并发提交与读取。测试覆盖自动选择、指定 AMD、接口或量程无效时的回退、PWM／AUX／EC 换算、接管前的按键请求、高亮档位、显示未就绪不访问 ACPI、工作循环隔离、最新请求合并、读写绕过 AMD、错误停止、多个设备的归属和资源释放。
 
 `python3 tools/test_ec_backlight_binary.py path/to/NootedRed.kext` 检查最终产物中的 IOKit 类元数据及 ACPI 直接依赖。两类测试已接入 CI，二进制检查覆盖 Debug、Research Release 和 Release。
 

@@ -83,11 +83,16 @@ Backlight::Backlight()
     }
 }
 
-void Backlight::init()
+bool Backlight::enabled()
 {
     auto bkltArg = BaseDeviceInfo::get().modelType == WIOKit::ComputerModel::ComputerLaptop;
     PE_parse_boot_argn("AMDBacklight", &bkltArg, sizeof(bkltArg));
-    if (!bkltArg) { return; }
+    return bkltArg && !checkKernelArgument("-NRedOff");
+}
+
+void Backlight::init()
+{
+    if (!enabled()) { return; }
 
     lilu.onKextLoadForce(&kextAppleBacklight);
     lilu.onKextLoadForce(&kextAppleBacklightExpert);
@@ -170,6 +175,35 @@ void Backlight::processKext(KernelPatcher& patcher, const size_t id, const mach_
     }
 }
 
+// 高 32 位为面板量程，零表示显示器尚未发布。低 32 位为系统请求的线性亮度。
+UInt64 Backlight::currentRequest()
+{
+    static_assert(__atomic_always_lock_free(sizeof(UInt64), nullptr));
+    return __atomic_load_n(&singleton().brightness, __ATOMIC_ACQUIRE);
+}
+
+UInt32 Backlight::scale(const UInt32 level, const UInt32 maximum, const UInt32 target)
+{
+    if (level == 0 || maximum == 0 || target == 0) { return 0; }
+    const auto result = static_cast<UInt32>(static_cast<UInt64>(level) * target / maximum);
+    return result == 0 ? 1 : result;
+}
+
+bool Backlight::setDisplayReady(const UInt32 level, const UInt32 maximum)
+{
+    if (maximum == 0 || level > maximum) { return false; }
+    const auto initial  = (static_cast<UInt64>(maximum) << 32) | level;
+    auto       previous = currentRequest();
+    while ((previous >> 32) == 0) {
+        if (__atomic_compare_exchange_n(&singleton().brightness, &previous, initial, false, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_ACQUIRE))
+        {
+            break;
+        }
+    }
+    return true;
+}
+
 static IOService* getInternalFramebuffer(IOService* display)
 {
     if (display == nullptr || display->metaCast("AppleBacklightDisplay") == nullptr) { return nullptr; }
@@ -191,56 +225,51 @@ bool Backlight::OnAppleBacklightDisplayLoad(void* const, void* const, IOService*
     if (linearBrightness == nullptr) { return false; }
 
     const auto maxBrightness = OSDynamicCast(OSNumber, linearBrightness->getObject("max"));
-    if (maxBrightness == nullptr) { return false; }
+    if (maxBrightness == nullptr || maxBrightness->unsigned64BitValue() > UINT32_MAX) { return false; }
 
-    if (maxBrightness->unsigned32BitValue() == 0) { return false; }
-
-    __atomic_store_n(&singleton().maxBacklightLvl, maxBrightness->unsigned32BitValue(), __ATOMIC_RELEASE);
     const auto current = OSDynamicCast(OSNumber, linearBrightness->getObject("value"));
-    if (current != nullptr) {
-        __atomic_store_n(&singleton().curBacklightLvl, current->unsigned32BitValue(), __ATOMIC_RELEASE);
-    }
-    NRedECBacklight::setDisplayReady(__atomic_load_n(&singleton().curBacklightLvl, __ATOMIC_ACQUIRE),
-                                     maxBrightness->unsigned32BitValue());
-
-    return true;
+    if (current != nullptr && current->unsigned64BitValue() > UINT32_MAX) { return false; }
+    const auto level = current != nullptr ? current->unsigned32BitValue() : static_cast<UInt32>(currentRequest());
+    return setDisplayReady(level, maxBrightness->unsigned32BitValue());
 }
 
 IOReturn Backlight::wrapSetAttributeForConnection(IOService* const framebuffer, const IOIndex connectIndex,
                                                   const IOSelect attribute, const uintptr_t value)
 {
-    if (attribute == kIOAppleBacklightAttribute && NRedECBacklight::hasBackend()) {
-        if (value > 0xFFFFFFFF) { return kIOReturnBadArgument; }
-        const auto status = NRedECBacklight::queue(static_cast<UInt32>(value),
-                                                   __atomic_load_n(&singleton().maxBacklightLvl, __ATOMIC_ACQUIRE));
-        if (status == kIOReturnSuccess) {
-            __atomic_store_n(&singleton().curBacklightLvl, static_cast<UInt32>(value), __ATOMIC_RELEASE);
-            return status;
-        }
+    const auto original = FunctionCast(wrapSetAttributeForConnection, singleton().orgSetAttributeForConnection);
+    if (attribute != kIOAppleBacklightAttribute) { return original(framebuffer, connectIndex, attribute, value); }
+
+    auto   previous = currentRequest();
+    UInt32 maximum;
+    UInt32 range;
+    do {
+        maximum = static_cast<UInt32>(previous >> 32);
+        range   = maximum == 0 ? 0xFFFFU : maximum;
+        if (value > range) { return kIOReturnBadArgument; }
+        if (NRedECBacklight::status() == kIOReturnIOError) { return kIOReturnIOError; }
+    }
+    while (!__atomic_compare_exchange_n(&singleton().brightness, &previous,
+                                        (static_cast<UInt64>(maximum) << 32) | value, false, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_ACQUIRE));
+
+    // EC 尚未接管时由 AMD 即时调光。接管时工作循环读取最新请求，避免重放旧亮度。
+    if (maximum != 0) {
+        NRedECBacklight::requestUpdate();
+        const auto status = NRedECBacklight::status();
         if (status != kIOReturnUnsupported) { return status; }
     }
-    const auto ret = FunctionCast(wrapSetAttributeForConnection, singleton().orgSetAttributeForConnection)(
-        framebuffer, connectIndex, attribute, value);
-    if (attribute != kIOAppleBacklightAttribute) { return ret; }
-
-    const auto current = static_cast<UInt32>(value);
-    __atomic_store_n(&singleton().curBacklightLvl, current, __ATOMIC_RELEASE);
-
+    original(framebuffer, connectIndex, attribute, value);
     if (singleton().embeddedPanelLink == nullptr) { return kIOReturnNoDevice; }
 
-    const auto maximum = __atomic_load_n(&singleton().maxBacklightLvl, __ATOMIC_ACQUIRE);
-    if (maximum == 0) { return kIOReturnInternalError; }
-
-    const auto percentage = current * 100 / maximum;
-
+    const auto level = static_cast<UInt32>(value);
     if (singleton().supportsAUX) {
-        const auto auxValue = (singleton().maxBacklightMillinits * percentage) / 100;
+        const auto auxValue = scale(level, range, singleton().maxBacklightMillinits);
         if (singleton().orgDcLinkSetBacklightLevelNits(singleton().embeddedPanelLink, true, auxValue, 50)) {
             return kIOReturnSuccess;
         }
     }
     else {
-        const auto pwmValue = (percentage * 0xFFFF) / 100;
+        const auto pwmValue = scale(level, range, 0xFFFF);
         if (singleton().orgDcLinkSetBacklightLevel(singleton().embeddedPanelLink, pwmValue, 0)) {
             return kIOReturnSuccess;
         }
@@ -252,15 +281,11 @@ IOReturn Backlight::wrapSetAttributeForConnection(IOService* const framebuffer, 
 IOReturn Backlight::wrapGetAttributeForConnection(IOService* framebuffer, IOIndex connectIndex, IOSelect attribute,
                                                   uintptr_t* value)
 {
-    if (attribute == kIOAppleBacklightAttribute && NRedECBacklight::hasBackend()) {
-        if (value == nullptr) { return kIOReturnBadArgument; }
-        *value = NRedECBacklight::currentLevel();
-        return kIOReturnSuccess;
-    }
-    const auto ret = FunctionCast(wrapGetAttributeForConnection, singleton().orgGetAttributeForConnection)(
-        framebuffer, connectIndex, attribute, value);
-    if (attribute != kIOAppleBacklightAttribute) { return ret; }
-    *value = __atomic_load_n(&singleton().curBacklightLvl, __ATOMIC_ACQUIRE);
+    const auto original = FunctionCast(wrapGetAttributeForConnection, singleton().orgGetAttributeForConnection);
+    if (attribute != kIOAppleBacklightAttribute) { return original(framebuffer, connectIndex, attribute, value); }
+    if (value == nullptr) { return kIOReturnBadArgument; }
+    if (NRedECBacklight::status() == kIOReturnUnsupported) { original(framebuffer, connectIndex, attribute, value); }
+    *value = static_cast<UInt32>(currentRequest());
     return kIOReturnSuccess;
 }
 
