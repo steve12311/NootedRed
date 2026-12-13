@@ -46,6 +46,8 @@ const PenguinWizardry::KernelVersion& currentKernelVersion(){static std::optiona
 bool requested=true,loadCompleted=true,has5000=true,has6000=true,hooks=true,engineAllocated=false;
 bool queueDrainRouted=false;
 void* queueDrainEngine=nullptr;
+bool resetUsersVerified=false,resetGroupReady=false;
+UInt32 resetEncUsersOffset=0;
 VCNQueueDrain::Layout queueDrainLayout{{0x60, 0x64}, 0x28, {0x30, 0x38, 0x40}, 0x120, 0x1A0, 0xB0};
 UInt32 hardwareWorkLoopOwner=0x380;
 struct Object {unsigned releases=0;void release(){releases++;}};
@@ -145,15 +147,21 @@ int main(){
     acceleratorClass.size=0x1fe8;channelClass.size=0x5d8;
     pairs[0].oldClass=&acceleratorClass;pairs[2].oldClass=&channelClass;
     engine.object=&engineObject;queueDrainRouted=true;
+    resetUsersVerified=true;resetEncUsersOffset=0x2BC;
     engine.size=0;
     assert(!queueDrainLayoutFits());
     engine.size=0x2d8;
-    assert(VCN::allocateEngine()==&engineObject&&queueDrainEngine==&engineObject);
+    assert(VCN::allocateEngine()==&engineObject&&queueDrainEngine==&engineObject&&resetGroupReady);
+    assert(NRed::singleton().properties.at("NRedVCNResetGroupReady")==1);
     channelClass.size=0xB0;
-    assert(VCN::allocateEngine()==&engineObject&&queueDrainEngine==nullptr);
+    assert(VCN::allocateEngine()==&engineObject&&queueDrainEngine==nullptr&&resetGroupReady);
     channelClass.size=0x5d8;
+    engine.size=0x2bc;
+    assert(VCN::allocateEngine()==&engineObject&&!resetGroupReady);
+    assert(NRed::singleton().properties.at("NRedVCNResetGroupReady")==0);
+    engine.size=0x2d8;
     engine.object=nullptr;
-    assert(VCN::allocateEngine()==nullptr&&queueDrainEngine==nullptr);
+    assert(VCN::allocateEngine()==nullptr&&queueDrainEngine==nullptr&&!resetGroupReady);
     puts("PASS: four VCN2 engine slots, core and VCN allocation failure, SML selection, cast size checks and GFX access routing");
 }
 '''.replace('FUNCTIONS', functions).replace('ALLOCATION', allocation)

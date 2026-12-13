@@ -680,10 +680,16 @@ namespace
     // 时间戳永远无法推进，引发约 7 秒一次的无限 GPU Reset 循环并最终拖死 WindowServer。
     // 根因 2：原生 X5000 缺少 VCN 页错误通知路径，X5000HWLibs `_vcn_queue_reset` 经 TDR 分支调用
     // `_vcn_stop_queue`（停用队列并在无其他活跃队列时关闭 VCN 引擎）后直接返回成功，既不重新拉起队列/引擎，
-    // 也不重新使能时间戳中断。
+    // 也不重新使能时间戳中断；而且只要存在其他活跃 VCN 队列（例如 `VCN0Dec` 挂死时编码端已开启，或单独
+    // 编码挂死时 `startQueue` 同时拉起了 `VCN0Enc` 与 `VCN0EncLLQ` 两个队列），单队列 `_vcn_stop_queue`
+    // 无法让 `active_queue_count` 归零，导致 `_engine_uninitialize` / `_engine_initialize` 根本不会执行，
+    // VCN2 硬件/固件持续卡死并重复 ~7 秒 Reset 直至拖死 WindowServer。
     // 这里：
-    // 1) 在 `AMDVCN2HWEngine::reset` 中采集并清除 MMHUB 故障，调用原生 `initHardware`（`_vcn_start_queue`）
-    //    重启引擎/队列，并通过 `enableTimestampInterrupt` 重新使能时间戳中断；
+    // 1) 在 `AMDVCN2HWEngine::reset` 中采集 MMHUB 故障，按原生队列引用计数对挂死环及同引擎全部活跃伴随环
+    //    执行 `_vcn_queue_reset`（合并 `outMask` 使 X5000 同步重置并重放所有受影响通道），让 HWLibs
+    //    `active_queue_count` 真正归零并触发 `_engine_uninitialize`（TDR 标志 `0x10` 跳过空等直接硬复位），
+    //    清除 MMHUB 故障后再按原生 `initHardware`（`_vcn_start_queue` -> `_engine_initialize`）逐环拉起，
+    //    并通过 `enableTimestampInterrupt` 重新使能时间戳中断；
     // 2) 在 VCN2 Dec/Enc/EncLLQ 虚表的 `commitIndirectCommandBuffer` 槽拦截 `flags & 2` 或 `ibSize == 0`
     //    的仅 fence 重放帧，用模板尾部原生 NOP 覆盖 IB 槽、通过 IPI 修补 fence 时间戳后提交硬件。
     struct VMFaultInfo
@@ -711,6 +717,7 @@ namespace
     constexpr size_t ResetRingBase                = 0x50;
     constexpr size_t ResetQueueTypeBase           = 0x1A0;
     constexpr size_t ResetQueueStride             = 0x8;
+    constexpr size_t EngineEnabledOffset          = 0x10;
     constexpr size_t VmmGetterSlot                = 0x2E8;
     constexpr UInt64 MMHubInvSlowNs               = 2 * NsPerMs;
 
@@ -760,7 +767,11 @@ namespace
     GetContextForVMIDFn        getContextForVMID5000{nullptr};
     mach_vm_address_t          programAndInvalidateVMOriginal{0};
     bool                       vmmGetterVerified{false};
+    UInt32                     resetDecUsersOffset{0}, resetEncUsersOffset{0};
+    bool                       resetUsersVerified{false};
+    bool                       resetGroupReady{false};
     UInt32                     vcnResetCount{0}, vcnResetRestarted{0}, vcnResetFailed{0}, vcnResetIrqFailed{0};
+    UInt32                     vcnResetGroupCount{0};
     UInt32                     vcnFaultCount{0}, vcnFaultCleared{0};
     UInt32                     vcnFenceReplayCount{0}, vcnFenceReplayFail{0};
     UInt32                     mmhubInvCount{0}, mmhubInvSlow{0}, mmhubInvMaxUs{0};
@@ -861,8 +872,44 @@ namespace
             }
         }
 
-        // 先走原生 TDR 停用流程（`_vcn_stop_queue`），让 VCN 停止后再清 MMHUB 故障，最后重启队列/引擎。
-        auto result = resetEngineOriginal(self, ringType, outMask);
+        // 先走原生 TDR 停用流程（`_vcn_stop_queue`）：连同挂死环与同引擎其他活跃伴随环一起停用，
+        // 使 HWLibs `active_queue_count` 归零并真正执行 `_engine_uninitialize`，再清 MMHUB 故障并逐环重启。
+        bool   stopped[MaxVCNResetRings]{};
+        UInt32 stoppedQueue[MaxVCNResetRings]{};
+        UInt32 combinedMask{0};
+        UInt32 primaryMask{0};
+        auto   result = resetEngineOriginal(self, ringType, &primaryMask);
+        if (result && primaryMask != 0) {
+            stopped[ringType]      = true;
+            stoppedQueue[ringType] = queueType;
+            combinedMask          |= primaryMask;
+        }
+
+        UInt32     groupStopped{stopped[ringType] ? 1U : 0U};
+        UInt32     decUsers{0}, encUsers{0};
+        const bool engineEnabled = queueField<UInt8>(self, EngineEnabledOffset) == 1;
+        if (result && primaryMask != 0 && engineEnabled && __atomic_load_n(&resetGroupReady, __ATOMIC_ACQUIRE)) {
+            decUsers = queueField<UInt32>(self, resetDecUsersOffset);
+            encUsers = queueField<UInt32>(self, resetEncUsersOffset);
+            for (UInt32 r = 0; r < MaxVCNResetRings; ++r) {
+                if (r == ringType) { continue; }
+                const auto  otherQueue = queueField<UInt32>(self, ResetQueueTypeBase + static_cast<size_t>(r) * ResetQueueStride);
+                const auto* otherRing  = queueField<void*>(self, ResetRingBase + static_cast<size_t>(r) * sizeof(void*));
+                if (otherQueue > MaxVCNQueueType || !otherRing) { continue; }
+                const bool otherActive = (otherQueue == 0) ? (decUsers != 0) : (encUsers != 0);
+                if (!otherActive) { continue; }
+                UInt32 subMask{0};
+                if (resetEngineOriginal(self, r, &subMask) && subMask != 0) {
+                    stopped[r]      = true;
+                    stoppedQueue[r] = otherQueue;
+                    combinedMask   |= subMask;
+                    ++groupStopped;
+                }
+                else {
+                    SYSLOG("VCN", "reset#%u companion stop FAILED ring=%u q=%u", resets, r, otherQueue);
+                }
+            }
+        }
 
         if (hasFault && vmm && clearVMFault5000) {
             clearVMFault5000(vmm, MMHubType);
@@ -870,9 +917,20 @@ namespace
             NRed::singleton().setProp32("NRedVCNFaultCleared", cleared);
         }
 
-        if (result && outMask && *outMask != 0 && initHardwareOriginal) {
-            const auto restarted = initHardwareOriginal(self, queueType + VCNQueueDrain::DecodeChannel);
-            if (restarted) {
+        if (result && combinedMask != 0 && initHardwareOriginal) {
+            bool   restartedAll{true};
+            UInt32 restartedCount{0};
+            for (UInt32 r = 0; r < MaxVCNResetRings; ++r) {
+                if (!stopped[r]) { continue; }
+                if (initHardwareOriginal(self, stoppedQueue[r] + VCNQueueDrain::DecodeChannel)) {
+                    ++restartedCount;
+                }
+                else {
+                    restartedAll = false;
+                    SYSLOG("VCN", "reset#%u restart FAILED ring=%u q=%u", resets, r, stoppedQueue[r]);
+                }
+            }
+            if (restartedAll && restartedCount == groupStopped) {
                 recordHardwareInitStamp();
                 const auto irqOk = enableTimestampInterruptOriginal ? enableTimestampInterruptOriginal(self) : true;
                 if (!irqOk) {
@@ -881,19 +939,25 @@ namespace
                 }
                 const auto okCount = __atomic_add_fetch(&vcnResetRestarted, 1U, __ATOMIC_RELAXED);
                 NRed::singleton().setProp32("NRedVCNResetRestarted", okCount);
-                SYSLOG("VCN", "reset#%u ring=%u q=%u restarted ok (fault=%u irq=%u)", resets, ringType, queueType,
+                if (groupStopped > 1U) {
+                    const auto grpCount = __atomic_add_fetch(&vcnResetGroupCount, 1U, __ATOMIC_RELAXED);
+                    NRed::singleton().setProp32("NRedVCNResetGroupCount", grpCount);
+                }
+                SYSLOG("VCN", "reset#%u ring=%u q=%u restarted %u/%u ok (dec=%u enc=%u mask=0x%X fault=%u irq=%u)",
+                       resets, ringType, queueType, restartedCount, groupStopped, decUsers, encUsers, combinedMask,
                        hasFault ? 1U : 0U, irqOk ? 1U : 0U);
             }
             else {
                 const auto failCount = __atomic_add_fetch(&vcnResetFailed, 1U, __ATOMIC_RELAXED);
                 NRed::singleton().setProp32("NRedVCNResetFailed", failCount);
-                *outMask = 0;
-                result   = false;
-                SYSLOG("VCN", "reset#%u ring=%u q=%u restart FAILED (fault=%u)", resets, ringType, queueType,
-                       hasFault ? 1U : 0U);
+                combinedMask = 0;
+                result       = false;
+                SYSLOG("VCN", "reset#%u ring=%u q=%u restart FAILED (%u/%u, fault=%u)", resets, ringType, queueType,
+                       restartedCount, groupStopped, hasFault ? 1U : 0U);
             }
         }
 
+        if (outMask) { *outMask = combinedMask; }
         NRed::singleton().setProp32("NRedVCNResets", resets);
         publishMMHubInvStats(true);
         return result;
@@ -1084,7 +1148,26 @@ namespace
         resetSlot                        = reinterpret_cast<mach_vm_address_t>(resetEngine);
         MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
 
+        // 从原生 stopQueue 提取并校验 decUsers / encUsers 偏移，启用多队列联合复位。
+        constexpr size_t StopVerifyWindow = 0x100;
+        mach_vm_address_t stopAddr{0};
+        VCNQueueDrain::Layout stopLayout{};
+        if (size >= StopVerifyWindow && resolve(patcher, id, StopQueueSymbol, stopAddr, slide, size)
+            && stopAddr >= slide && stopAddr - slide <= size - StopVerifyWindow
+            && VCNQueueDrain::readStop(reinterpret_cast<const UInt8*>(stopAddr), StopVerifyWindow, stopLayout))
+        {
+            resetDecUsersOffset = stopLayout.users[0];
+            resetEncUsersOffset = stopLayout.users[1];
+            resetUsersVerified  = true;
+        }
+        else {
+            resetDecUsersOffset = 0;
+            resetEncUsersOffset = 0;
+            resetUsersVerified  = false;
+        }
+
         NRed::singleton().setProp32("NRedVCNResets", 0);
+        NRed::singleton().setProp32("NRedVCNResetGroupCount", 0);
         NRed::singleton().setProp32("NRedVCNFaultCount", 0);
         return 1;
     }
@@ -1267,6 +1350,10 @@ void* VCN::allocateEngine()
         const auto enabled = engine && queueDrainLayoutFits();
         __atomic_store_n(&queueDrainEngine, enabled ? engine : nullptr, __ATOMIC_RELEASE);
     }
+    const bool groupReady = engine && resetUsersVerified
+        && resetEncUsersOffset + sizeof(UInt32) <= engineClass->getClassSize();
+    __atomic_store_n(&resetGroupReady, groupReady, __ATOMIC_RELEASE);
+    NRed::singleton().setProp32("NRedVCNResetGroupReady", groupReady ? 1U : 0U);
     if (!engineAllocated) { __atomic_store_n(&loadCompleted, false, __ATOMIC_RELEASE); }
     NRed::singleton().setProp32("NRedVCNEngineAllocated", engineAllocated);
     return engine;

@@ -73,6 +73,7 @@ def load_kc_bytes():
     inv_bytes = read5(syms5['__ZN25AMDRadeonX5000_AMDGFX9VMM22programAndInvalidateVMEPK22AMD_VM_INVALIDATE_INFO'], 16)
     reset_bytes = read6(syms6['__ZN26AMDRadeonX6000_AMDHWEngine5resetE18_eAMD_HW_RING_TYPEPj'], 0x68)
     enable_irq_bytes = read6(syms6['__ZN29AMDRadeonX6000_AMDVCNHWEngine24enableTimestampInterruptEv'], 0x40)
+    stop_queue_bytes = read6(syms6['__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel'], 0x100)
     dec_commit_bytes = read6(
         syms6['__ZN32AMDRadeonX6000_AMDVCN2DecChannel27commitIndirectCommandBufferEP30AMD_SUBMIT_COMMAND_BUFFER_INFO'],
         0x1A0,
@@ -111,6 +112,7 @@ def load_kc_bytes():
         inv_bytes,
         reset_bytes,
         enable_irq_bytes,
+        stop_queue_bytes,
         dec_commit_bytes,
         enc_commit_bytes,
         dec_init_bytes,
@@ -130,13 +132,16 @@ HARNESS = r'''
 
 using UInt8 = uint8_t;
 using UInt32 = uint32_t;
+using SInt32 = int32_t;
 using UInt64 = uint64_t;
 using mach_vm_address_t = uintptr_t;
 
 #define SYSLOG(...) ((void)0)
 constexpr int KERN_SUCCESS = 0;
 constexpr UInt64 NsPerMs = 1000000;
-namespace VCNQueueDrain { constexpr UInt32 DecodeChannel = 8; }
+constexpr char StopQueueSymbol[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel";
+
+VCN_QUEUE_DRAIN_CODE
 
 static UInt64 fakeClockNs = 1000000000ULL;
 static UInt64 nowNs() { return fakeClockNs; }
@@ -206,7 +211,10 @@ static VMFaultInfo mockFault{};
 static bool mockHasCtx = true;
 static bool mockResetRet = true;
 static UInt32 mockResetMask = 0x1000;
+static UInt32 mockResetMasks[3] = {1U << 12, 1U << 13, 1U << 14};
+static bool mockUsePerRingMask = false;
 static bool mockRestartRet = true;
+static UInt32 mockFailInitChannel = 0xFFFFFFFFU;
 static bool mockEnableIrqRet = true;
 static UInt64 mockInvDelayNs = 50000; // 50us
 
@@ -230,11 +238,14 @@ static void* mockGetCtx(void* vmm, UInt32 vmid, UInt32 hub) {
 }
 static bool mockResetOrig(void*, UInt32 ringType, UInt32* outMask) {
     trace.push_back("resetOrig:" + std::to_string(ringType));
-    if (outMask) *outMask = mockResetMask;
+    if (outMask) {
+        *outMask = (mockUsePerRingMask && ringType < 3) ? mockResetMasks[ringType] : mockResetMask;
+    }
     return mockResetRet;
 }
 static bool mockInitHwOrig(void*, UInt32 ch) {
     trace.push_back("initHw:" + std::to_string(ch));
+    if (ch == mockFailInitChannel) return false;
     return mockRestartRet;
 }
 static bool mockEnableIrqOrig(void*) {
@@ -375,6 +386,80 @@ int main() {
     UInt8 otherBuf[0x300]{};
     assert(resetEngine(otherBuf, 0, &mask) == true);
     assert((trace == std::vector<std::string>{"resetOrig:0"}));
+
+    // Case E2: Multi-queue group reset when VCN0Dec hangs while VCN0Enc/VCN0EncLLQ are active (exact 22:25:27 scenario)
+    *reinterpret_cast<UInt8*>(engineBuf + EngineEnabledOffset) = 1;
+    *reinterpret_cast<void**>(engineBuf + ResetRingBase + 8) = &dummyRing;
+    *reinterpret_cast<UInt32*>(engineBuf + ResetQueueTypeBase + 8) = 1; // VCN0Enc
+    resetDecUsersOffset = 0x2B8;
+    resetEncUsersOffset = 0x2BC;
+    resetUsersVerified = true;
+    resetGroupReady = true;
+    *reinterpret_cast<UInt32*>(engineBuf + resetDecUsersOffset) = 1;
+    *reinterpret_cast<UInt32*>(engineBuf + resetEncUsersOffset) = 2;
+    mockUsePerRingMask = true;
+    mockHasFault = true;
+    mockHasCtx = true;
+    mockFault = {0x400030000ULL, 4, 0, {}, 29, 0x00000001U};
+    mockResetRet = true;
+    mockRestartRet = true;
+    mockFailInitChannel = 0xFFFFFFFFU;
+    mockEnableIrqRet = true;
+    trace.clear();
+    mask = 0;
+    assert(resetEngine(engineBuf, 0, &mask) == true);
+    assert(mask == ((1U << 12) | (1U << 13) | (1U << 14)));
+    assert((trace == std::vector<std::string>{
+        "getVMFaultInfo", "getCtx",
+        "resetOrig:0", "resetOrig:1", "resetOrig:2",
+        "clearVMFault",
+        "initHw:8", "initHw:9", "initHw:10",
+        "enableIrq"
+    }));
+    assert(NRed::singleton().props["NRedVCNResetGroupCount"] == 1);
+
+    // Case E3: Encode-only hang on VCN0EncLLQ (decUsers == 0, encUsers == 1) -> resets both EncLLQ(2) and companion Enc(1), skips idle Dec(0)
+    *reinterpret_cast<UInt32*>(engineBuf + resetDecUsersOffset) = 0;
+    *reinterpret_cast<UInt32*>(engineBuf + resetEncUsersOffset) = 1;
+    mockHasFault = false;
+    trace.clear();
+    mask = 0;
+    assert(resetEngine(engineBuf, 2, &mask) == true);
+    assert(mask == ((1U << 13) | (1U << 14)));
+    assert((trace == std::vector<std::string>{
+        "getVMFaultInfo",
+        "resetOrig:2", "resetOrig:1",
+        "initHw:9", "initHw:10",
+        "enableIrq"
+    }));
+    assert(NRed::singleton().props["NRedVCNResetGroupCount"] == 2);
+
+    // Case E4: Decode-only hang (decUsers == 1, encUsers == 0) -> resets ONLY Dec(0), does NOT touch Enc/EncLLQ
+    *reinterpret_cast<UInt32*>(engineBuf + resetDecUsersOffset) = 1;
+    *reinterpret_cast<UInt32*>(engineBuf + resetEncUsersOffset) = 0;
+    trace.clear();
+    mask = 0;
+    assert(resetEngine(engineBuf, 0, &mask) == true);
+    assert(mask == (1U << 12));
+    assert((trace == std::vector<std::string>{"getVMFaultInfo", "resetOrig:0", "initHw:8", "enableIrq"}));
+    assert(NRed::singleton().props["NRedVCNResetGroupCount"] == 2);
+
+    // Case E5: Companion ring restart fails -> fails closed, clears outMask, skips enableIrq
+    *reinterpret_cast<UInt32*>(engineBuf + resetDecUsersOffset) = 1;
+    *reinterpret_cast<UInt32*>(engineBuf + resetEncUsersOffset) = 1;
+    mockFailInitChannel = 10;
+    trace.clear();
+    mask = 0xFFFF;
+    assert(resetEngine(engineBuf, 0, &mask) == false);
+    assert(mask == 0);
+    assert((trace == std::vector<std::string>{
+        "getVMFaultInfo",
+        "resetOrig:0", "resetOrig:1", "resetOrig:2",
+        "initHw:8", "initHw:9", "initHw:10"
+    }));
+    mockFailInitChannel = 0xFFFFFFFFU;
+    mockUsePerRingMask = false;
+    resetGroupReady = false;
 
     // Case F: programAndInvalidateVMProbe GCHUB vs MMHUB fast vs MMHUB slow
     trace.clear();
@@ -518,6 +603,7 @@ def main():
             inv_b,
             reset_b,
             enable_irq_b,
+            stop_queue_b,
             dec_commit_b,
             enc_commit_b,
             dec_init_b,
@@ -535,6 +621,7 @@ def main():
             {arr("invBytes", inv_b)}
             {arr("resetBytes", reset_b)}
             {arr("enableIrqBytes", enable_irq_b)}
+            {arr("stopQueueBytes", stop_queue_b)}
             {arr("decCommitBytes", dec_commit_b)}
             {arr("encCommitBytes", enc_commit_b)}
             {arr("decInitBytes", dec_init_b)}
@@ -560,6 +647,7 @@ def main():
 
             memcpy(img6.data() + 0x1000, resetBytes, sizeof(resetBytes));
             memcpy(img6.data() + 0x1200, enableIrqBytes, sizeof(enableIrqBytes));
+            memcpy(img6.data() + 0x1300, stopQueueBytes, sizeof(stopQueueBytes));
             memcpy(img6.data() + 0x1400, decCommitBytes, sizeof(decCommitBytes));
             memcpy(img6.data() + 0x1800, encCommitBytes, sizeof(encCommitBytes));
             memcpy(img6.data() + 0x1C00, decInitBytes, sizeof(decInitBytes));
@@ -567,6 +655,7 @@ def main():
 
             const auto resetAddr     = base6 + 0x1000;
             const auto enableIrqAddr = base6 + 0x1200;
+            const auto stopQueueAddr = base6 + 0x1300;
             const auto decCommitAddr = base6 + 0x1400;
             const auto encCommitAddr = base6 + 0x1800;
             const auto decInitAddr   = base6 + 0x1C00;
@@ -587,6 +676,7 @@ def main():
             KernelPatcher kp6;
             kp6.symbols["__ZN26AMDRadeonX6000_AMDHWEngine5resetE18_eAMD_HW_RING_TYPEPj"] = resetAddr;
             kp6.symbols["__ZN29AMDRadeonX6000_AMDVCNHWEngine24enableTimestampInterruptEv"] = enableIrqAddr;
+            kp6.symbols[StopQueueSymbol] = stopQueueAddr;
             kp6.symbols["__ZTV32AMDRadeonX6000_AMDVCN2DecChannel"] = decVtAddr;
             kp6.symbols["__ZTV32AMDRadeonX6000_AMDVCN2EncChannel"] = encVtAddr;
             kp6.symbols["__ZTV35AMDRadeonX6000_AMDVCN2EncLLQChannel"] = llqVtAddr;
@@ -604,11 +694,12 @@ def main():
             img6[0x1200 + 0x1B] ^= 1;
             assert(installResetFix(kp6, 1, base6, img6.size(), false) == 2);
             img6[0x1200 + 0x1B] ^= 1;
-            // Exact live KC bytes -> must succeed with 1 and replace slot
+            // Exact live KC bytes -> must succeed with 1, replace slot, and verify stopQueue user-count offsets
             assert(installResetFix(kp6, 1, base6, img6.size(), false) == 1);
             assert(*reinterpret_cast<mach_vm_address_t*>(engVtAddr + ResetSlot) == reinterpret_cast<mach_vm_address_t>(resetEngine));
             assert(resetEngineOriginal == reinterpret_cast<ResetEngineAction>(resetAddr));
             assert(enableTimestampInterruptOriginal == reinterpret_cast<EnableTimestampInterruptFn>(enableIrqAddr));
+            assert(resetUsersVerified && resetDecUsersOffset == 0x2B8 && resetEncUsersOffset == 0x2BC);
 
             // Validate installFenceReplayFix against live KC bytes
             assert(installFenceReplayFix(kp6, 1, base6, img6.size(), true) == 0);
@@ -633,10 +724,14 @@ def main():
         }}
         '''
 
+    qd_source = (ROOT / 'NootedRed/VCNQueueDrain.hpp').read_text()
+    qd_code = qd_source[qd_source.index('namespace VCNQueueDrain'):]
+
     cpp = WORK / 'test.cpp'
     exe = WORK / 'test'
     cpp.write_text(
-        HARNESS.replace('RESOLVE_FN', resolve_fn)
+        HARNESS.replace('VCN_QUEUE_DRAIN_CODE', qd_code)
+               .replace('RESOLVE_FN', resolve_fn)
                .replace('RESET_CODE', reset_code)
                .replace('KC_TEST', kc_test)
     )
