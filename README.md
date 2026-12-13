@@ -1,3 +1,27 @@
+## Fork Modifications / 本分支改动说明
+
+本仓库基于 [`steve12311/NootedRed`](https://github.com/steve12311/NootedRed)（`v1.0.0-pre-release.2` / `cae601b`），在 AMD Ryzen 5000 系核显（Cezanne / DCN 2.1，macOS 26.7.3）实机验证的基础上，补充了两项底层根治修复与对应的 ABI/单元测试工具：
+
+### 1. VCN2 硬件解码卡死恢复与唤醒防死循环修复（`NootedRed/VCN.cpp`）
+- **问题**：合盖/开盖或休眠唤醒后，VCN2 硬件解码队列偶发卡死并反复重放陈旧解码任务，导致 GPU 每 ~7 秒进入一次无限重启循环，最终触发 `WindowServer` 看门狗崩溃/黑屏。
+- **修复**：完善 VCN2 重置恢复流程，并在恢复阶段改为仅回放 fence 完成包（fence-only replay），避免陈旧解码任务再次诱发挂死。
+- **状态核验（`ioreg`）**：`NRedVCNResetFix = 1`、`NRedVCNFenceReplayFix = 1`。
+
+### 2. AMD APU 外接 HDMI / DP 音频无声根治（`NootedRed/X6000FB.hpp`、`NootedRed/X6000FB.cpp`）
+- **根因**：AMD APU 核显（Renoir / Lucienne / Cezanne / Barcelo / Raven / Picasso）硬件仅提供 2～3 个有效 Azalia 音频端点，而外接显示器（尤其是 USB-C / DP 转接输出）常分配在高编号 DIG（如 `DIG3`）。AMD DC 会动态把真实端点（如 `aud = 0` / `Pin 0x03`）接入 `DIG3`，但苹果 `AMDRadeonX6000Framebuffer::reportCapabilities_LinkInfo` 仍按 6 端点独立显卡逻辑，将静态 DIG 编号查表为不存在的幽灵节点（如 `<00010900>` / `Pin 0x09`）上报给 `AppleGFXHDA`，造成音频流全部灌入空节点而无声。
+- **修复**：
+  - Hook `resource_map_pool_resources` 与导出符号 `AMDRadeonX6000_AmdRadeonFramebuffer::reportCapabilities_LinkInfo`，实时记录 DC 实际分配的 `DIG (enc) → Azalia (aud)` 映射，并将外接显示器的 `audio-codec-info` 动态修正为真实硬件端点（自动跳过 `connector-type == 2` 的内置 eDP 屏幕）。
+  - 增加 CEA-861 EDID 音频信息兜底解析，并在显示器 EDID 明确支持音频时解除部分主动 DP→HDMI 转接器触发的 `converter_disable_audio` 误屏蔽。
+  - 特征码校验采用 fail-closed 策略（若未来 macOS 升级导致内核偏移变化则自动跳过，不影响开机与显卡稳定）。
+- **状态核验（`ioreg`）**：`NRedAudioFix = 2`（`2` = 完整生效，`1` = 部分生效，`0` = 自动跳过）。
+- **启动参数开关**：如需临时关闭音频修复，可添加 boot-arg `-NRedNoAudioFix`。
+
+### 3. 构建与验证脚本
+- `tools/build_standalone_kext.py`：本地独立编译 Release 版 `NootedRed.kext`。
+- `tools/test_vcn_reset_fix.py`、`tools/test_audio_fix.py`：针对本机 live KernelCollection 的 ABI 校验与单元测试。
+
+---
+
 # NootedRed ![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/ChefKissInc/NootedRed/main.yml?branch=master&logo=github&style=for-the-badge) [![Release Badge](https://img.shields.io/github/v/release/ChefKissInc/NootedRed?include_prereleases&style=for-the-badge&sort=semver&color=blue)](https://github.com/ChefKissInc/NootedRed/releases) [![Downloads Badge](https://img.shields.io/github/downloads/ChefKissInc/NootedRed/total?style=for-the-badge)](https://github.com/ChefKissInc/NootedRed/releases/latest) ![Written by humans, not AI](https://img.shields.io/badge/written_by_humans-not_ai-blue?style=for-the-badge)
 
 > [!CAUTION]
