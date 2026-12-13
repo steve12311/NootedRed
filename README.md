@@ -7,10 +7,10 @@
 
 本仓库基于 [`steve12311/NootedRed`](https://github.com/steve12311/NootedRed)（`v1.0.0-pre-release.2` / `cae601b`），在 AMD Ryzen 5000 系核显（Cezanne / DCN 2.1，macOS 26.7.3）实机验证的基础上，补充了两项底层根治修复与对应的 ABI/单元测试工具：
 
-### 1. VCN2 硬件解码卡死恢复与唤醒防死循环修复（`NootedRed/VCN.cpp`）
-- **问题**：合盖/开盖或休眠唤醒后，VCN2 硬件解码队列偶发卡死并反复重放陈旧解码任务，导致 GPU 每 ~7 秒进入一次无限重启循环，最终触发 `WindowServer` 看门狗崩溃/黑屏。
-- **修复**：完善 VCN2 重置恢复流程，并在恢复阶段改为仅回放 fence 完成包（fence-only replay），避免陈旧解码任务再次诱发挂死。
-- **状态核验（`ioreg`）**：`NRedVCNResetFix = 1`、`NRedVCNFenceReplayFix = 1`。
+### 1. VCN2 硬件编解码卡死恢复与多队列联合复位修复（`NootedRed/VCN.cpp`）
+- **问题**：合盖/开盖、休眠唤醒或编解码并发期间，VCN2 队列偶发卡死并反复重放陈旧任务，导致 GPU 每 ~7 秒进入一次无限重启循环，最终触发 `WindowServer` 看门狗崩溃/黑屏；同时由于 `AMDRadeonX5000HWLibs::_vcn_stop_queue` 仅在 `active_queue_count == 0` 时执行硬件级 `_engine_uninitialize`，当解码与编码（或编码双队列 `Enc` + `EncLLQ`）并发活跃时，单队列复位无法让 VCN2 真正掉电重建。
+- **修复**：完善 VCN2 重置恢复流程，基于校验后的原生 `stopQueue` `decUsers`/`encUsers` 偏移对同引擎全部活跃伴随环执行联合停用/重启并合并 `outMask` 同步重放通道，同时在恢复阶段改为仅回放 fence 完成包（fence-only replay），避免陈旧任务再次诱发挂死。
+- **状态核验（`ioreg`）**：`NRedVCNResetFix = 1`、`NRedVCNResetGroupReady = 1`、`NRedVCNFenceReplayFix = 1`。
 
 ### 2. AMD APU 外接 HDMI / DP 音频无声根治（`NootedRed/X6000FB.hpp`、`NootedRed/X6000FB.cpp`）
 - **根因**：AMD APU 核显（Renoir / Lucienne / Cezanne / Barcelo / Raven / Picasso）硬件仅提供 2～3 个有效 Azalia 音频端点，而外接显示器（尤其是 USB-C / DP 转接输出）常分配在高编号 DIG（如 `DIG3`）。AMD DC 会动态把真实端点（如 `aud = 0` / `Pin 0x03`）接入 `DIG3`，但苹果 `AMDRadeonX6000Framebuffer::reportCapabilities_LinkInfo` 仍按 6 端点独立显卡逻辑，将静态 DIG 编号查表为不存在的幽灵节点（如 `<00010900>` / `Pin 0x09`）上报给 `AppleGFXHDA`，造成音频流全部灌入空节点而无声。
