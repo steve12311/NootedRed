@@ -204,15 +204,20 @@ namespace
         if (VCN::allocated()) { return reinterpret_cast<void* (*)(void*)>(newVideo6000)(self); }
         return reinterpret_cast<void* (*)(void*)>(newVideoOriginal)(self);
     }
+    void publishMMHubInvStats(bool force);
+
     bool clientStart(void* self, void* provider)
     {
         auto address = VCN::allocated() ? clientStart5000 : clientStart6000;
-        return reinterpret_cast<bool (*)(void*, void*)>(address)(self, provider);
+        const auto result = reinterpret_cast<bool (*)(void*, void*)>(address)(self, provider);
+        publishMMHubInvStats(false);
+        return result;
     }
     void clientStop(void* self, void* provider)
     {
         auto address = VCN::allocated() ? clientStop5000 : clientStop6000;
         reinterpret_cast<void (*)(void*, void*)>(address)(self, provider);
+        publishMMHubInvStats(false);
     }
     UInt64 surfaceCopy(void* self, void* input, UInt64 size, void* event)
     {
@@ -668,6 +673,551 @@ namespace
         return true;
     }
 
+    // VCN Reset 恢复、VCN2 仅 Fence 重放修复与 MMHUB 诊断探针。
+    // 根因 1：原生 X6000 的 `AMDVCN2DecChannel` / `AMDVCN2EncChannel`（含 `EncLLQ`）在
+    // `commitIndirectCommandBuffer` 中存在双缺陷：`flags & 0x2`（`SKIP_IB`，即 TDR 跳过罪魁任务 IB 的
+    // 仅 fence 重放）会直接返回而不提交任何帧；即使无此标志，`ibSize == 0` 也会跳过 fence 补丁，导致硬件
+    // 时间戳永远无法推进，引发约 7 秒一次的无限 GPU Reset 循环并最终拖死 WindowServer。
+    // 根因 2：原生 X5000 缺少 VCN 页错误通知路径，X5000HWLibs `_vcn_queue_reset` 经 TDR 分支调用
+    // `_vcn_stop_queue`（停用队列并在无其他活跃队列时关闭 VCN 引擎）后直接返回成功，既不重新拉起队列/引擎，
+    // 也不重新使能时间戳中断。
+    // 这里：
+    // 1) 在 `AMDVCN2HWEngine::reset` 中采集并清除 MMHUB 故障，调用原生 `initHardware`（`_vcn_start_queue`）
+    //    重启引擎/队列，并通过 `enableTimestampInterrupt` 重新使能时间戳中断；
+    // 2) 在 VCN2 Dec/Enc/EncLLQ 虚表的 `commitIndirectCommandBuffer` 槽拦截 `flags & 2` 或 `ibSize == 0`
+    //    的仅 fence 重放帧，用模板尾部原生 NOP 覆盖 IB 槽、通过 IPI 修补 fence 时间戳后提交硬件。
+    struct VMFaultInfo
+    {
+        UInt64 gpuAddr{0};
+        UInt32 vmid{0};
+        UInt8  rw{0};
+        UInt8  pad[3]{};
+        UInt32 clientId{0};
+        UInt32 rawStatus{0};
+    };
+    static_assert(sizeof(VMFaultInfo) == 0x18);
+    static_assert(__builtin_offsetof(VMFaultInfo, vmid) == 0x8);
+    static_assert(__builtin_offsetof(VMFaultInfo, rw) == 0xC);
+    static_assert(__builtin_offsetof(VMFaultInfo, clientId) == 0x10);
+    static_assert(__builtin_offsetof(VMFaultInfo, rawStatus) == 0x14);
+
+    constexpr UInt32 MMHubType                    = 1;
+    constexpr UInt32 MaxVCNResetRings             = 3;
+    constexpr UInt32 MaxVCNQueueType              = 2;
+    constexpr size_t ResetSlot                    = 0x1E8;
+    constexpr size_t EnableTimestampInterruptSlot = 0x2A8;
+    constexpr size_t CommitIndirectBufferSlot     = 0x2F8;
+    constexpr size_t ResetHardwareOffset          = 0x18;
+    constexpr size_t ResetRingBase                = 0x50;
+    constexpr size_t ResetQueueTypeBase           = 0x1A0;
+    constexpr size_t ResetQueueStride             = 0x8;
+    constexpr size_t VmmGetterSlot                = 0x2E8;
+    constexpr UInt64 MMHubInvSlowNs               = 2 * NsPerMs;
+
+    constexpr size_t SubmitFlagsOffset            = 0x0;
+    constexpr size_t SubmitTimestampOffset        = 0x18;
+    constexpr size_t SubmitIBSizeOffset           = 0x4C;
+    constexpr UInt32 SubmitFlagSkipIB             = 0x2;
+    constexpr size_t ChannelInstOffset            = 0x138;
+    constexpr size_t ChannelIpiOffset             = 0x140;
+    constexpr size_t ChannelQueueTypeOffset       = 0x150;
+    constexpr size_t ChannelTemplateOffset        = 0x158;
+    constexpr size_t IpiGetCmdInfoSlot            = 0x90;
+    constexpr size_t IpiBuildCmdSlot              = 0x98;
+    constexpr size_t IpiSubmitFrameSlot           = 0xA0;
+
+    constexpr size_t DecFrameSize                 = 0x100;
+    constexpr size_t DecIBOffset                  = 0x10;
+    constexpr size_t DecIBSize                    = 0x38;
+    constexpr size_t DecFenceOffset               = 0x48;
+    constexpr size_t DecNopSrcOffset              = 0x78;
+    constexpr UInt32 DecFenceCmd                  = 0x2;
+
+    constexpr size_t EncFrameSize                 = 0x80;
+    constexpr size_t EncIBOffset                  = 0x00;
+    constexpr size_t EncIBSize                    = 0x14;
+    constexpr size_t EncFenceOffset               = 0x14;
+    constexpr size_t EncNopSrcOffset              = 0x2C;
+    constexpr UInt32 EncFenceCmd                  = 0x15;
+
+    using ResetEngineAction          = bool (*)(void*, UInt32, UInt32*);
+    using EnableTimestampInterruptFn = bool (*)(void*);
+    using CommitIndirectBufferFn     = UInt32 (*)(void*, void*);
+    using IpiGetCmdInfoFn            = UInt32 (*)(void*, UInt32, UInt32, UInt32, UInt32*);
+    using IpiBuildCmdFn              = UInt32 (*)(void*, UInt32, UInt32, const void*, void*);
+    using IpiSubmitFrameFn           = UInt32 (*)(void*, UInt32, UInt32, void*);
+    using GetVMFaultInfoFn           = bool (*)(void*, UInt32, VMFaultInfo*);
+    using ClearVMFaultFn             = void (*)(void*, UInt32);
+    using GetContextForVMIDFn        = void* (*)(void*, UInt32, UInt32);
+    using ProgramInvalidateVMFn      = void (*)(void*, const void*);
+
+    ResetEngineAction          resetEngineOriginal{nullptr};
+    EnableTimestampInterruptFn enableTimestampInterruptOriginal{nullptr};
+    CommitIndirectBufferFn     commitDecOriginal{nullptr};
+    CommitIndirectBufferFn     commitEncOriginal{nullptr};
+    GetVMFaultInfoFn           getVMFaultInfo5000{nullptr};
+    ClearVMFaultFn             clearVMFault5000{nullptr};
+    GetContextForVMIDFn        getContextForVMID5000{nullptr};
+    mach_vm_address_t          programAndInvalidateVMOriginal{0};
+    bool                       vmmGetterVerified{false};
+    UInt32                     vcnResetCount{0}, vcnResetRestarted{0}, vcnResetFailed{0}, vcnResetIrqFailed{0};
+    UInt32                     vcnFaultCount{0}, vcnFaultCleared{0};
+    UInt32                     vcnFenceReplayCount{0}, vcnFenceReplayFail{0};
+    UInt32                     mmhubInvCount{0}, mmhubInvSlow{0}, mmhubInvMaxUs{0};
+    bool                       mmhubInvDirty{false};
+
+    void recordHardwareInitStamp()
+    {
+        const auto stamp = nowNs();
+        auto previous = __atomic_load_n(&lastHardwareInit, __ATOMIC_RELAXED);
+        while (previous < stamp
+               && !__atomic_compare_exchange_n(&lastHardwareInit, &previous, stamp, true,
+                                               __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
+    }
+
+    void publishMMHubInvStats(const bool force)
+    {
+        if (!programAndInvalidateVMOriginal) { return; }
+        if (!force && !__atomic_exchange_n(&mmhubInvDirty, false, __ATOMIC_ACQ_REL)) { return; }
+        NRed::singleton().setProp32("NRedMMHubInvCount", __atomic_load_n(&mmhubInvCount, __ATOMIC_RELAXED));
+        NRed::singleton().setProp32("NRedMMHubInvMaxUs", __atomic_load_n(&mmhubInvMaxUs, __ATOMIC_RELAXED));
+        NRed::singleton().setProp32("NRedMMHubInvSlow", __atomic_load_n(&mmhubInvSlow, __ATOMIC_RELAXED));
+    }
+
+    void programAndInvalidateVMProbe(void* self, const void* info)
+    {
+        const auto original = reinterpret_cast<ProgramInvalidateVMFn>(programAndInvalidateVMOriginal);
+        if (!info || *static_cast<const UInt32*>(info) != MMHubType) {
+            original(self, info);
+            return;
+        }
+        const auto start = nowNs();
+        original(self, info);
+        const auto end   = nowNs();
+        const auto dtNs  = end >= start ? (end - start) : 0;
+        const auto dtUs  = dtNs / 1000 > 0xFFFFFFFFULL ? 0xFFFFFFFFU : static_cast<UInt32>(dtNs / 1000);
+        const auto count = __atomic_add_fetch(&mmhubInvCount, 1U, __ATOMIC_RELAXED);
+        bool       dirty = (count == 1U || (count & 63U) == 0U);
+
+        auto prevMax = __atomic_load_n(&mmhubInvMaxUs, __ATOMIC_RELAXED);
+        while (dtUs > prevMax
+               && !__atomic_compare_exchange_n(&mmhubInvMaxUs, &prevMax, dtUs, true,
+                                               __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+        if (dtUs > prevMax && dtUs - prevMax >= 50U) { dirty = true; }
+
+        if (dtNs >= MMHubInvSlowNs) {
+            const auto slow = __atomic_add_fetch(&mmhubInvSlow, 1U, __ATOMIC_RELAXED);
+            dirty = true;
+            if (slow <= 16U) {
+                SYSLOG("VCN", "mmhub invalidate slow=%uus count=%u slowTotal=%u", dtUs, count, slow);
+            }
+        }
+        if (dirty) { __atomic_store_n(&mmhubInvDirty, true, __ATOMIC_RELEASE); }
+    }
+
+    bool resetEngine(void* self, UInt32 ringType, UInt32* outMask)
+    {
+        if (!self || self != __atomic_load_n(&bridgedEngine, __ATOMIC_ACQUIRE) || ringType >= MaxVCNResetRings) {
+            return resetEngineOriginal(self, ringType, outMask);
+        }
+        const auto queueType = queueField<UInt32>(self, ResetQueueTypeBase + static_cast<size_t>(ringType) * ResetQueueStride);
+        const auto* ring     = queueField<void*>(self, ResetRingBase + static_cast<size_t>(ringType) * sizeof(void*));
+        if (queueType > MaxVCNQueueType || !ring) {
+            return resetEngineOriginal(self, ringType, outMask);
+        }
+
+        const auto resets = __atomic_add_fetch(&vcnResetCount, 1U, __ATOMIC_RELAXED);
+        void*      vmm{nullptr};
+        bool       hasFault{false};
+        VMFaultInfo fault{};
+        bool       hasContext{false};
+
+        if (vmmGetterVerified && getVMFaultInfo5000) {
+            if (auto* hw = queueField<void*>(self, ResetHardwareOffset)) {
+                if (const auto getVmm = reinterpret_cast<void* (*)(void*)>(queueSlot(hw, VmmGetterSlot))) {
+                    vmm = getVmm(hw);
+                }
+            }
+            if (vmm) {
+                hasFault = getVMFaultInfo5000(vmm, MMHubType, &fault);
+                if (hasFault) {
+                    const auto faults = __atomic_add_fetch(&vcnFaultCount, 1U, __ATOMIC_RELAXED);
+                    if (getContextForVMID5000 && fault.vmid < 16U) {
+                        hasContext = getContextForVMID5000(vmm, fault.vmid, MMHubType) != nullptr;
+                    }
+                    NRed::singleton().setProp32("NRedVCNFaultCount", faults);
+                    NRed::singleton().setProp32("NRedVCNFaultClient", fault.clientId);
+                    NRed::singleton().setProp32("NRedVCNFaultVMID", fault.vmid);
+                    NRed::singleton().setProp32("NRedVCNFaultRW", fault.rw);
+                    NRed::singleton().setProp32("NRedVCNFaultStatus", fault.rawStatus);
+                    NRed::singleton().setProp32("NRedVCNFaultAddrLow", static_cast<UInt32>(fault.gpuAddr));
+                    NRed::singleton().setProp32("NRedVCNFaultAddrHigh", static_cast<UInt32>(fault.gpuAddr >> 32));
+                    NRed::singleton().setProp32("NRedVCNFaultHasContext", hasContext ? 1U : 0U);
+                    SYSLOG("VCN",
+                           "reset#%u ring=%u q=%u mmhub fault addr=0x%llX vmid=%u rw=%u client=%u status=0x%X ctx=%u",
+                           resets, ringType, queueType, fault.gpuAddr, fault.vmid, fault.rw, fault.clientId,
+                           fault.rawStatus, hasContext ? 1U : 0U);
+                }
+            }
+        }
+
+        // 先走原生 TDR 停用流程（`_vcn_stop_queue`），让 VCN 停止后再清 MMHUB 故障，最后重启队列/引擎。
+        auto result = resetEngineOriginal(self, ringType, outMask);
+
+        if (hasFault && vmm && clearVMFault5000) {
+            clearVMFault5000(vmm, MMHubType);
+            const auto cleared = __atomic_add_fetch(&vcnFaultCleared, 1U, __ATOMIC_RELAXED);
+            NRed::singleton().setProp32("NRedVCNFaultCleared", cleared);
+        }
+
+        if (result && outMask && *outMask != 0 && initHardwareOriginal) {
+            const auto restarted = initHardwareOriginal(self, queueType + VCNQueueDrain::DecodeChannel);
+            if (restarted) {
+                recordHardwareInitStamp();
+                const auto irqOk = enableTimestampInterruptOriginal ? enableTimestampInterruptOriginal(self) : true;
+                if (!irqOk) {
+                    const auto irqFails = __atomic_add_fetch(&vcnResetIrqFailed, 1U, __ATOMIC_RELAXED);
+                    NRed::singleton().setProp32("NRedVCNResetIrqFailed", irqFails);
+                }
+                const auto okCount = __atomic_add_fetch(&vcnResetRestarted, 1U, __ATOMIC_RELAXED);
+                NRed::singleton().setProp32("NRedVCNResetRestarted", okCount);
+                SYSLOG("VCN", "reset#%u ring=%u q=%u restarted ok (fault=%u irq=%u)", resets, ringType, queueType,
+                       hasFault ? 1U : 0U, irqOk ? 1U : 0U);
+            }
+            else {
+                const auto failCount = __atomic_add_fetch(&vcnResetFailed, 1U, __ATOMIC_RELAXED);
+                NRed::singleton().setProp32("NRedVCNResetFailed", failCount);
+                *outMask = 0;
+                result   = false;
+                SYSLOG("VCN", "reset#%u ring=%u q=%u restart FAILED (fault=%u)", resets, ringType, queueType,
+                       hasFault ? 1U : 0U);
+            }
+        }
+
+        NRed::singleton().setProp32("NRedVCNResets", resets);
+        publishMMHubInvStats(true);
+        return result;
+    }
+
+    template<size_t FrameSize, size_t IBOff, size_t IBSize, size_t FenceOff, size_t NopSrcOff, UInt32 FenceCmd>
+    UInt32 commitVCN2FenceOnly(void* self, void* info, CommitIndirectBufferFn original,
+                               [[maybe_unused]] const char* tag)
+    {
+        static_assert(IBOff + IBSize <= FenceOff);
+        static_assert(NopSrcOff + IBSize <= FrameSize);
+
+        if (!self || !info) { return original(self, info); }
+        const auto flags  = queueField<UInt32>(info, SubmitFlagsOffset);
+        const auto ibSize = queueField<UInt32>(info, SubmitIBSizeOffset);
+        if ((flags & SubmitFlagSkipIB) == 0 && ibSize != 0) { return original(self, info); }
+
+        const auto  ts   = queueField<UInt32>(info, SubmitTimestampOffset);
+        const auto* tmpl = queueField<const UInt8*>(self, ChannelTemplateOffset);
+        auto*       ipi  = queueField<void*>(self, ChannelIpiOffset);
+        if (!tmpl || !ipi) {
+            const auto fails = __atomic_add_fetch(&vcnFenceReplayFail, 1U, __ATOMIC_RELAXED);
+            NRed::singleton().setProp32("NRedVCNFenceReplayFail", fails);
+            return original(self, info);
+        }
+
+        const auto getCmdInfo  = reinterpret_cast<IpiGetCmdInfoFn>(queueSlot(ipi, IpiGetCmdInfoSlot));
+        const auto buildCmd    = reinterpret_cast<IpiBuildCmdFn>(queueSlot(ipi, IpiBuildCmdSlot));
+        const auto submitFrame = reinterpret_cast<IpiSubmitFrameFn>(queueSlot(ipi, IpiSubmitFrameSlot));
+        if (!getCmdInfo || !buildCmd || !submitFrame) {
+            const auto fails = __atomic_add_fetch(&vcnFenceReplayFail, 1U, __ATOMIC_RELAXED);
+            NRed::singleton().setProp32("NRedVCNFenceReplayFail", fails);
+            return original(self, info);
+        }
+
+        const auto qType = queueField<UInt32>(self, ChannelQueueTypeOffset);
+        const auto inst  = queueField<UInt32>(self, ChannelInstOffset);
+
+        UInt8 frame[FrameSize];
+        memcpy(frame, tmpl, FrameSize);
+        // 用模板尾部预填充的原生 NOP 覆盖 IB 占位包，避免执行已跳过/空大小的 IB。
+        memcpy(frame + IBOff, frame + NopSrcOff, IBSize);
+
+        UInt32 cmdInfo[3]{};
+        getCmdInfo(ipi, qType, inst, FenceCmd, cmdInfo);
+
+        UInt32 buildArg[8]{};
+        buildArg[0] = cmdInfo[0];
+        buildArg[2] = 0x4U;
+        buildArg[4] = ts;
+        buildCmd(ipi, qType, inst, buildArg, frame + FenceOff);
+        submitFrame(ipi, qType, inst, frame);
+
+        const auto count = __atomic_add_fetch(&vcnFenceReplayCount, 1U, __ATOMIC_RELAXED);
+        NRed::singleton().setProp32("NRedVCNFenceReplayCount", count);
+        if (count <= 16U) {
+            SYSLOG("VCN", "fence-only replay#%u %s q=%u flags=0x%X ib=%u ts=0x%X", count, tag, qType, flags, ibSize,
+                   ts);
+        }
+        return ts;
+    }
+
+    UInt32 commitVCN2Dec(void* self, void* info)
+    {
+        return commitVCN2FenceOnly<DecFrameSize, DecIBOffset, DecIBSize, DecFenceOffset, DecNopSrcOffset, DecFenceCmd>(
+            self, info, commitDecOriginal, "Dec");
+    }
+
+    UInt32 commitVCN2Enc(void* self, void* info)
+    {
+        return commitVCN2FenceOnly<EncFrameSize, EncIBOffset, EncIBSize, EncFenceOffset, EncNopSrcOffset, EncFenceCmd>(
+            self, info, commitEncOriginal, "Enc");
+    }
+
+    void prepareResetProbe5000(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size, bool disabled)
+    {
+        if (disabled) {
+            NRed::singleton().setProp32("NRedMMHubInvProbe", 0);
+            return;
+        }
+        constexpr UInt8  VmmGetterCode[] = {0x55, 0x48, 0x89, 0xE5, 0x48, 0x8B, 0x87, 0x88, 0x03, 0x00, 0x00, 0x5D, 0xC3};
+        constexpr UInt8  InvPrologue[]   = {0x55, 0x48, 0x89, 0xE5};
+        constexpr size_t TableHeader     = 2 * sizeof(mach_vm_address_t);
+        constexpr size_t VmmTableNeed    = TableHeader + VmmGetterSlot + sizeof(mach_vm_address_t);
+
+        mach_vm_address_t hwTable{0};
+        if (size >= VmmTableNeed && slide <= ~mach_vm_address_t{0} - size
+            && resolve(patcher, id, "__ZTV30AMDRadeonX5000_AMDGFX9Hardware", hwTable, slide, size)
+            && hwTable >= slide && hwTable - slide <= size - VmmTableNeed && (hwTable % sizeof(mach_vm_address_t)) == 0)
+        {
+            mach_vm_address_t getter{0};
+            memcpy(&getter, reinterpret_cast<const void*>(hwTable + TableHeader + VmmGetterSlot), sizeof(getter));
+            if (getter >= slide && getter - slide <= size - sizeof(VmmGetterCode)
+                && !memcmp(reinterpret_cast<const void*>(getter), VmmGetterCode, sizeof(VmmGetterCode)))
+            {
+                vmmGetterVerified = true;
+            }
+        }
+
+        resolve(patcher, id,
+                "__ZN25AMDRadeonX5000_AMDGFX9VMM14getVMFaultInfoE16eAMD_VM_HUB_TYPEPN23AMDRadeonX5000_AMDHWVMM13VM_FAULT_INFOE",
+                getVMFaultInfo5000, slide, size);
+        resolve(patcher, id, "__ZN25AMDRadeonX5000_AMDGFX9VMM12clearVMFaultE16eAMD_VM_HUB_TYPE",
+                clearVMFault5000, slide, size);
+        resolve(patcher, id, "__ZN23AMDRadeonX5000_AMDHWVMM17getContextForVMIDEj16eAMD_VM_HUB_TYPE",
+                getContextForVMID5000, slide, size);
+
+        constexpr char InvSym[] = "__ZN25AMDRadeonX5000_AMDGFX9VMM22programAndInvalidateVMEPK22AMD_VM_INVALIDATE_INFO";
+        mach_vm_address_t invAddr{0};
+        bool invRouted{false};
+        if (resolve(patcher, id, InvSym, invAddr, slide, size)
+            && invAddr >= slide && invAddr - slide <= size - sizeof(InvPrologue)
+            && !memcmp(reinterpret_cast<const void*>(invAddr), InvPrologue, sizeof(InvPrologue)))
+        {
+            KernelPatcher::RouteRequest route{InvSym, programAndInvalidateVMProbe, programAndInvalidateVMOriginal};
+            invRouted = patcher.routeMultiple(id, &route, 1, slide, size);
+            patcher.clearError();
+        }
+        NRed::singleton().setProp32("NRedMMHubInvProbe", invRouted ? 1U : 2U);
+        if (invRouted) {
+            NRed::singleton().setProp32("NRedMMHubInvCount", 0);
+            NRed::singleton().setProp32("NRedMMHubInvMaxUs", 0);
+            NRed::singleton().setProp32("NRedMMHubInvSlow", 0);
+        }
+    }
+
+    UInt32 installResetFix(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size, bool disabled)
+    {
+        if (disabled) { return 0; }
+        constexpr char   ResetSym[]        = "__ZN26AMDRadeonX6000_AMDHWEngine5resetE18_eAMD_HW_RING_TYPEPj";
+        constexpr char   EnableIrqSym[]    = "__ZN29AMDRadeonX6000_AMDVCNHWEngine24enableTimestampInterruptEv";
+        constexpr size_t QueueTypeCodeOff  = 0x1A;
+        constexpr size_t RingBaseCodeOff   = 0x30;
+        constexpr size_t HardwareCodeOff   = 0x5D;
+        constexpr size_t VerifyWindow      = 0x68;
+        constexpr size_t IrqVerifyWindow   = 0x40;
+        constexpr UInt8  QueueTypeCode[]   = {0x42, 0x8B, 0x8C, 0xF7, 0xA0, 0x01, 0x00, 0x00};
+        constexpr UInt8  RingBaseCode[]    = {0x4E, 0x8B, 0x7C, 0xF7, 0x50};
+        constexpr UInt8  HardwareCode[]    = {0x49, 0x8B, 0x7D, 0x18};
+        constexpr UInt8  IrqPrologue[]     = {0x55, 0x48, 0x89, 0xE5};
+        constexpr UInt8  IrqChan0Load[]    = {0x48, 0x8B, 0xBF, 0x30, 0x02, 0x00, 0x00};
+        constexpr UInt8  IrqRegisterCall[] = {0xFF, 0x90, 0xE8, 0x02, 0x00, 0x00};
+        constexpr UInt8  IrqSetStateCall[] = {0xFF, 0x90, 0x30, 0x03, 0x00, 0x00};
+
+        if (!engineVtable || !initHardwareOriginal || size < VerifyWindow || slide > ~mach_vm_address_t{0} - size) {
+            return 2;
+        }
+        mach_vm_address_t resetAddr{0}, enableIrqAddr{0};
+        if (!resolve(patcher, id, ResetSym, resetAddr, slide, size)
+            || resetAddr < slide || resetAddr - slide > size - VerifyWindow)
+        {
+            return 2;
+        }
+        const auto* code = reinterpret_cast<const UInt8*>(resetAddr);
+        if (memcmp(code + QueueTypeCodeOff, QueueTypeCode, sizeof(QueueTypeCode))
+            || memcmp(code + RingBaseCodeOff, RingBaseCode, sizeof(RingBaseCode))
+            || memcmp(code + HardwareCodeOff, HardwareCode, sizeof(HardwareCode)))
+        {
+            SYSLOG("VCN", "reset fix: AMDHWEngine::reset layout mismatch");
+            return 2;
+        }
+
+        if (!resolve(patcher, id, EnableIrqSym, enableIrqAddr, slide, size)
+            || enableIrqAddr < slide || enableIrqAddr - slide > size - IrqVerifyWindow)
+        {
+            return 2;
+        }
+        const auto* irqCode = reinterpret_cast<const UInt8*>(enableIrqAddr);
+        if (memcmp(irqCode + 0x00, IrqPrologue, sizeof(IrqPrologue))
+            || memcmp(irqCode + 0x0A, IrqChan0Load, sizeof(IrqChan0Load))
+            || memcmp(irqCode + 0x1B, IrqRegisterCall, sizeof(IrqRegisterCall))
+            || memcmp(irqCode + 0x34, IrqSetStateCall, sizeof(IrqSetStateCall)))
+        {
+            SYSLOG("VCN", "reset fix: AMDVCNHWEngine::enableTimestampInterrupt layout mismatch");
+            return 2;
+        }
+
+        auto& resetSlot     = *reinterpret_cast<mach_vm_address_t*>(engineVtable + ResetSlot);
+        const auto irqSlot  = *reinterpret_cast<const mach_vm_address_t*>(engineVtable + EnableTimestampInterruptSlot);
+        if (resetSlot != resetAddr || irqSlot != enableIrqAddr) { return 2; }
+        if (MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS) { return 2; }
+        if (resetSlot != resetAddr) {
+            MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
+            return 2;
+        }
+        resetEngineOriginal              = reinterpret_cast<ResetEngineAction>(resetAddr);
+        enableTimestampInterruptOriginal = reinterpret_cast<EnableTimestampInterruptFn>(enableIrqAddr);
+        resetSlot                        = reinterpret_cast<mach_vm_address_t>(resetEngine);
+        MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
+
+        NRed::singleton().setProp32("NRedVCNResets", 0);
+        NRed::singleton().setProp32("NRedVCNFaultCount", 0);
+        return 1;
+    }
+
+    UInt32 installFenceReplayFix(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size, bool disabled)
+    {
+        if (disabled) { return 0; }
+        constexpr char DecVtableSym[] = "__ZTV32AMDRadeonX6000_AMDVCN2DecChannel";
+        constexpr char EncVtableSym[] = "__ZTV32AMDRadeonX6000_AMDVCN2EncChannel";
+        constexpr char LlqVtableSym[] = "__ZTV35AMDRadeonX6000_AMDVCN2EncLLQChannel";
+        constexpr char DecCommitSym[] =
+            "__ZN32AMDRadeonX6000_AMDVCN2DecChannel27commitIndirectCommandBufferEP30AMD_SUBMIT_COMMAND_BUFFER_INFO";
+        constexpr char EncCommitSym[] =
+            "__ZN32AMDRadeonX6000_AMDVCN2EncChannel27commitIndirectCommandBufferEP30AMD_SUBMIT_COMMAND_BUFFER_INFO";
+        constexpr char DecInitFrameSym[] =
+            "__ZN32AMDRadeonX6000_AMDVCN2DecChannel36initializeIndirectCommandBufferFrameEv";
+        constexpr char EncInitFrameSym[] =
+            "__ZN32AMDRadeonX6000_AMDVCN2EncChannel36initializeIndirectCommandBufferFrameEv";
+
+        constexpr size_t TableHeader     = 2 * sizeof(mach_vm_address_t);
+        constexpr size_t TableNeed       = TableHeader + CommitIndirectBufferSlot + sizeof(mach_vm_address_t);
+        constexpr size_t CommitWindow    = 0x1A0;
+        constexpr size_t InitFrameWindow = 0x90;
+
+        constexpr UInt8 LoadTsTmpl[]    = {0x8B, 0x5E, 0x18, 0x48, 0x8B, 0xB7, 0x58, 0x01, 0x00, 0x00};
+        constexpr UInt8 DecCopySize[]   = {0xBA, 0x00, 0x01, 0x00, 0x00};
+        constexpr UInt8 EncCopySize[]   = {0xBA, 0x80, 0x00, 0x00, 0x00};
+        constexpr UInt8 SkipIBTest[]    = {0x41, 0xF6, 0x45, 0x00, 0x02};
+        constexpr UInt8 ZeroIBTest[]    = {0x41, 0x83, 0x7D, 0x4C, 0x00};
+        constexpr UInt8 DecIpiFence[]   = {0x49, 0x8B, 0xBE, 0x40, 0x01, 0x00, 0x00, 0x41, 0x8B, 0xB6,
+                                           0x50, 0x01, 0x00, 0x00, 0x41, 0x8B, 0x96, 0x38, 0x01, 0x00,
+                                           0x00, 0x48, 0x8B, 0x07, 0xB9, 0x02, 0x00, 0x00, 0x00};
+        constexpr UInt8 EncIpiFence[]   = {0x49, 0x8B, 0xBE, 0x40, 0x01, 0x00, 0x00, 0x41, 0x8B, 0xB6,
+                                           0x50, 0x01, 0x00, 0x00, 0x41, 0x8B, 0x96, 0x38, 0x01, 0x00,
+                                           0x00, 0x48, 0x8B, 0x07, 0xB9, 0x15, 0x00, 0x00, 0x00};
+        constexpr UInt8 IpiCall90[]     = {0xFF, 0x90, 0x90, 0x00, 0x00, 0x00};
+        constexpr UInt8 DecFenceDst[]   = {0x4C, 0x8D, 0x85, 0xF0, 0xFE, 0xFF, 0xFF};
+        constexpr UInt8 EncFenceDst[]   = {0x4C, 0x8D, 0x85, 0x3C, 0xFF, 0xFF, 0xFF};
+        constexpr UInt8 IpiCall98[]     = {0xFF, 0x90, 0x98, 0x00, 0x00, 0x00};
+        constexpr UInt8 IpiCallA0[]     = {0xFF, 0x90, 0xA0, 0x00, 0x00, 0x00};
+
+        constexpr UInt8 DecFrameDwords[] = {0xC7, 0x87, 0xD8, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00};
+        constexpr UInt8 DecInitIB[]      = {0x49, 0x8D, 0x76, 0x10};
+        constexpr UInt8 DecInitFence[]   = {0x49, 0x8D, 0x76, 0x48};
+        constexpr UInt8 DecInitTrap[]    = {0x49, 0x8D, 0x76, 0x68};
+        constexpr UInt8 DecInitEnd[]     = {0x49, 0x83, 0xC6, 0x70};
+
+        constexpr UInt8 EncFrameDwords[] = {0xC7, 0x87, 0xD8, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00};
+        constexpr UInt8 EncInitFence[]   = {0x49, 0x8D, 0x76, 0x14};
+        constexpr UInt8 EncInitTrap[]    = {0x49, 0x8D, 0x76, 0x24};
+        constexpr UInt8 EncInitEnd[]     = {0x49, 0x83, 0xC6, 0x28};
+
+        if (size < TableNeed || size < CommitWindow || slide > ~mach_vm_address_t{0} - size) { return 2; }
+
+        mach_vm_address_t decTable{0}, encTable{0}, llqTable{0};
+        mach_vm_address_t decCommit{0}, encCommit{0}, decInit{0}, encInit{0};
+        const auto inRange = [slide, size](mach_vm_address_t addr, size_t need) {
+            return addr >= slide && addr - slide <= size - need;
+        };
+        if (!resolve(patcher, id, DecVtableSym, decTable, slide, size)
+            || !resolve(patcher, id, EncVtableSym, encTable, slide, size)
+            || !resolve(patcher, id, LlqVtableSym, llqTable, slide, size)
+            || !resolve(patcher, id, DecCommitSym, decCommit, slide, size)
+            || !resolve(patcher, id, EncCommitSym, encCommit, slide, size)
+            || !resolve(patcher, id, DecInitFrameSym, decInit, slide, size)
+            || !resolve(patcher, id, EncInitFrameSym, encInit, slide, size)
+            || !inRange(decTable, TableNeed) || (decTable % sizeof(mach_vm_address_t)) != 0
+            || !inRange(encTable, TableNeed) || (encTable % sizeof(mach_vm_address_t)) != 0
+            || !inRange(llqTable, TableNeed) || (llqTable % sizeof(mach_vm_address_t)) != 0
+            || !inRange(decCommit, CommitWindow) || !inRange(encCommit, CommitWindow)
+            || !inRange(decInit, InitFrameWindow) || !inRange(encInit, InitFrameWindow))
+        {
+            return 2;
+        }
+
+        const auto* decCode = reinterpret_cast<const UInt8*>(decCommit);
+        const auto* encCode = reinterpret_cast<const UInt8*>(encCommit);
+        const auto* decFrm  = reinterpret_cast<const UInt8*>(decInit);
+        const auto* encFrm  = reinterpret_cast<const UInt8*>(encInit);
+        if (memcmp(decCode + 0x023, LoadTsTmpl, sizeof(LoadTsTmpl))
+            || memcmp(decCode + 0x034, DecCopySize, sizeof(DecCopySize))
+            || memcmp(decCode + 0x03E, SkipIBTest, sizeof(SkipIBTest))
+            || memcmp(decCode + 0x049, ZeroIBTest, sizeof(ZeroIBTest))
+            || memcmp(decCode + 0x0F9, DecIpiFence, sizeof(DecIpiFence))
+            || memcmp(decCode + 0x11D, IpiCall90, sizeof(IpiCall90))
+            || memcmp(decCode + 0x161, DecFenceDst, sizeof(DecFenceDst))
+            || memcmp(decCode + 0x16E, IpiCall98, sizeof(IpiCall98))
+            || memcmp(decCode + 0x193, IpiCallA0, sizeof(IpiCallA0))
+            || memcmp(encCode + 0x023, LoadTsTmpl, sizeof(LoadTsTmpl))
+            || memcmp(encCode + 0x034, EncCopySize, sizeof(EncCopySize))
+            || memcmp(encCode + 0x03E, SkipIBTest, sizeof(SkipIBTest))
+            || memcmp(encCode + 0x049, ZeroIBTest, sizeof(ZeroIBTest))
+            || memcmp(encCode + 0x0F9, EncIpiFence, sizeof(EncIpiFence))
+            || memcmp(encCode + 0x11D, IpiCall90, sizeof(IpiCall90))
+            || memcmp(encCode + 0x161, EncFenceDst, sizeof(EncFenceDst))
+            || memcmp(encCode + 0x16E, IpiCall98, sizeof(IpiCall98))
+            || memcmp(encCode + 0x193, IpiCallA0, sizeof(IpiCallA0))
+            || memcmp(decFrm + 0x00A, DecFrameDwords, sizeof(DecFrameDwords))
+            || memcmp(decFrm + 0x052, DecInitIB, sizeof(DecInitIB))
+            || memcmp(decFrm + 0x062, DecInitFence, sizeof(DecInitFence))
+            || memcmp(decFrm + 0x072, DecInitTrap, sizeof(DecInitTrap))
+            || memcmp(decFrm + 0x082, DecInitEnd, sizeof(DecInitEnd))
+            || memcmp(encFrm + 0x00A, EncFrameDwords, sizeof(EncFrameDwords))
+            || memcmp(encFrm + 0x052, EncInitFence, sizeof(EncInitFence))
+            || memcmp(encFrm + 0x062, EncInitTrap, sizeof(EncInitTrap))
+            || memcmp(encFrm + 0x072, EncInitEnd, sizeof(EncInitEnd)))
+        {
+            SYSLOG("VCN", "fence replay fix: VCN2 commit/frame layout mismatch");
+            return 2;
+        }
+
+        auto& decSlot = *reinterpret_cast<mach_vm_address_t*>(decTable + TableHeader + CommitIndirectBufferSlot);
+        auto& encSlot = *reinterpret_cast<mach_vm_address_t*>(encTable + TableHeader + CommitIndirectBufferSlot);
+        auto& llqSlot = *reinterpret_cast<mach_vm_address_t*>(llqTable + TableHeader + CommitIndirectBufferSlot);
+        if (decSlot != decCommit || encSlot != encCommit || llqSlot != encCommit) { return 2; }
+
+        if (MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS) { return 2; }
+        if (decSlot != decCommit || encSlot != encCommit || llqSlot != encCommit) {
+            MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
+            return 2;
+        }
+        commitDecOriginal = reinterpret_cast<CommitIndirectBufferFn>(decCommit);
+        commitEncOriginal = reinterpret_cast<CommitIndirectBufferFn>(encCommit);
+        decSlot           = reinterpret_cast<mach_vm_address_t>(commitVCN2Dec);
+        encSlot           = reinterpret_cast<mach_vm_address_t>(commitVCN2Enc);
+        llqSlot           = reinterpret_cast<mach_vm_address_t>(commitVCN2Enc);
+        MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
+
+        NRed::singleton().setProp32("NRedVCNFenceReplayCount", 0);
+        NRed::singleton().setProp32("NRedVCNFenceReplayFail", 0);
+        return 1;
+    }
+
 }    // namespace
 
 void VCN::setVP9Ready(const bool available)
@@ -780,7 +1330,10 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
             patcher.clearError();
             has5000 = ok;
         }
-        if (ok) { prepareQueueDrain5000(patcher, id, slide, size); }
+        if (ok) {
+            prepareQueueDrain5000(patcher, id, slide, size);
+            prepareResetProbe5000(patcher, id, slide, size, checkKernelArgument("-NRedNoVCNResetFix"));
+        }
     }
     else {
         ok &= resolve(patcher, id, "__ZN30AMDRadeonX6000_AMDVCN2HWEngine10gMetaClassE", engineClass, slide, size);
@@ -794,6 +1347,11 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
         if (ok) {
             const auto minOn = installMinOnTime(patcher, id, slide, size, checkKernelArgument("-NRedNoVCNMinOn"));
             NRed::singleton().setProp32("NRedVCNMinOn", minOn);
+            const auto noResetFix = checkKernelArgument("-NRedNoVCNResetFix");
+            const auto resetFix   = installResetFix(patcher, id, slide, size, noResetFix);
+            NRed::singleton().setProp32("NRedVCNResetFix", resetFix);
+            const auto fenceReplayFix = installFenceReplayFix(patcher, id, slide, size, noResetFix);
+            NRed::singleton().setProp32("NRedVCNFenceReplayFix", fenceReplayFix);
         }
         has6000 = hooks = ok;
         NRed::singleton().setProp32("NRedVCNIdleGfxOffFix", ok);
