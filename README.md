@@ -1,3 +1,8 @@
+> [!WARNING]
+> 本分支的新增修改内容由 **Vibe Coding** 生成，已在作者本机（Lenovo Yoga 14s ACH 2021 / AMD Ryzen 7 5800H / macOS 26.7.3）实际验证通过。使用前请务必备份你的 EFI，风险自负。
+>
+> This fork's modifications were generated via **Vibe Coding** and have been verified on the author's machine (AMD Ryzen 7 5800H / macOS 26.7.3). Back up your EFI before use.
+
 ## Fork Modifications / 本分支改动说明
 
 本仓库基于 [`steve12311/NootedRed`](https://github.com/steve12311/NootedRed)（`v1.0.0-pre-release.2` / `cae601b`），在 AMD Ryzen 5000 系核显（Cezanne / DCN 2.1，macOS 26.7.3）实机验证的基础上，补充了两项底层根治修复与对应的 ABI/单元测试工具：
