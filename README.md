@@ -13,7 +13,7 @@
 
 #### 1.1 完整根因分析（4 层因果链）
 
-在 AMD Cezanne APU（macOS 26.7.3）上，开启硬件编解码（尤其是远程桌面、多路 VideoToolbox 并发、息屏/唤醒或上下文切换）时偶发 GPU 每 ~7 秒无限重启，并在 120 秒后触发 `WindowServer` 看门狗超时内核 Panic。经诊断日志审计、内核反汇编与实机硬件寄存器实验，确认其由以下 4 层问题叠加导致：
+在 AMD Cezanne APU（macOS 26.7.3）上，开启硬件编解码（尤其是远程桌面、多路 VideoToolbox 并发、息屏或上下文切换）时偶发 GPU 每 ~7 秒无限重启，并在 120 秒后触发 `WindowServer` 看门狗超时内核 Panic。经诊断日志审计、内核反汇编与实机硬件寄存器实验，确认其由以下 4 层问题叠加导致：
 
 1. **源头触发：`AMDRadeonX5000` 对 `MMHUB` 省略了 `VM_INVALIDATE_ENGx_REQ` 写后回读屏障**
    - 历史 `.gpuRestart` 日志中所有 `VCN0Dec` 崩溃均呈现一致的毫秒级时序：`TaskCreation`（分配 VMID）→ `PSPEvent`（VCN2 DPG 冷启动）→ 约 1 ms 后提交首个 `VCN0Dec` 任务 → `MMHUB` 报告 `Memory Client ID = 29 (0x1D = VCNU)` 的 `VALID, READ/WRITE, NACK` 页错误。
@@ -21,7 +21,6 @@
      - **CPU MMIO 路径**（`AMDGFX9VMM::programAndInvalidateVM + 0xD6`）：仅在 `hubType == 0`（`GFXHUB`）时执行 `regIf->readReg32(REQ)`，`hubType == 1`（`MMHUB`）通过 `75 0F` 直接跳过回读并立即轮询 `ENG5_ACK`。
      - **SDMA0 异步路径**（`AMDGFX9SDMAChannel::initializeVMInvalidateFrame`）：`GFXHUB` 模板（`+0x440`）包含 6 DWORD 的 `SDMA_OP_POLL_REGMEM (func = ALWAYS)` 回读 `ENG6_REQ`，但 `MMHUB` 模板（`+0x640`）被直接替换成 **`SDMA_OP_NOP (0x00050000)`**，导致 `writeVMProgramPacket`（VMID 分配）和 `writeVMInvalidateCommand`（页表映射/刷 TLB）两条异步路径均无回读屏障。
    - 由于 MMIO / `SDMA_OP_SRBM_WRITE` 属于 posted write，且 `MMHUB` 的 `ENGx_ACK` 硬件位在刷新完成后会**锁存保持为 `1`**（直到新 `REQ` 真正抵达 `MMHUB` 硬件后才清零再重新置 `1`），缺少回读屏障会使 `POLL_REGMEM(ENG6_ACK)` 在 `PT_BASE` / `REQ` 尚未落盘前读到**残留旧 `1`**，误判 TLB 刷新完成并提前放行 `VCN0Dec`，从而触发 `VCNU` 页错误。
-   - 此外，休眠唤醒或销毁期间也会偶发无 `MMHUB` 页错误的纯 VCN2 固件/DPG 挂起（如 `VCN0EncLLQ` 卡死），因此除了修复源头，底层恢复链路同样必须完整。
 
 2. **原版驱动恢复缺陷**
    - 原版 `AMDRadeonX5000` 缺少 VCN 页错误通知路径；`AMDRadeonX5000HWLibs::_vcn_queue_reset` 在 TDR 路径仅调用 `_vcn_stop_queue` 即返回成功，未重新初始化硬件，也未重新开启 timestamp 中断。
