@@ -70,7 +70,14 @@ def load_kc_bytes():
     hw_vt = syms5['__ZTV30AMDRadeonX5000_AMDGFX9Hardware']
     getter_va = struct.unpack('<Q', read5(hw_vt + 16 + 0x2E8, 8))[0] & 0x3FFFFFFF
     getter_bytes = read5(getter_va, 13)
-    inv_bytes = read5(syms5['__ZN25AMDRadeonX5000_AMDGFX9VMM22programAndInvalidateVMEPK22AMD_VM_INVALIDATE_INFO'], 16)
+    inv_bytes = read5(syms5['__ZN25AMDRadeonX5000_AMDGFX9VMM22programAndInvalidateVMEPK22AMD_VM_INVALIDATE_INFO'], 0xEE)
+    sdma_init_bytes = read5(
+        syms5['__ZN33AMDRadeonX5000_AMDGFX9SDMAChannel27initializeVMInvalidateFrameEv'],
+        0x45B,
+    )
+    sdma_vt = syms5['__ZTV33AMDRadeonX5000_AMDGFX9SDMAChannel']
+    sdma_slot_va = struct.unpack('<Q', read5(sdma_vt + 16 + 0x370, 8))[0] & 0x3FFFFFFF
+    assert sdma_slot_va == (syms5['__ZN33AMDRadeonX5000_AMDGFX9SDMAChannel27initializeVMInvalidateFrameEv'] & 0x3FFFFFFF)
     reset_bytes = read6(syms6['__ZN26AMDRadeonX6000_AMDHWEngine5resetE18_eAMD_HW_RING_TYPEPj'], 0x68)
     enable_irq_bytes = read6(syms6['__ZN29AMDRadeonX6000_AMDVCNHWEngine24enableTimestampInterruptEv'], 0x40)
     stop_queue_bytes = read6(syms6['__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel'], 0x100)
@@ -110,6 +117,7 @@ def load_kc_bytes():
     return (
         getter_bytes,
         inv_bytes,
+        sdma_init_bytes,
         reset_bytes,
         enable_irq_bytes,
         stop_queue_bytes,
@@ -138,7 +146,6 @@ using mach_vm_address_t = uintptr_t;
 
 #define SYSLOG(...) ((void)0)
 constexpr int KERN_SUCCESS = 0;
-constexpr UInt64 NsPerMs = 1000000;
 constexpr char StopQueueSymbol[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel";
 
 VCN_QUEUE_DRAIN_CODE
@@ -216,7 +223,6 @@ static bool mockUsePerRingMask = false;
 static bool mockRestartRet = true;
 static UInt32 mockFailInitChannel = 0xFFFFFFFFU;
 static bool mockEnableIrqRet = true;
-static UInt64 mockInvDelayNs = 50000; // 50us
 
 static void* mockVmmPtr = reinterpret_cast<void*>(0x12345678ULL);
 static void* mockGetVmm(void*) { return mockVmmPtr; }
@@ -251,11 +257,6 @@ static bool mockInitHwOrig(void*, UInt32 ch) {
 static bool mockEnableIrqOrig(void*) {
     trace.push_back("enableIrq");
     return mockEnableIrqRet;
-}
-static void mockProgramInv(void*, const void* info) {
-    UInt32 hub = info ? *static_cast<const UInt32*>(info) : 99;
-    trace.push_back("inv:" + std::to_string(hub));
-    fakeClockNs += mockInvDelayNs;
 }
 
 // Mock VCN2 channel + IPI for fence-only replay tests
@@ -323,7 +324,6 @@ int main() {
     getVMFaultInfo5000 = mockGetVMFaultInfo;
     clearVMFault5000 = mockClearVMFault;
     getContextForVMID5000 = mockGetCtx;
-    programAndInvalidateVMOriginal = reinterpret_cast<mach_vm_address_t>(mockProgramInv);
 
     // Case A: MMHUB fault present -> getVMFaultInfo -> getCtx -> resetOrig -> clearVMFault -> initHw(8) -> enableIrq
     trace.clear();
@@ -461,22 +461,53 @@ int main() {
     mockUsePerRingMask = false;
     resetGroupReady = false;
 
-    // Case F: programAndInvalidateVMProbe GCHUB vs MMHUB fast vs MMHUB slow
-    trace.clear();
-    UInt32 gchub = 0, mmhub = 1;
-    mockInvDelayNs = 30000; // 30us
-    programAndInvalidateVMProbe(mockVmmPtr, &gchub);
-    assert(mmhubInvCount == 0);
-    programAndInvalidateVMProbe(mockVmmPtr, &mmhub);
-    assert(mmhubInvCount == 1 && mmhubInvSlow == 0 && mmhubInvMaxUs == 30 && mmhubInvDirty);
-    publishMMHubInvStats(false);
-    assert(!mmhubInvDirty && NRed::singleton().props["NRedMMHubInvCount"] == 1 && NRed::singleton().props["NRedMMHubInvMaxUs"] == 30);
+    // Case F: SDMA0 MMHUB REQ readback template fix (initSDMAVMInvalidateFrame)
+    {
+        static UInt32 mockSdmaNopVal = 0x00050000U;
+        static int mockSdmaInitCalls = 0;
+        initSDMAVMInvFrameOriginal = +[](void* self) {
+            ++mockSdmaInitCalls;
+            auto* b = static_cast<UInt8*>(self);
+            memset(b + 0x380, 0, 0x400);
+            // GFXHUB readback packet at +0x440..+0x457 (6 DWORDs)
+            *reinterpret_cast<UInt32*>(b + SdmaGfxReadbackOffset + 0x00) = 0x00000008U; // POLL_REGMEM (ALWAYS)
+            *reinterpret_cast<UInt32*>(b + SdmaGfxReadbackOffset + 0x04) = 0x00029B84U; // GFX ENG6_REQ << 2
+            *reinterpret_cast<UInt32*>(b + SdmaGfxReadbackOffset + 0x08) = 0x00000000U;
+            *reinterpret_cast<UInt32*>(b + SdmaGfxReadbackOffset + 0x0C) = 0x00000000U;
+            *reinterpret_cast<UInt32*>(b + SdmaGfxReadbackOffset + 0x10) = 0x00000000U;
+            *reinterpret_cast<UInt32*>(b + SdmaGfxReadbackOffset + 0x14) = 0x0FFF0004U;
+            // MMHUB REQ write + NOP slot + ACK poll
+            *reinterpret_cast<UInt32*>(b + SdmaMMHubReqWriteHdrOffset) = 0xF000000EU;   // SRBM_WRITE
+            *reinterpret_cast<UInt32*>(b + SdmaMMHubReqRegOffset)      = 0x0001A6E9U;   // MMHUB ENG6_REQ
+            *reinterpret_cast<UInt32*>(b + SdmaMMHubReadbackOffset)    = mockSdmaNopVal;
+            *reinterpret_cast<UInt32*>(b + SdmaMMHubAckPollHdrOffset)  = 0x30000008U;   // POLL_REGMEM (EQUAL)
+        };
 
-    mockInvDelayNs = 5000000; // 5ms -> slow!
-    programAndInvalidateVMProbe(mockVmmPtr, &mmhub);
-    assert(mmhubInvCount == 2 && mmhubInvSlow == 1 && mmhubInvMaxUs == 5000 && mmhubInvDirty);
-    publishMMHubInvStats(false);
-    assert(NRed::singleton().props["NRedMMHubInvSlow"] == 1 && NRed::singleton().props["NRedMMHubInvMaxUs"] == 5000);
+        alignas(16) UInt8 sdmaBuf[0x800]{};
+        mmhubReadbackFix = 1U;
+        NRed::singleton().props["NRedMMHubReadbackFix"] = 1U;
+
+        // Fail-closed: corrupted NOP slot must NOT be modified
+        mockSdmaNopVal = 0xDEADBEEFU;
+        initSDMAVMInvalidateFrame(sdmaBuf);
+        assert(mockSdmaInitCalls == 1);
+        assert(*reinterpret_cast<UInt32*>(sdmaBuf + SdmaMMHubReadbackOffset) == 0xDEADBEEFU);
+        assert(NRed::singleton().props["NRedMMHubReadbackFix"] == 1U);
+
+        // Valid template: replaces 6-DWORD NOP with POLL_REGMEM reading MMHUB ENG6_REQ << 2
+        mockSdmaNopVal = 0x00050000U;
+        initSDMAVMInvalidateFrame(sdmaBuf);
+        assert(mockSdmaInitCalls == 2);
+        assert(*reinterpret_cast<UInt32*>(sdmaBuf + SdmaMMHubReadbackOffset + 0x00) == 0x00000008U);
+        assert(*reinterpret_cast<UInt32*>(sdmaBuf + SdmaMMHubReadbackOffset + 0x04) == (0x0001A6E9U << 2));
+        assert(*reinterpret_cast<UInt32*>(sdmaBuf + SdmaMMHubReadbackOffset + 0x08) == 0x00000000U);
+        assert(*reinterpret_cast<UInt32*>(sdmaBuf + SdmaMMHubReadbackOffset + 0x0C) == 0x00000000U);
+        assert(*reinterpret_cast<UInt32*>(sdmaBuf + SdmaMMHubReadbackOffset + 0x10) == 0x00000000U);
+        assert(*reinterpret_cast<UInt32*>(sdmaBuf + SdmaMMHubReadbackOffset + 0x14) == 0x0FFF0004U);
+        assert(*reinterpret_cast<UInt32*>(sdmaBuf + SdmaMMHubReqWriteHdrOffset) == 0xF000000EU);
+        assert(*reinterpret_cast<UInt32*>(sdmaBuf + SdmaMMHubAckPollHdrOffset) == 0x30000008U);
+        assert(NRed::singleton().props["NRedMMHubReadbackFix"] == 3U);
+    }
 
     // Case G: VCN2 fence-only replay fix (Enc/EncLLQ & Dec)
     std::vector<mach_vm_address_t> ipiVt(0x100 / 8, 0);
@@ -578,7 +609,7 @@ int main() {
     assert(trace == std::vector<std::string>{"commitOrig"});
     assert(NRed::singleton().props["NRedVCNFenceReplayFail"] == 1);
 
-    puts("PASS VCN reset recovery, VCN2 fence-only replay fix, MMHUB fault probe, and live KC ABI checks");
+    puts("PASS VCN reset recovery, VCN2 fence-only replay fix, MMHUB readback barrier fix, and live KC ABI checks");
     return 0;
 }
 '''
@@ -601,6 +632,7 @@ def main():
         (
             getter_b,
             inv_b,
+            sdma_init_b,
             reset_b,
             enable_irq_b,
             stop_queue_b,
@@ -614,11 +646,12 @@ def main():
         kc_test = f'''
         {{
             // Validate installResetFix, installFenceReplayFix & prepareResetProbe5000 against live macOS SystemKernelExtensions.kc bytes
-            std::vector<UInt8> img5(0x4000, 0), img6(0x8000, 0);
+            std::vector<UInt8> img5(0x5000, 0), img6(0x8000, 0);
             const auto base5 = reinterpret_cast<mach_vm_address_t>(img5.data());
             const auto base6 = reinterpret_cast<mach_vm_address_t>(img6.data());
             {arr("getterBytes", getter_b)}
             {arr("invBytes", inv_b)}
+            {arr("sdmaInitBytes", sdma_init_b)}
             {arr("resetBytes", reset_b)}
             {arr("enableIrqBytes", enable_irq_b)}
             {arr("stopQueueBytes", stop_queue_b)}
@@ -628,22 +661,42 @@ def main():
             {arr("encInitBytes", enc_init_b)}
             memcpy(img5.data() + 0x1000, getterBytes, sizeof(getterBytes));
             memcpy(img5.data() + 0x1200, invBytes, sizeof(invBytes));
+            memcpy(img5.data() + 0x1800, sdmaInitBytes, sizeof(sdmaInitBytes));
             const auto hwVtOff = 0x2000;
+            const auto sdmaVtOff = 0x3000;
             const auto getterAddr = base5 + 0x1000;
+            const auto sdmaInitAddr = base5 + 0x1800;
             memcpy(img5.data() + hwVtOff + 16 + VmmGetterSlot, &getterAddr, sizeof(getterAddr));
+            memcpy(img5.data() + sdmaVtOff + 16 + SdmaInitVMInvSlot, &sdmaInitAddr, sizeof(sdmaInitAddr));
 
             KernelPatcher kp5;
             kp5.symbols["__ZTV30AMDRadeonX5000_AMDGFX9Hardware"] = base5 + hwVtOff;
+            kp5.symbols["__ZTV33AMDRadeonX5000_AMDGFX9SDMAChannel"] = base5 + sdmaVtOff;
+            kp5.symbols["__ZN33AMDRadeonX5000_AMDGFX9SDMAChannel27initializeVMInvalidateFrameEv"] = sdmaInitAddr;
             kp5.symbols["__ZN25AMDRadeonX5000_AMDGFX9VMM14getVMFaultInfoE16eAMD_VM_HUB_TYPEPN23AMDRadeonX5000_AMDHWVMM13VM_FAULT_INFOE"] = base5 + 0x1400;
             kp5.symbols["__ZN25AMDRadeonX5000_AMDGFX9VMM12clearVMFaultE16eAMD_VM_HUB_TYPE"] = base5 + 0x1500;
             kp5.symbols["__ZN23AMDRadeonX5000_AMDHWVMM17getContextForVMIDEj16eAMD_VM_HUB_TYPE"] = base5 + 0x1600;
             kp5.symbols["__ZN25AMDRadeonX5000_AMDGFX9VMM22programAndInvalidateVMEPK22AMD_VM_INVALIDATE_INFO"] = base5 + 0x1200;
 
             prepareResetProbe5000(kp5, 0, base5, img5.size(), true);
-            assert(NRed::singleton().props["NRedMMHubInvProbe"] == 0 && !vmmGetterVerified);
+            assert(NRed::singleton().props["NRedMMHubReadbackFix"] == 0 && !vmmGetterVerified);
 
+            // Corrupt invReadback and sdmaInit bytes -> must fail closed and leave both untouched
+            img5[0x1200 + InvReadbackCheckOffset] ^= 1;
+            img5[0x1800 + SdmaInitCheck2Offset] ^= 1;
             prepareResetProbe5000(kp5, 0, base5, img5.size(), false);
-            assert(vmmGetterVerified && NRed::singleton().props["NRedMMHubInvProbe"] == 1);
+            assert(vmmGetterVerified && NRed::singleton().props["NRedMMHubReadbackFix"] == 0);
+            assert(img5[0x1200 + InvReadbackJneOffset] == 0x75 && img5[0x1200 + InvReadbackJneOffset + 1] == 0x0F);
+            assert(*reinterpret_cast<mach_vm_address_t*>(base5 + sdmaVtOff + 16 + SdmaInitVMInvSlot) == sdmaInitAddr);
+            img5[0x1200 + InvReadbackCheckOffset] ^= 1;
+            img5[0x1800 + SdmaInitCheck2Offset] ^= 1;
+
+            // Exact live KC bytes -> patches MMIO jne->nop and hooks SDMA initializeVMInvalidateFrame vtable slot
+            prepareResetProbe5000(kp5, 0, base5, img5.size(), false);
+            assert(vmmGetterVerified && NRed::singleton().props["NRedMMHubReadbackFix"] == 1);
+            assert(img5[0x1200 + InvReadbackJneOffset] == 0x90 && img5[0x1200 + InvReadbackJneOffset + 1] == 0x90);
+            assert(*reinterpret_cast<mach_vm_address_t*>(base5 + sdmaVtOff + 16 + SdmaInitVMInvSlot) == reinterpret_cast<mach_vm_address_t>(initSDMAVMInvalidateFrame));
+            assert(initSDMAVMInvFrameOriginal == reinterpret_cast<InitSDMAVMInvFrameFn>(sdmaInitAddr));
 
             memcpy(img6.data() + 0x1000, resetBytes, sizeof(resetBytes));
             memcpy(img6.data() + 0x1200, enableIrqBytes, sizeof(enableIrqBytes));

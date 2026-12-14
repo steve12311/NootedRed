@@ -204,20 +204,15 @@ namespace
         if (VCN::allocated()) { return reinterpret_cast<void* (*)(void*)>(newVideo6000)(self); }
         return reinterpret_cast<void* (*)(void*)>(newVideoOriginal)(self);
     }
-    void publishMMHubInvStats(bool force);
-
     bool clientStart(void* self, void* provider)
     {
         auto address = VCN::allocated() ? clientStart5000 : clientStart6000;
-        const auto result = reinterpret_cast<bool (*)(void*, void*)>(address)(self, provider);
-        publishMMHubInvStats(false);
-        return result;
+        return reinterpret_cast<bool (*)(void*, void*)>(address)(self, provider);
     }
     void clientStop(void* self, void* provider)
     {
         auto address = VCN::allocated() ? clientStop5000 : clientStop6000;
         reinterpret_cast<void (*)(void*, void*)>(address)(self, provider);
-        publishMMHubInvStats(false);
     }
     UInt64 surfaceCopy(void* self, void* input, UInt64 size, void* event)
     {
@@ -691,7 +686,12 @@ namespace
     //    清除 MMHUB 故障后再按原生 `initHardware`（`_vcn_start_queue` -> `_engine_initialize`）逐环拉起，
     //    并通过 `enableTimestampInterrupt` 重新使能时间戳中断；
     // 2) 在 VCN2 Dec/Enc/EncLLQ 虚表的 `commitIndirectCommandBuffer` 槽拦截 `flags & 2` 或 `ibSize == 0`
-    //    的仅 fence 重放帧，用模板尾部原生 NOP 覆盖 IB 槽、通过 IPI 修补 fence 时间戳后提交硬件。
+    //    的仅 fence 重放帧，用模板尾部原生 NOP 覆盖 IB 槽、通过 IPI 修补 fence 时间戳后提交硬件；
+    // 3) 修复 `AMDRadeonX5000` 对 `MMHUB` 省略 `VM_INVALIDATE_ENGx_REQ` 写后回读屏障的问题：
+    //    实机验证表明 `MMHUB` 的 `ENG5_ACK`（MMIO）与 `ENG6_ACK`（SDMA0）在刷新完成后会锁存保持为 `1`，
+    //    仅在下一次 `REQ` 写入送达后清零；苹果驱动在 `GFXHUB` 的 MMIO/SDMA0 路径都插了 `REQ` 回读屏障，
+    //    却在 `MMHUB` 路径跳过了回读（SDMA0 甚至填了 `SDMA_OP_NOP`），导致同一 VMID 复用时可能提前吃到旧 `1`
+    //    放行 VCN2 并触发 `VALID + NACK` 页错误。这里对 MMIO 与 SDMA0 模板双双补齐与 `GFXHUB` 同款的 `REQ` 回读。
     struct VMFaultInfo
     {
         UInt64 gpuAddr{0};
@@ -719,7 +719,19 @@ namespace
     constexpr size_t ResetQueueStride             = 0x8;
     constexpr size_t EngineEnabledOffset          = 0x10;
     constexpr size_t VmmGetterSlot                = 0x2E8;
-    constexpr UInt64 MMHubInvSlowNs               = 2 * NsPerMs;
+    constexpr size_t SdmaInitVMInvSlot            = 0x370;
+    constexpr size_t SdmaGfxReadbackOffset        = 0x440;
+    constexpr size_t SdmaMMHubReqWriteHdrOffset   = 0x634;
+    constexpr size_t SdmaMMHubReqRegOffset        = 0x638;
+    constexpr size_t SdmaMMHubReadbackOffset      = 0x640;
+    constexpr size_t SdmaMMHubAckPollHdrOffset    = 0x658;
+    constexpr size_t SdmaReadbackBytes            = 24;
+    constexpr size_t InvReadbackCheckOffset       = 0xD6;
+    constexpr size_t InvReadbackJneOffset         = 0xDD;
+    constexpr size_t InvReadbackVerifyWindow      = 0xEE;
+    constexpr size_t SdmaInitCheck1Offset         = 0x294;
+    constexpr size_t SdmaInitCheck2Offset         = 0x449;
+    constexpr size_t SdmaInitVerifyWindow         = 0x45B;
 
     constexpr size_t SubmitFlagsOffset            = 0x0;
     constexpr size_t SubmitTimestampOffset        = 0x18;
@@ -756,17 +768,18 @@ namespace
     using GetVMFaultInfoFn           = bool (*)(void*, UInt32, VMFaultInfo*);
     using ClearVMFaultFn             = void (*)(void*, UInt32);
     using GetContextForVMIDFn        = void* (*)(void*, UInt32, UInt32);
-    using ProgramInvalidateVMFn      = void (*)(void*, const void*);
+    using InitSDMAVMInvFrameFn       = void (*)(void*);
 
     ResetEngineAction          resetEngineOriginal{nullptr};
     EnableTimestampInterruptFn enableTimestampInterruptOriginal{nullptr};
     CommitIndirectBufferFn     commitDecOriginal{nullptr};
     CommitIndirectBufferFn     commitEncOriginal{nullptr};
+    InitSDMAVMInvFrameFn       initSDMAVMInvFrameOriginal{nullptr};
     GetVMFaultInfoFn           getVMFaultInfo5000{nullptr};
     ClearVMFaultFn             clearVMFault5000{nullptr};
     GetContextForVMIDFn        getContextForVMID5000{nullptr};
-    mach_vm_address_t          programAndInvalidateVMOriginal{0};
     bool                       vmmGetterVerified{false};
+    UInt32                     mmhubReadbackFix{0};
     UInt32                     resetDecUsersOffset{0}, resetEncUsersOffset{0};
     bool                       resetUsersVerified{false};
     bool                       resetGroupReady{false};
@@ -774,8 +787,6 @@ namespace
     UInt32                     vcnResetGroupCount{0};
     UInt32                     vcnFaultCount{0}, vcnFaultCleared{0};
     UInt32                     vcnFenceReplayCount{0}, vcnFenceReplayFail{0};
-    UInt32                     mmhubInvCount{0}, mmhubInvSlow{0}, mmhubInvMaxUs{0};
-    bool                       mmhubInvDirty{false};
 
     void recordHardwareInitStamp()
     {
@@ -786,44 +797,34 @@ namespace
                                                __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
     }
 
-    void publishMMHubInvStats(const bool force)
+    // 启动期补丁：在原生 AMDGFX9SDMAChannel::initializeVMInvalidateFrame 构造完 GFXHUB/MMHUB 模板后，
+    // 将 MMHUB 模板中原本填成 6-DWORD SDMA_OP_NOP 的槽位替换为与 GFXHUB 同款的 ENG6_REQ 回读 POLL_REGMEM。
+    void initSDMAVMInvalidateFrame(void* self)
     {
-        if (!programAndInvalidateVMOriginal) { return; }
-        if (!force && !__atomic_exchange_n(&mmhubInvDirty, false, __ATOMIC_ACQ_REL)) { return; }
-        NRed::singleton().setProp32("NRedMMHubInvCount", __atomic_load_n(&mmhubInvCount, __ATOMIC_RELAXED));
-        NRed::singleton().setProp32("NRedMMHubInvMaxUs", __atomic_load_n(&mmhubInvMaxUs, __ATOMIC_RELAXED));
-        NRed::singleton().setProp32("NRedMMHubInvSlow", __atomic_load_n(&mmhubInvSlow, __ATOMIC_RELAXED));
-    }
+        initSDMAVMInvFrameOriginal(self);
+        if (!self) { return; }
 
-    void programAndInvalidateVMProbe(void* self, const void* info)
-    {
-        const auto original = reinterpret_cast<ProgramInvalidateVMFn>(programAndInvalidateVMOriginal);
-        if (!info || *static_cast<const UInt32*>(info) != MMHubType) {
-            original(self, info);
+        auto*      bytes       = static_cast<UInt8*>(self);
+        const auto gfxHdr      = queueField<UInt32>(self, SdmaGfxReadbackOffset);
+        const auto mmReqWrHdr  = queueField<UInt32>(self, SdmaMMHubReqWriteHdrOffset);
+        const auto mmReqReg    = queueField<UInt32>(self, SdmaMMHubReqRegOffset) & 0x3FFFFU;
+        const auto mmNopHdr    = queueField<UInt32>(self, SdmaMMHubReadbackOffset);
+        const auto mmAckPolHdr = queueField<UInt32>(self, SdmaMMHubAckPollHdrOffset);
+
+        if ((gfxHdr & 0xFFU) != 0x08U || (mmReqWrHdr & 0xF00000FFU) != 0xF000000EU || mmReqReg == 0
+            || (mmNopHdr & 0x3FFF00FFU) != 0x00050000U || (mmAckPolHdr & 0xF00000FFU) != 0x30000008U)
+        {
+            SYSLOG("VCN", "mmhub sdma readback template mismatch: gfx=0x%X wr=0x%X reg=0x%X nop=0x%X ack=0x%X",
+                   gfxHdr, mmReqWrHdr, mmReqReg, mmNopHdr, mmAckPolHdr);
             return;
         }
-        const auto start = nowNs();
-        original(self, info);
-        const auto end   = nowNs();
-        const auto dtNs  = end >= start ? (end - start) : 0;
-        const auto dtUs  = dtNs / 1000 > 0xFFFFFFFFULL ? 0xFFFFFFFFU : static_cast<UInt32>(dtNs / 1000);
-        const auto count = __atomic_add_fetch(&mmhubInvCount, 1U, __ATOMIC_RELAXED);
-        bool       dirty = (count == 1U || (count & 63U) == 0U);
 
-        auto prevMax = __atomic_load_n(&mmhubInvMaxUs, __ATOMIC_RELAXED);
-        while (dtUs > prevMax
-               && !__atomic_compare_exchange_n(&mmhubInvMaxUs, &prevMax, dtUs, true,
-                                               __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-        if (dtUs > prevMax && dtUs - prevMax >= 50U) { dirty = true; }
-
-        if (dtNs >= MMHubInvSlowNs) {
-            const auto slow = __atomic_add_fetch(&mmhubInvSlow, 1U, __ATOMIC_RELAXED);
-            dirty = true;
-            if (slow <= 16U) {
-                SYSLOG("VCN", "mmhub invalidate slow=%uus count=%u slowTotal=%u", dtUs, count, slow);
-            }
-        }
-        if (dirty) { __atomic_store_n(&mmhubInvDirty, true, __ATOMIC_RELEASE); }
+        memcpy(bytes + SdmaMMHubReadbackOffset, bytes + SdmaGfxReadbackOffset, SdmaReadbackBytes);
+        const UInt32 reqByteAddr = mmReqReg << 2;
+        memcpy(bytes + SdmaMMHubReadbackOffset + sizeof(UInt32), &reqByteAddr, sizeof(reqByteAddr));
+        const auto flags = __atomic_or_fetch(&mmhubReadbackFix, 2U, __ATOMIC_RELEASE);
+        NRed::singleton().setProp32("NRedMMHubReadbackFix", flags);
+        SYSLOG("VCN", "mmhub sdma readback barrier enabled reqReg=0x%X (flags=%u)", mmReqReg, flags);
     }
 
     bool resetEngine(void* self, UInt32 ringType, UInt32* outMask)
@@ -837,11 +838,11 @@ namespace
             return resetEngineOriginal(self, ringType, outMask);
         }
 
-        const auto resets = __atomic_add_fetch(&vcnResetCount, 1U, __ATOMIC_RELAXED);
-        void*      vmm{nullptr};
-        bool       hasFault{false};
+        const auto  resets = __atomic_add_fetch(&vcnResetCount, 1U, __ATOMIC_RELAXED);
+        void*       vmm{nullptr};
+        bool        hasFault{false};
         VMFaultInfo fault{};
-        bool       hasContext{false};
+        bool        hasContext{false};
 
         if (vmmGetterVerified && getVMFaultInfo5000) {
             if (auto* hw = queueField<void*>(self, ResetHardwareOffset)) {
@@ -959,7 +960,6 @@ namespace
 
         if (outMask) { *outMask = combinedMask; }
         NRed::singleton().setProp32("NRedVCNResets", resets);
-        publishMMHubInvStats(true);
         return result;
     }
 
@@ -1035,11 +1035,10 @@ namespace
     void prepareResetProbe5000(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size, bool disabled)
     {
         if (disabled) {
-            NRed::singleton().setProp32("NRedMMHubInvProbe", 0);
+            NRed::singleton().setProp32("NRedMMHubReadbackFix", 0);
             return;
         }
         constexpr UInt8  VmmGetterCode[] = {0x55, 0x48, 0x89, 0xE5, 0x48, 0x8B, 0x87, 0x88, 0x03, 0x00, 0x00, 0x5D, 0xC3};
-        constexpr UInt8  InvPrologue[]   = {0x55, 0x48, 0x89, 0xE5};
         constexpr size_t TableHeader     = 2 * sizeof(mach_vm_address_t);
         constexpr size_t VmmTableNeed    = TableHeader + VmmGetterSlot + sizeof(mach_vm_address_t);
 
@@ -1065,23 +1064,58 @@ namespace
         resolve(patcher, id, "__ZN23AMDRadeonX5000_AMDHWVMM17getContextForVMIDEj16eAMD_VM_HUB_TYPE",
                 getContextForVMID5000, slide, size);
 
-        constexpr char InvSym[] = "__ZN25AMDRadeonX5000_AMDGFX9VMM22programAndInvalidateVMEPK22AMD_VM_INVALIDATE_INFO";
+        // 1) MMIO 路径：在 AMDGFX9VMM::programAndInvalidateVM 中去掉只对 GFXHUB 回读 REQ 的跳过分支（75 0F -> 90 90）。
+        constexpr char  InvSym[]          = "__ZN25AMDRadeonX5000_AMDGFX9VMM22programAndInvalidateVMEPK22AMD_VM_INVALIDATE_INFO";
+        constexpr UInt8 InvReadbackCode[] = {
+            0x48, 0x8B, 0x45, 0xD0, 0x83, 0x38, 0x00, 0x75, 0x0F, 0x8B, 0x75, 0xB8,
+            0x49, 0x8B, 0x07, 0x4C, 0x89, 0xFF, 0xFF, 0x90, 0x18, 0x01, 0x00, 0x00
+        };
+        constexpr UInt8 Nop2[] = {0x90, 0x90};
         mach_vm_address_t invAddr{0};
-        bool invRouted{false};
-        if (resolve(patcher, id, InvSym, invAddr, slide, size)
-            && invAddr >= slide && invAddr - slide <= size - sizeof(InvPrologue)
-            && !memcmp(reinterpret_cast<const void*>(invAddr), InvPrologue, sizeof(InvPrologue)))
+        if (size >= InvReadbackVerifyWindow && resolve(patcher, id, InvSym, invAddr, slide, size)
+            && invAddr >= slide && invAddr - slide <= size - InvReadbackVerifyWindow
+            && !memcmp(reinterpret_cast<const void*>(invAddr + InvReadbackCheckOffset), InvReadbackCode, sizeof(InvReadbackCode)))
         {
-            KernelPatcher::RouteRequest route{InvSym, programAndInvalidateVMProbe, programAndInvalidateVMOriginal};
-            invRouted = patcher.routeMultiple(id, &route, 1, slide, size);
-            patcher.clearError();
+            if (MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) == KERN_SUCCESS) {
+                auto* jnePtr = reinterpret_cast<UInt8*>(invAddr + InvReadbackJneOffset);
+                if (jnePtr[0] == 0x75 && jnePtr[1] == 0x0F) {
+                    memcpy(jnePtr, Nop2, sizeof(Nop2));
+                    __atomic_or_fetch(&mmhubReadbackFix, 1U, __ATOMIC_RELEASE);
+                }
+                MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
+            }
         }
-        NRed::singleton().setProp32("NRedMMHubInvProbe", invRouted ? 1U : 2U);
-        if (invRouted) {
-            NRed::singleton().setProp32("NRedMMHubInvCount", 0);
-            NRed::singleton().setProp32("NRedMMHubInvMaxUs", 0);
-            NRed::singleton().setProp32("NRedMMHubInvSlow", 0);
+
+        // 2) SDMA0 路径：Hook AMDGFX9SDMAChannel::initializeVMInvalidateFrame 虚表槽，在启动期为 MMHUB 模板补齐 ENG6_REQ 回读包。
+        constexpr char  SdmaVtSym[]   = "__ZTV33AMDRadeonX5000_AMDGFX9SDMAChannel";
+        constexpr char  SdmaInitSym[] = "__ZN33AMDRadeonX5000_AMDGFX9SDMAChannel27initializeVMInvalidateFrameEv";
+        constexpr UInt8 SdmaCheck1[]  = {
+            0x8B, 0x8B, 0xC0, 0x00, 0x00, 0x00, 0x41, 0xF6, 0xC6, 0x01, 0x0F, 0x84, 0xA5, 0x01, 0x00, 0x00
+        };
+        constexpr UInt8 SdmaCheck2[]  = {
+            0x81, 0xE1, 0x00, 0xFF, 0x00, 0xC0, 0x81, 0xC9, 0x00, 0x00, 0x05, 0x00, 0x89, 0x8B, 0xC0, 0x00, 0x00, 0x00
+        };
+        constexpr size_t SdmaTableNeed = TableHeader + SdmaInitVMInvSlot + sizeof(mach_vm_address_t);
+        mach_vm_address_t sdmaVt{0}, sdmaInitAddr{0};
+        if (size >= SdmaTableNeed && size >= SdmaInitVerifyWindow && slide <= ~mach_vm_address_t{0} - size
+            && resolve(patcher, id, SdmaVtSym, sdmaVt, slide, size)
+            && resolve(patcher, id, SdmaInitSym, sdmaInitAddr, slide, size)
+            && sdmaVt >= slide && sdmaVt - slide <= size - SdmaTableNeed && (sdmaVt % sizeof(mach_vm_address_t)) == 0
+            && sdmaInitAddr >= slide && sdmaInitAddr - slide <= size - SdmaInitVerifyWindow
+            && !memcmp(reinterpret_cast<const void*>(sdmaInitAddr + SdmaInitCheck1Offset), SdmaCheck1, sizeof(SdmaCheck1))
+            && !memcmp(reinterpret_cast<const void*>(sdmaInitAddr + SdmaInitCheck2Offset), SdmaCheck2, sizeof(SdmaCheck2)))
+        {
+            auto& slot = *reinterpret_cast<mach_vm_address_t*>(sdmaVt + TableHeader + SdmaInitVMInvSlot);
+            if (slot == sdmaInitAddr && MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) == KERN_SUCCESS) {
+                if (slot == sdmaInitAddr) {
+                    initSDMAVMInvFrameOriginal = reinterpret_cast<InitSDMAVMInvFrameFn>(sdmaInitAddr);
+                    slot                       = reinterpret_cast<mach_vm_address_t>(initSDMAVMInvalidateFrame);
+                }
+                MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
+            }
         }
+
+        NRed::singleton().setProp32("NRedMMHubReadbackFix", __atomic_load_n(&mmhubReadbackFix, __ATOMIC_ACQUIRE));
     }
 
     UInt32 installResetFix(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size, bool disabled)
