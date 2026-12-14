@@ -107,9 +107,9 @@ void native(UInt32 major) {
     inv[0xDD] ^= 1;
     assert(!MMHub::install(r, major) && dma[old ? 0x2C5 : 0x29A] != 0x81);
     inv[0xDD] ^= 1;
-    assert(MMHub::configure(r, major, false) == 0 && MMHub::needsStopFallback());
-    assert(MMHub::configure(r, 26, true) == UINT32_MAX && MMHub::needsStopFallback());
-    assert(MMHub::configure(r, major, true) == 3 && !MMHub::needsStopFallback() && !writing);
+    assert(MMHub::configure(r, major, false) == 0);
+    assert(MMHub::configure(r, 26, true) == UINT32_MAX);
+    assert(MMHub::configure(r, major, true) == 3 && !writing);
     assert(inv[0xDD] == 0x90 && inv[0xDE] == 0x90 && !MMHub::install(r, major));
     const UInt32 end = old ? 0x31C : 0x2DA;
     assert(!memcmp(dma + (old ? 0x2C5 : 0x29A), old ? MMHub::Poll23 : MMHub::Poll24,
@@ -161,30 +161,48 @@ void native(UInt32 major) {
     *changed ^= 1;
     assert(!installReplay(r) && *dec == d && *enc == e && *llq == e);
     *changed ^= 1;
-    VCNRecovery::Restart restart = [](void*, UInt32) { return true; };
+    const auto stop = r.method("__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel");
+    VCNQueueLayout::Layout actual{};
+    assert(VCNQueueLayout::readStop(stop.data, stop.size, actual));
+    assert(actual.enabled == 0x10 && actual.users[1] == actual.users[0] + 4);
+    assert(!VCNQueueLayout::readStop(stop.data, 0x20, actual));
+    const std::vector<UInt8> originalStop(stop.data, stop.data + stop.size);
+    std::vector<UInt8> moved = originalStop;
+    moved.insert(moved.begin() + 4, shift, 0x90);
+    VCNQueueLayout::Layout relocated{};
+    assert(VCNQueueLayout::readStop(moved.data(), moved.size(), relocated) && relocated == actual);
+    moved[shift + 0x32] ^= 1;
+    assert(!VCNQueueLayout::readStop(moved.data(), moved.size(), relocated));
+
+    const auto engineTable = r.table("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine");
     auto* init = slot("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine", 0x2D0);
-    *init = reinterpret_cast<Address>(restart);
-    const auto engineTable = patcher.symbols.at("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine") + 16;
+    const auto nativeInit = init[0], nativeRelease = init[1];
+    *init = 1;
+    assert(!installReset(r, engineTable));
+    *init = nativeInit;
     auto* reset = slot("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine", 0x1E8);
     const auto originalReset = *reset;
     reset[1] = *reset;
-    assert(!installReset(r, engineTable, restart));
+    assert(!installReset(r, engineTable));
     *reset++ = 1;
     auto* body = reinterpret_cast<UInt8*>(originalReset);
     memmove(body + 4 + shift, body + 4, 0x1B0);
     memset(body + 4, 0x90, shift);
     put(body, shift + 0x1E, 0x1A8U);
-    assert(!installReset(r, engineTable, restart));
+    assert(!installReset(r, engineTable));
     put(body, shift + 0x48, 0x1ACU);
     noReset = true;
-    VCNRecovery::install(r, engineTable, restart);
+    VCNRecovery::install(r, engineTable);
     assert(*reset == originalReset && *dec != d && *enc != e && *llq == *enc);
     assert(NRed::singleton().props["NRedVCNResetFix"] == 0);
     assert(NRed::singleton().props["NRedVCNFenceReplayFix"] == 1);
     noReset = false;
     noReplay = true;
-    VCNRecovery::install(r, engineTable, restart);
+    VCNRecovery::install(r, engineTable);
     assert(*reset != originalReset && layout.queues == 0x1A8);
+    assert(reinterpret_cast<Address>(restartQueue) == nativeInit);
+    assert(init[0] == nativeInit && init[1] == nativeRelease);
+    assert(!memcmp(stop.data, originalStop.data(), stop.size));
     noReplay = false;
     assert(NRed::singleton().props["NRedVCNResetFix"] == 1);
     assert(NRed::singleton().props["NRedVCNFenceReplayFix"] == 0);
@@ -364,12 +382,6 @@ void fence() {
 }
 
 int main() {
-    assert(!MMHub::needsStopFallback());
-    for (auto state : {MMHub::Readback::Off, MMHub::Readback::Rejected, MMHub::Readback::Installed,
-                       MMHub::Readback::Pending}) {
-        MMHub::state = state;
-        assert(MMHub::needsStopFallback() == (state == MMHub::Readback::Off || state == MMHub::Readback::Rejected));
-    }
     const RadeonImage overflow{UINTPTR_MAX - 1, 3};
     assert(!overflow.contains(UINTPTR_MAX, 1));
     add("ttl", {});

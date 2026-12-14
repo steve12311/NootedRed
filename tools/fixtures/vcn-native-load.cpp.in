@@ -52,7 +52,6 @@ struct VP9ServiceSink {
     void remove(const char* k) { vp9Keys.erase(k); }
 };
 static int x6000 = 0;
-static int ioAccel = 0;
 static std::multiset<int*> forceLoads;
 struct FakeLilu {
     void onKextLoadForce(int* kext) { forceLoads.insert(kext); }
@@ -101,7 +100,7 @@ int main()
         forceLoads.clear();
         VCN::init();
         assert(requested == video);
-        const auto expected = video ? std::multiset<int*>{&x6000, &ioAccel} : std::multiset<int*>{};
+        const auto expected = video ? std::multiset<int*>{&x6000} : std::multiset<int*>{};
         assert(forceLoads == expected);
     }
     IOPCIDevice device;

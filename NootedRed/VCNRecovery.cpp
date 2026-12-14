@@ -2,7 +2,7 @@
 #include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #include <VCNKernelData.hpp>
-#include <VCNQueueDrain.hpp>
+#include <VCNQueueLayout.hpp>
 #include <VCNRecovery.hpp>
 #include <libkern/c++/OSMetaClass.h>
 
@@ -17,7 +17,7 @@ namespace
     constexpr UInt32 MMHubID = 1;
     struct EngineLayout
     {
-        VCNQueueDrain::Layout stop;
+        VCNQueueLayout::Layout stop;
         UInt32 hardware, rings, channels, queues;
         bool operator==(const EngineLayout&) const = default;
     };
@@ -27,7 +27,7 @@ namespace
     RadeonImage hwLibs{};
     Reset stopRing{nullptr};
     Interrupt enableInterrupt{nullptr};
-    VCNRecovery::Restart restartQueue{nullptr};
+    bool (*restartQueue)(void*, UInt32){nullptr};
     Commit decode{nullptr}, encode{nullptr};
     EngineLayout layout{};
     bool resetting{false};
@@ -130,11 +130,11 @@ namespace
             }
         }
 
-        // 失败时仅补偿已停止的队列，沿用当前引擎选定的启动路径。
+        // 失败时仅对已停止的队列调用原生 initHardware。
         bool restarted = false;
         for (UInt32 q = 0; q < Channels; ++q) {
             if (!(stopped & (1U << q))) { continue; }
-            if (restartQueue(engine, VCNQueueDrain::DecodeChannel + q)) { restarted = true; }
+            if (restartQueue(engine, VCNQueueLayout::DecodeChannel + q)) { restarted = true; }
             else { ok = false; }
         }
         if (restarted && !enableInterrupt(engine)) {
@@ -179,7 +179,7 @@ namespace
             || !matches(interrupt + 17, "\xFF\x90\xE8\x02\0\0\x84\xC0")
             || !matches(interrupt + 42, "\xFF\x90\x30\x03\0\0")
             || !init.find("\x41\xFF\x90\x18\x01\0\0\x85\xC0\x0F\x94\xC0")
-            || !VCNQueueDrain::readStop(stop.data, stop.size, checked.stop)) { return false; }
+            || !VCNQueueLayout::readStop(stop.data, stop.size, checked.stop)) { return false; }
 
         checked.hardware = hardware[-1];
         checked.rings = rings[4];
@@ -195,14 +195,14 @@ namespace
             && checked.queues + span <= irqs && irqs + 4 * sizeof(Address) <= checked.stop.users[0];
     }
 
-    bool installReset(const RadeonImage::Resolver& resolver, Address table, VCNRecovery::Restart restart)
+    bool installReset(const RadeonImage::Resolver& resolver, Address table)
     {
         const auto reset = resolver.method("__ZN26AMDRadeonX6000_AMDHWEngine5resetE18_eAMD_HW_RING_TYPEPj");
         const auto irq = resolver.method("__ZN29AMDRadeonX6000_AMDVCNHWEngine24enableTimestampInterruptEv");
         const auto stop = resolver.method("__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel");
         const auto init = resolver.symbol("__ZN30AMDRadeonX6000_AMDVCN2HWEngine12initHardwareE21eAMDAccelVideoChannel");
         constexpr char guard[] = "\x83\xC6\xF8\x83\xFE\x02\x77\x27";
-        if (!reset.data || !irq.data || !restart || !resolver.image.contains(init, sizeof(guard))
+        if (!reset.data || !irq.data || !resolver.image.contains(init, sizeof(guard))
             || !matches(reinterpret_cast<const UInt8*>(init), guard)) { return false; }
         const auto action = resolver.image.method(init + sizeof(guard) - 1);
         const auto original = reinterpret_cast<Address>(reset.data);
@@ -213,14 +213,14 @@ namespace
             if (!resetABI(reset, irq, action, stop, next) || (checked.hardware && checked != next)) { return false; }
             checked = next;
             return slot && resolver.image.slot(table, original) == slot
-                && resolver.image.slot(table, reinterpret_cast<Address>(restart))
+                && resolver.image.slot(table, init)
                 && resolver.image.slot(table, reinterpret_cast<Address>(irq.data))
                 && matches(reinterpret_cast<const UInt8*>(init), guard);
         }, [&] {
             layout = checked;
             stopRing = reinterpret_cast<Reset>(reset.data);
             enableInterrupt = reinterpret_cast<Interrupt>(irq.data);
-            restartQueue = restart;
+            restartQueue = reinterpret_cast<decltype(restartQueue)>(init);
             *slot = reinterpret_cast<Address>(resetEngine);
         });
     }
@@ -465,14 +465,14 @@ void VCNRecovery::prepareFaultAccess(const RadeonImage::Resolver& resolver)
     clearFault = reinterpret_cast<decltype(clearFault)>(clear.data);
 }
 
-void VCNRecovery::install(const RadeonImage::Resolver& resolver, Address table, Restart restart)
+void VCNRecovery::install(const RadeonImage::Resolver& resolver, Address table)
 {
     const auto major = currentKernelVersion().major();
     const bool known = table && major >= 23 && major <= 25;
     auto& red = NRed::singleton();
     UInt32 reset = 0, replay = 0;
     if (!checkKernelArgument("-NRedNoVCNResetFix")) {
-        reset = known && installReset(resolver, table, restart) ? 1 : Rejected;
+        reset = known && installReset(resolver, table) ? 1 : Rejected;
     }
     if (!checkKernelArgument("-NRedNoVCNFenceReplay")) {
         replay = known && installReplay(resolver) ? 1 : Rejected;

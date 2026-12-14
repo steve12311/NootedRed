@@ -61,7 +61,7 @@ MMHUB 回读、VCN2 联合复位和仅提交 Fence 的重放。各项单独核�
 
 安装状态和故障计数见 [VCN 诊断与回退](vcn.md#诊断与回退)。
 
-`NRedMMHubReadbackFix=3` 时，VCN2 正常启停使用原生 `initHardware`、`stopQueue` 和 `releaseHardware`。
+VCN2 正常启停始终使用原生 `initHardware`、`stopQueue` 和 `releaseHardware`，不受 MMHUB 回读状态影响。
 联合复位和仅 Fence 重放只处理出错后仍需恢复的队列和提交。
 
 启用 `-NRedVideoFix` 后，支持的 VCN 2.2 核显默认启用 VP9 硬解。Profile 0（8 位）输出 NV12，
@@ -77,16 +77,6 @@ Darwin 23/24/25 共用动态核验和 COW 事务。后端核验完整函数、�
 `NRedVCNPGGated=1` 表示 VCN 当前已由 PowerPlay（`PhwRenoir_PowerGateVCN`，SMU 消息 `0xB`/`0xC`）关断；
 计数在下一次进程启动时发布到 ioreg。Darwin 23/24 仅记录请求和返回值，
 不读取未核验的 PowerPlay 对象布局；实际后端和关断状态显示为 Unknown。
-
-仅在 X6000 加载时已确认 MMHUB 回读关闭或安装失败，才尝试安装旧的停队列保护。
-此时最后一个用户停止队列前可调用原生 `waitForTimestamp`，常规释放可延后到初始化满 50 ms。
-`-NRedNoVCNMinOn` 单独关闭延迟。字段或调用上下文不满足要求时，保留原生启停。
-
-| 属性 | 含义 |
-| --- | --- |
-| `NRedVCNQueueDrain` | 1 表示已安装停队列前的额外等待，0 表示原生停止 |
-| `NRedVCNMinOn` | 50 表示已安装延迟，0 表示原生释放，`0xFFFFFFFF` 表示安装失败 |
-| `NRedVCNMinOnDelays` | 实际等待过的释放次数 |
 
 外接 HDMI 和 DP 音频独立于显示、视频修复。端点分配、AppleGFXHDA 状态和验证步骤见[外接音频](display-audio.md)。
 

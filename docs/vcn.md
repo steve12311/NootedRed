@@ -68,8 +68,8 @@ MMIO 和 SDMA 必须同时通过核验才会写入。该补丁可以脱离 VCN �
 引擎绑定时按实际类大小检查访问范围。跨驱动硬件槽位、VCN2 帧格式和命令编号仍按已验证的 ABI 限制，
 不接受未知的调用约定。
 
-MMHUB 回读安装成功后，正常启停不再额外等待时间戳或延迟 50 ms。若 X6000 先加载，
-回读状态尚未确定，保留原生启停，不在驱动运行中补装旧钩子。回读关闭或拒绝时的兼容路径见[启动参数](boot-arguments.md)。
+正常启停始终由原生驱动处理，即使 MMHUB 回读关闭或核验失败也一样。
+联合复位只读取 `stopQueue` 的指令来定位引用计数和启用标志，重启队列时直接调用核验过的原生 `initHardware`。
 
 桥接引擎复位时，先按原生引用计数确定活跃队列。编码和低延迟编码共用计数。
 只有全部停用且故障记录未变时，才请求 X5000 清除本次观测到的 MMHUB 故障。
@@ -95,7 +95,7 @@ python3 tools/test_vcn_kernel_abi.py
 python3 tools/test_vcn_kernel_abi.py --sanitize
 python3 tools/test_vcn_idle_calls.py
 python3 tools/test_vcn_kernel_install.py --sanitize
-python3 tools/test_vcn_queue_drain.py
+python3 tools/test_vcn_engine_lifetime.py
 python3 tools/test_vcn_recovery.py
 python3 tools/test_vcn_recovery.py --native 25 /
 python3 tools/test_vcn_gva_choice.py
@@ -119,8 +119,8 @@ ABI 回归编译实际核验函数，覆盖两侧所有槽位、getter 尾部变
 
 ## 实机验收与限制
 
-在 Cezanne `1002:1638`、macOS 26.7.3（25G342）上，MMHUB 两条回读均已安装，
-队列等待和 50 ms 延迟均未安装。H.264、HEVC 和 HEVC Main10 的 64×64 样本各解码 3 帧，
+在 Cezanne `1002:1638`、macOS 26.7.3（25G342）上，先前的实测版本启用了 MMHUB 两条回读，
+正常启停使用原生方法。H.264、HEVC 和 HEVC Main10 的 64×64 样本各解码 3 帧，
 硬解与软件解码的像素摘要一致。三种格式的 1280×720 硬编均完成 24 帧并通过解码回读。
 
 短时测试未触发联合复位或仅 Fence 重放。实际故障恢复、长时间并发和其他三种设备仍待验证。
@@ -159,7 +159,6 @@ Apple TV 在线观看的密钥请求及系统网络／音频 panic 需要独立�
 
 `NativeLoadReady`、`EngineAllocated`、`UserApplied` 和 `DecoderPID`
 分别记录内核准备、引擎分配、用户态事务和解码进程。
-只有旧版延迟释放钩子启用时才会发布 `LastHardwareInit`。
 `UserCacheUUID0..3` 记录实际缓存 UUID 的四个原始 32 位字；
 `UserDynamicMatched` / `UserDynamicApplied` 分别表示动态解析成功／事务完成并恢复 RX，
 `UserDynamicRejected` 表示内容或布局核验失败，`UserDynamicReads` 记录有上限的读取次数。

@@ -3,7 +3,7 @@
 #include <IOKit/IOTypes.h>
 #include <libkern/libkern.h>
 
-namespace VCNQueueDrain
+namespace VCNQueueLayout
 {
     constexpr UInt32 DecodeChannel = 8;
     constexpr UInt32 EncodeChannel = 9;
@@ -11,13 +11,7 @@ namespace VCNQueueDrain
     struct Layout
     {
         UInt32 users[2];
-        UInt32 accelerator;
-        UInt32 channels[3];
-        UInt32 getChannelIndex;
-        UInt32 getAccelChannel;
-        UInt32 submitted;
         UInt32 enabled;
-        UInt32 releaseSlot;
         bool operator==(const Layout&) const = default;
     };
 
@@ -28,15 +22,7 @@ namespace VCNQueueDrain
         return value;
     }
 
-    inline bool calls(const UInt8* instruction, const UInt8* target)
-    {
-        return instruction[0] == 0xE8
-            && reinterpret_cast<uintptr_t>(instruction + 5)
-                    + static_cast<uintptr_t>(static_cast<SInt32>(read32(instruction + 1)))
-                == reinterpret_cast<uintptr_t>(target);
-    }
-
-    // 从通道分支和三个 releaseHardware 调用提取引用计数、启用标志和虚表槽。
+    // 只读解析原生 stopQueue，核对三处释放调用后提取联合复位所需的引用计数和启用标志。
     inline bool readStop(const UInt8* code, size_t size, Layout& layout)
     {
         constexpr UInt8 entry[] = {0x55, 0x48, 0x89, 0xE5};
@@ -107,64 +93,6 @@ namespace VCNQueueDrain
         layout.users[0] = users;
         layout.users[1] = users + sizeof(UInt32);
         layout.enabled = flag;
-        layout.releaseSlot = releaseSlot;
         return true;
-    }
-
-    // 原生休眠路径从硬件队列取得加速通道，再用该通道的最后提交时间戳等待。
-    inline bool readSuspend(const UInt8* code, size_t size, const UInt8* wait, Layout& layout)
-    {
-        constexpr UInt8 loadChannel[] = {0x48, 0x8B, 0xBB};
-        constexpr UInt8 lookup[] = {0x48, 0x85, 0xFF, 0x74, 0x2E, 0x4C, 0x8B, 0x73};
-        constexpr UInt8 getIndex[] = {0x48, 0x8B, 0x07, 0xFF, 0x90};
-        constexpr UInt8 getChannel[] = {0x49, 0x8B, 0x0E, 0x4C, 0x89, 0xF7, 0x89, 0xC6, 0xFF, 0x91};
-        constexpr UInt8 loadStamp[] = {0x48, 0x85, 0xC0, 0x74, 0x0E, 0x8B, 0xB0};
-        constexpr UInt8 callWait[] = {0x48, 0x89, 0xC7, 0xE8};
-        constexpr UInt8 release[] = {0x48, 0x8B, 0x03, 0x48, 0x89, 0xDF, 0xBE};
-        constexpr UInt8 releaseCall[] = {0xFF, 0x90};
-        size_t matches = 0;
-        for (size_t i = 0; i + 75 <= size; ++i) {
-            const auto* block = code + i;
-            if (memcmp(block, loadChannel, sizeof(loadChannel))
-                || memcmp(block + 7, lookup, sizeof(lookup))
-                || memcmp(block + 16, getIndex, sizeof(getIndex))
-                || memcmp(block + 25, getChannel, sizeof(getChannel))
-                || memcmp(block + 39, loadStamp, sizeof(loadStamp))
-                || memcmp(block + 50, callWait, sizeof(callWait))
-                || memcmp(block + 58, release, sizeof(release))
-                || memcmp(block + 69, releaseCall, sizeof(releaseCall)) || read32(block + 71) != layout.releaseSlot) { continue; }
-            const auto channel = read32(block + 65);
-            if (channel < DecodeChannel || channel > EncodeChannel + 1 || !calls(block + 53, wait)) { continue; }
-            const auto index = channel - DecodeChannel;
-            const auto field = read32(block + 3);
-            const auto getIndexSlot = read32(block + 21);
-            const auto getChannelSlot = read32(block + 35);
-            const auto stamp = read32(block + 46);
-            if ((matches & (1U << index)) || !field || field > 0xFFF8 || field % sizeof(void*)
-                || block[15] < sizeof(void*) || block[15] % sizeof(void*)
-                || getIndexSlot != 0x120 || getChannelSlot != 0x1A0
-                || !stamp || stamp > 0xFFFC || stamp % alignof(UInt32)
-                || (matches && (layout.accelerator != block[15] || layout.submitted != stamp))) { return false; }
-            layout.accelerator = block[15];
-            layout.channels[index] = field;
-            layout.getChannelIndex = getIndexSlot;
-            layout.getAccelChannel = getChannelSlot;
-            layout.submitted = stamp;
-            matches |= 1U << index;
-        }
-        return matches == 7 && layout.channels[1] == layout.channels[0] + sizeof(void*)
-            && layout.channels[2] == layout.channels[1] + sizeof(void*);
-    }
-
-    inline bool readsSubmittedStamp(const UInt8* replay, size_t size, const UInt8* wait, UInt32 submitted)
-    {
-        constexpr UInt8 loadStamp[] = {0x8B, 0xB7};
-        constexpr UInt8 nextChannel[] = {0x49, 0xFF, 0xC6, 0x4D, 0x39, 0xF7};
-        for (size_t i = 0; i + 17 <= size; ++i) {
-            const auto* block = replay + i;
-            if (!memcmp(block, loadStamp, sizeof(loadStamp)) && read32(block + 2) == submitted
-                && calls(block + 6, wait) && !memcmp(block + 11, nextChannel, sizeof(nextChannel))) { return true; }
-        }
-        return false;
     }
 }

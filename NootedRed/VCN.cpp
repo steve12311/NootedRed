@@ -3,18 +3,14 @@
 #include <Headers/kern_iokit.hpp>
 #include <Headers/kern_util.hpp>
 #include <IOKit/IOLib.h>
-#include <IOKit/IOWorkLoop.h>
 #include <IOKit/pci/IOPCIDevice.h>
-#include <kern/clock.h>
 #include <Kexts.hpp>
-#include <MMHub.hpp>
 #include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #include <VCN.hpp>
 #include <VCNCapabilities.hpp>
 #include <VCNKernelData.hpp>
 #include <VCNKernelProfiles.hpp>
-#include <VCNQueueDrain.hpp>
 #include <VCNRecovery.hpp>
 #include <VP9Probe.hpp>
 #include <libkern/OSKextLib.h>
@@ -30,9 +26,6 @@ namespace
     static const char*      path = "/System/Library/Extensions/AMDRadeonX6000.kext/Contents/MacOS/AMDRadeonX6000";
     KernelPatcher::KextInfo x6000{"com.apple.kext.AMDRadeonX6000",  &path, 1, {true}, {},
                                   KernelPatcher::KextInfo::Unloaded};
-    const char* ioAccelPath = "/System/Library/Extensions/IOAcceleratorFamily2.kext/Contents/MacOS/IOAcceleratorFamily2";
-    KernelPatcher::KextInfo ioAccel{"com.apple.iokit.IOAcceleratorFamily2", &ioAccelPath, 1, {true}, {},
-                                    KernelPatcher::KextInfo::Unloaded};
     bool                    requested{false}, has5000{false}, has6000{false}, hooks{false}, engineAllocated{false};
     bool                    loadAttempted{false}, loadCompleted{false};
     mach_vm_address_t       acceleratorStartOriginal{0};
@@ -54,16 +47,11 @@ namespace
     constexpr const char* classes[] = {"AMDGraphicsAccelerator", "AMDAccelVideoContext", "AMDAccelChannel",
                                        "IAMDHWChannel"};
     constexpr unsigned    lengths[] = {37, 35, 30, 28};
-    UInt32                hardwareInitCount{0};
     bool                  vp9BackendReady{false};
-    bool                  queueDrainRouted{false};
-    void*                 queueDrainEngine{nullptr};
-    VCNQueueDrain::Layout queueDrainLayout{};
-    mach_vm_address_t     stopQueueOriginal{0}, replay5000{0}, wait5000{0}, accelLookup{0};
-    size_t                replay5000Size{0};
-    UInt32                hardwareWorkLoopOwner{0};
-    IOWorkLoop*           (*hardwareWorkLoop)(const IOService*){nullptr};
-    constexpr char        StopQueueSymbol[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel";
+
+    void (*freeEngineOriginal)(void*){nullptr};
+    mach_vm_address_t engineVtable{0};
+    void* bridgedEngine{nullptr};
 
     bool supported()
     {
@@ -237,237 +225,6 @@ namespace
             reinterpret_cast<void (*)(void*)>(signalOriginal)(hardware);
         }
     }
-    template<typename T>
-    const T& queueField(const void* object, size_t offset)
-    {
-        return *reinterpret_cast<const T*>(static_cast<const UInt8*>(object) + offset);
-    }
-
-    mach_vm_address_t queueSlot(const void* object, size_t slot)
-    {
-        return queueField<mach_vm_address_t>(queueField<void*>(object, 0), slot);
-    }
-
-    enum class QueueDrainResult
-    {
-        Skipped,
-        Completed,
-        TimestampChanged
-    };
-
-    // 原生 stop 的调用方可能持有 accelerator 的 busy 锁，取得硬件 gate 时不能阻塞。
-    struct QueueWorkLoop : IOWorkLoop
-    {
-        static bool tryEnter(IOWorkLoop* loop)
-        {
-            return (loop->*&QueueWorkLoop::tryCloseGate)();
-        }
-        static void leave(IOWorkLoop* loop) { (loop->*&QueueWorkLoop::openGate)(); }
-    };
-
-    struct QueueGate
-    {
-        IOWorkLoop* loop;
-        bool        entered{false};
-
-        bool enter() { return loop && (loop->inGate() || (entered = QueueWorkLoop::tryEnter(loop))); }
-        void leave()
-        {
-            if (entered) { QueueWorkLoop::leave(loop); }
-            entered = false;
-        }
-    };
-
-    OSMetaClassBase* getQueueChannel(void* engine, IOService* accelerator, UInt32 slot)
-    {
-        const auto& layout = queueDrainLayout;
-        auto* hw = queueField<void*>(engine, layout.channels[slot]);
-        if (!hw) { return nullptr; }
-        const auto getIndex = reinterpret_cast<SInt32 (*)(void*)>(queueSlot(hw, layout.getChannelIndex));
-        if (!getIndex) { return nullptr; }
-        const auto index = getIndex(hw);
-        if (index < 0) { return nullptr; }
-        const auto lookup = reinterpret_cast<OSMetaClassBase* (*)(void*, UInt32)>(accelLookup);
-        auto* candidate = lookup(accelerator, static_cast<UInt32>(index));
-        if (!candidate) { return nullptr; }
-        const auto cast = reinterpret_cast<OSMetaClassBase* (*)(const OSMetaClassBase*, const OSMetaClass*)>(
-            safeCastOriginal);
-        return cast(candidate, pairs[2].oldClass);
-    }
-
-    QueueDrainResult waitForQueue(void* engine, IOService* accelerator, UInt32 channel, QueueGate& gate)
-    {
-        const auto& layout = queueDrainLayout;
-        const auto first = channel == VCNQueueDrain::DecodeChannel ? 0U : 1U;
-        if (queueField<UInt8>(engine, layout.enabled) != 1 || queueField<UInt32>(engine, layout.users[first]) != 1) {
-            return QueueDrainResult::Skipped;
-        }
-        const auto end = first == 0 ? 1U : 3U;
-        const auto wait = reinterpret_cast<bool (*)(void*, UInt32)>(wait5000);
-        OSObject* channels[3]{};
-        UInt32 submitted[3]{};
-        for (auto i = first; i < end; ++i) {
-            channels[i] = static_cast<OSObject*>(getQueueChannel(engine, accelerator, i));
-            if (!channels[i]) { return QueueDrainResult::Skipped; }
-            submitted[i] = queueField<UInt32>(channels[i], layout.submitted);
-        }
-        // 等待期间让硬件工作循环处理完成事件。原生调用方已持有的 gate 仍由调用方管理。
-        for (auto i = first; i < end; ++i) { channels[i]->retain(); }
-        gate.leave();
-        auto drain = QueueDrainResult::Completed;
-        for (auto i = first; i < end; ++i) {
-            if (!wait(channels[i], submitted[i])) {
-                drain = QueueDrainResult::Skipped;
-                break;
-            }
-        }
-        if (drain == QueueDrainResult::Completed) {
-            if (!gate.enter()) { drain = QueueDrainResult::Skipped; }
-            else if (engine != __atomic_load_n(&queueDrainEngine, __ATOMIC_ACQUIRE)
-                     || queueField<IOService*>(engine, layout.accelerator) != accelerator
-                     || !queueField<void*>(accelerator, hardwareWorkLoopOwner)
-                     || hardwareWorkLoop(accelerator) != gate.loop) { drain = QueueDrainResult::Skipped; }
-            else {
-                for (auto i = first; i < end; ++i) {
-                    if (getQueueChannel(engine, accelerator, i) != channels[i]) {
-                        drain = QueueDrainResult::Skipped;
-                        break;
-                    }
-                    if (queueField<UInt32>(channels[i], layout.submitted) != submitted[i]) {
-                        drain = QueueDrainResult::TimestampChanged;
-                        break;
-                    }
-                }
-            }
-        }
-        for (auto i = first; i < end; ++i) { channels[i]->release(); }
-        return drain;
-    }
-
-    bool stopQueue(void* engine, UInt32 channel)
-    {
-        const auto original = reinterpret_cast<bool (*)(void*, UInt32)>(stopQueueOriginal);
-        if (channel < VCNQueueDrain::DecodeChannel || channel > VCNQueueDrain::EncodeChannel + 1
-            || !engine || engine != __atomic_load_n(&queueDrainEngine, __ATOMIC_ACQUIRE)) {
-            return original(engine, channel);
-        }
-        auto* accelerator = queueField<IOService*>(engine, queueDrainLayout.accelerator);
-        const auto cast = reinterpret_cast<OSMetaClassBase* (*)(const OSMetaClassBase*, const OSMetaClass*)>(
-            safeCastOriginal);
-        QueueGate gate{nullptr};
-        if (hardwareWorkLoop && accelerator && cast(accelerator, pairs[0].oldClass)
-            && queueField<void*>(accelerator, hardwareWorkLoopOwner)
-            && queueSlot(accelerator, queueDrainLayout.getAccelChannel) == accelLookup) {
-            gate.loop = hardwareWorkLoop(accelerator);
-        }
-        if (gate.loop && accelerator) {
-            gate.loop->retain();
-            accelerator->retain();
-        }
-        auto drain = gate.enter() ? waitForQueue(engine, accelerator, channel, gate) : QueueDrainResult::Skipped;
-        if (drain == QueueDrainResult::TimestampChanged) { drain = waitForQueue(engine, accelerator, channel, gate); }
-        if (drain != QueueDrainResult::Completed) { gate.leave(); }
-        const auto result = original(engine, channel);
-        gate.leave();
-        if (gate.loop && accelerator) {
-            gate.loop->release();
-            accelerator->release();
-        }
-        return result;
-    }
-
-    void prepareQueueDrain5000(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
-    {
-        resolve(patcher, id, "__ZN30AMDRadeonX5000_AMDAccelChannel16waitForTimestampEj", wait5000, slide, size);
-        if (wait5000 < slide || wait5000 - slide >= size) { wait5000 = 0; }
-        if (resolve(patcher, id, "__ZN30AMDRadeonX5000_AMDAccelChannel22resetHardwareAndReplayEv", replay5000, slide, size)
-            && replay5000 >= slide && replay5000 - slide < size) {
-            const auto available = size - (replay5000 - slide);
-            replay5000Size = available < 0x280 ? available : 0x280;
-        }
-    }
-
-    void prepareQueueDrainWorkLoop(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
-    {
-        constexpr UInt8 loadOwner[] = {0x55, 0x48, 0x89, 0xE5, 0x48, 0x8B, 0x87};
-        constexpr UInt8 loadLoop[] = {0x48, 0x8B, 0x40, 0x58, 0x5D, 0xC3};
-        constexpr size_t GetterSize = sizeof(loadOwner) + sizeof(UInt32) + sizeof(loadLoop);
-        mach_vm_address_t getter{0};
-        if (size < GetterSize
-            || !resolve(patcher, id, "__ZNK22IOGraphicsAccelerator219getHardwareWorkLoopEv", getter, slide, size)
-            || getter < slide || getter - slide > size - GetterSize) { return; }
-        const auto* code = reinterpret_cast<const UInt8*>(getter);
-        const auto owner = VCNQueueDrain::read32(code + sizeof(loadOwner));
-        if (memcmp(code, loadOwner, sizeof(loadOwner)) || memcmp(code + GetterSize - sizeof(loadLoop), loadLoop,
-                                                               sizeof(loadLoop))
-            || owner < sizeof(void*) || owner > 0xFFF8 || owner % sizeof(void*)) { return; }
-        hardwareWorkLoopOwner = owner;
-        hardwareWorkLoop = reinterpret_cast<decltype(hardwareWorkLoop)>(getter);
-    }
-
-    bool installQueueDrain(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
-    {
-        constexpr size_t StopSize = 0x100, SuspendSize = 0x1CA, LookupSlot = 0x1A0;
-        mach_vm_address_t stop{0}, suspend{0}, wait6000{0}, acceleratorTable{0};
-        if (!hardwareWorkLoop || !wait5000 || !replay5000Size || size < SuspendSize) {
-            return false;
-        }
-        if (!resolve(patcher, id, StopQueueSymbol, stop, slide, size)
-            || !resolve(patcher, id, "__ZN29AMDRadeonX6000_AMDVCNHWEngine21setSuspendResumeStateEb", suspend, slide, size)
-            || !resolve(patcher, id, "__ZN30AMDRadeonX6000_AMDAccelChannel16waitForTimestampEj", wait6000, slide, size)
-            || !resolve(patcher, id, "__ZTV42AMDRadeonX6000_AMDGFX10GraphicsAccelerator", acceleratorTable, slide, size)
-            || stop < slide || stop - slide > size - StopSize
-            || suspend < slide || suspend - slide > size - SuspendSize
-            || acceleratorTable < slide || acceleratorTable - slide > size - LookupSlot - 3 * sizeof(void*)) {
-            return false;
-        }
-        VCNQueueDrain::Layout layout{};
-        const auto* wait = reinterpret_cast<const UInt8*>(wait6000);
-        if (!VCNQueueDrain::readStop(reinterpret_cast<const UInt8*>(stop), StopSize, layout)
-            || !VCNQueueDrain::readSuspend(reinterpret_cast<const UInt8*>(suspend), SuspendSize, wait, layout)
-            || !VCNQueueDrain::readsSubmittedStamp(reinterpret_cast<const UInt8*>(replay5000), replay5000Size,
-                                                  reinterpret_cast<const UInt8*>(wait5000), layout.submitted)) {
-            return false;
-        }
-        queueDrainLayout = layout;
-        accelLookup = queueField<mach_vm_address_t>(reinterpret_cast<const void*>(acceleratorTable),
-                                                   2 * sizeof(void*) + LookupSlot);
-        if (!accelLookup) { return false; }
-        KernelPatcher::RouteRequest route{StopQueueSymbol, stopQueue, stopQueueOriginal};
-        const auto installed = patcher.routeMultiple(id, &route, 1, slide, size);
-        patcher.clearError();
-        return installed;
-    }
-
-    bool queueDrainLayoutFits()
-    {
-        const auto engineSize = engineClass->getClassSize();
-        return queueDrainLayout.accelerator + sizeof(void*) <= engineSize
-            && queueDrainLayout.channels[2] + sizeof(void*) <= engineSize
-            && queueDrainLayout.users[1] + sizeof(UInt32) <= engineSize
-            && hardwareWorkLoopOwner + sizeof(void*) <= pairs[0].oldClass->getClassSize()
-            && queueDrainLayout.submitted + sizeof(UInt32) <= pairs[2].oldClass->getClassSize();
-    }
-
-    constexpr UInt32 MinOnMs = 50;
-    constexpr UInt64 NsPerMs = 1000000;
-    UInt32 releaseOffset{0};
-    using HardwareAction = bool (*)(void*, UInt32);
-    HardwareAction initHardwareOriginal{nullptr}, releaseHardwareOriginal{nullptr};
-    void (*freeEngineOriginal)(void*){nullptr};
-    using ThreadCheck = boolean_t (*)();
-    ThreadCheck interruptsEnabled{nullptr}, onInterrupt{nullptr}, preemptionEnabled{nullptr};
-    mach_vm_address_t engineVtable{0}, stopQueueStart{0}, stopQueueEnd{0};
-    void* bridgedEngine{nullptr};
-    UInt64 lastHardwareInit{0};
-    UInt32 minOnDelays{0};
-
-    UInt64 nowNs()
-    {
-        UInt64 ns{0};
-        absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
-        return ns;
-    }
 
     void bindEngine(void* engine)
     {
@@ -482,127 +239,24 @@ namespace
     {
         if (self == __atomic_load_n(&bridgedEngine, __ATOMIC_ACQUIRE)) {
             VCNRecovery::unbind(self);
-            void* expected = self;
-            __atomic_compare_exchange_n(&queueDrainEngine, &expected, nullptr, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
-            __atomic_store_n(&lastHardwareInit, 0, __ATOMIC_RELAXED);
             __atomic_store_n(&bridgedEngine, nullptr, __ATOMIC_RELEASE);
         }
         freeEngineOriginal(self);
     }
 
-    bool initHardware(void* self, UInt32 channel)
+    void installEngineFree(const RadeonImage::Resolver& resolver)
     {
-        const auto result = initHardwareOriginal(self, channel);
-        if (self != __atomic_load_n(&bridgedEngine, __ATOMIC_ACQUIRE)) { return result; }
-        if (result && releaseHardwareOriginal) {
-            const auto stamp = nowNs();
-            auto previous = __atomic_load_n(&lastHardwareInit, __ATOMIC_RELAXED);
-            while (previous < stamp
-                   && !__atomic_compare_exchange_n(&lastHardwareInit, &previous, stamp, true,
-                                                   __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
-        }
-        NRed::singleton().setProp32("NRedVCNLastHardwareInit", result);
-        const auto count = __atomic_fetch_add(&hardwareInitCount, 1U, __ATOMIC_RELAXED);
-        if (count < 16) { SYSLOG("VCN", "initHardware channel=%u result=%u", channel, result); }
-        return result;
-    }
-
-    bool stopQueueRelease(mach_vm_address_t caller, mach_vm_address_t start, mach_vm_address_t end)
-    {
-        constexpr size_t callSize = 6;
-        if (caller < start || caller - start < callSize || caller >= end) { return false; }
-        const auto* call = reinterpret_cast<const UInt8*>(caller - callSize);
-        return call[0] == 0xFF && call[1] == 0x90 && VCNQueueDrain::read32(call + 2) == releaseOffset;
-    }
-
-    bool waitForMinOn(void* self, UInt32 channel, mach_vm_address_t caller)
-    {
-        // 原生系统休眠路径也会直接调用 releaseHardware。只在常规 stopQueue 路径等待。
-        if (channel < 8 || channel > 10 || self != __atomic_load_n(&bridgedEngine, __ATOMIC_ACQUIRE)
-            || !stopQueueRelease(caller, stopQueueStart, stopQueueEnd)
-            || !interruptsEnabled() || onInterrupt() || !preemptionEnabled()) { return false; }
-
-        bool delayed{false};
-        for (;;) {
-            const auto lastInit = __atomic_load_n(&lastHardwareInit, __ATOMIC_ACQUIRE);
-            const auto now = nowNs();
-            if (!lastInit || now < lastInit || now - lastInit >= MinOnMs * NsPerMs) { return delayed; }
-            IOSleep(static_cast<UInt32>((MinOnMs * NsPerMs - (now - lastInit) + NsPerMs - 1) / NsPerMs));
-            delayed = true;
-        }
-    }
-
-    bool releaseHardware(void* self, UInt32 channel)
-    {
-        const auto caller = reinterpret_cast<mach_vm_address_t>(__builtin_return_address(0));
-        const auto delayed = waitForMinOn(self, channel, caller);
-        const auto result = releaseHardwareOriginal(self, channel);
-        if (delayed) {
-            const auto count = __atomic_add_fetch(&minOnDelays, 1U, __ATOMIC_RELAXED);
-            NRed::singleton().setProp32("NRedVCNMinOnDelays", count);
-        }
-        return result;
-    }
-
-    UInt32 installEngineHooks(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size, bool disabled)
-    {
-        constexpr char Table[] = "__ZTV30AMDRadeonX6000_AMDVCN2HWEngine";
-        constexpr char Free[] = "__ZN30AMDRadeonX6000_AMDVCN2HWEngine4freeEv";
-        constexpr char Init[] = "__ZN30AMDRadeonX6000_AMDVCN2HWEngine12initHardwareE21eAMDAccelVideoChannel";
-        constexpr char Release[] = "__ZN30AMDRadeonX6000_AMDVCN2HWEngine15releaseHardwareE21eAMDAccelVideoChannel";
-        constexpr char Stop[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel";
-        constexpr char Suspend[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine21setSuspendResumeStateEb";
-        const UInt32 fallback = disabled ? 0 : ~UInt32{0};
-        const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
-        const auto vt = resolver.table(Table);
-        const auto free = resolver.symbol(Free);
-        const auto init = resolver.symbol(Init);
-        auto* freeSlot = resolver.image.slot(vt, free);
-        auto* initSlot = resolver.image.slot(vt, init);
-        if (!freeSlot || !initSlot || freeSlot == initSlot) { return fallback; }
-
-        const auto release = disabled ? 0 : resolver.symbol(Release);
-        auto* releaseSlot = resolver.image.slot(vt, release);
-        const auto stop = disabled ? 0 : resolver.symbol(Stop);
-        const auto suspend = disabled ? 0 : resolver.symbol(Suspend);
-        const auto offset = reinterpret_cast<mach_vm_address_t>(releaseSlot) - vt;
-        const RadeonImage::Window body{reinterpret_cast<UInt8*>(stop), suspend - stop};
-        const auto releaseCall = [&] {
-            UInt8 call[] = {0x48, 0x8B, 3, 0x48, 0x89, 0xDF, 0xFF, 0x90, 0, 0, 0, 0, 0xE9};
-            memcpy(call + 8, &offset, sizeof(UInt32));
-            return body.find(call) != nullptr;
-        };
-        bool enable = releaseSlot && stop && suspend > stop && suspend - stop <= 0x200 && releaseCall();
-        if (enable) {
-            const auto resolveCheck = [&patcher](const char* symbol) {
-                const auto check = reinterpret_cast<ThreadCheck>(patcher.solveSymbol(KernelPatcher::KernelID, symbol));
-                patcher.clearError();
-                return check;
-            };
-            interruptsEnabled = resolveCheck("_ml_get_interrupts_enabled");
-            onInterrupt = resolveCheck("_ml_at_interrupt_context");
-            preemptionEnabled = resolveCheck("_preemption_enabled");
-            enable = interruptsEnabled && onInterrupt && preemptionEnabled;
-        }
-
-        if (!resolver.install([&] {
-            return resolver.image.slot(vt, free) == freeSlot && resolver.image.slot(vt, init) == initSlot
-                && (!enable || (resolver.image.slot(vt, release) == releaseSlot && releaseCall()));
+        const auto table = resolver.table("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine");
+        const auto free = resolver.symbol("__ZN30AMDRadeonX6000_AMDVCN2HWEngine4freeEv");
+        auto* slot = resolver.image.slot(table, free);
+        if (!slot) { return; }
+        resolver.install([&] {
+            return resolver.image.slot(table, free) == slot;
         }, [&] {
             freeEngineOriginal = reinterpret_cast<decltype(freeEngineOriginal)>(free);
-            initHardwareOriginal = reinterpret_cast<HardwareAction>(init);
-            *freeSlot = reinterpret_cast<mach_vm_address_t>(freeEngine);
-            if (enable) {
-                *initSlot = reinterpret_cast<mach_vm_address_t>(initHardware);
-                stopQueueStart = stop;
-                stopQueueEnd = suspend;
-                releaseOffset = static_cast<UInt32>(offset);
-                releaseHardwareOriginal = reinterpret_cast<HardwareAction>(release);
-                *releaseSlot = reinterpret_cast<mach_vm_address_t>(releaseHardware);
-            }
-            engineVtable = vt;
-        })) { return fallback; }
-        return enable ? MinOnMs : fallback;
+            *slot = reinterpret_cast<mach_vm_address_t>(freeEngine);
+            engineVtable = table;
+        });
     }
 
     bool locateCalls(RadeonImage::Window method, const VCNKernelData::Patch* patches, size_t count,
@@ -738,10 +392,7 @@ void VCN::setVP9Ready(const bool available)
 void VCN::init()
 {
     requested = checkKernelArgument("-NRedVideoFix");
-    if (requested) {
-        lilu.onKextLoadForce(&x6000);
-        lilu.onKextLoadForce(&ioAccel);
-    }
+    if (requested) { lilu.onKextLoadForce(&x6000); }
 }
 bool VCN::ready()
 {
@@ -757,11 +408,6 @@ void* VCN::allocateEngine()
     auto* engine    = engineClass->alloc();
     engineAllocated = engine != nullptr;
     bindEngine(engine);
-    if (queueDrainRouted) {
-        // kext 加载回调早于元类初始化，在分配引擎时校验对象大小。
-        const auto enabled = engine && queueDrainLayoutFits();
-        __atomic_store_n(&queueDrainEngine, enabled ? engine : nullptr, __ATOMIC_RELEASE);
-    }
     if (!engineAllocated) { __atomic_store_n(&loadCompleted, false, __ATOMIC_RELEASE); }
     NRed::singleton().setProp32("NRedVCNEngineAllocated", engineAllocated);
     return engine;
@@ -772,10 +418,6 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
     if (!supported()) { return; }
     if (id == kextRadeonX5000HWLibs.loadIndex) {
         VCNRecovery::setHWLibs({slide, size});
-        return;
-    }
-    if (id == ioAccel.loadIndex) {
-        prepareQueueDrainWorkLoop(patcher, id, slide, size);
         return;
     }
     const auto old = id == kextRadeonX5000.loadIndex;
@@ -829,10 +471,7 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
             patcher.clearError();
             has5000 = ok;
         }
-        if (ok) {
-            prepareQueueDrain5000(patcher, id, slide, size);
-            VCNRecovery::prepareFaultAccess({patcher, id, {slide, size}});
-        }
+        if (ok) { VCNRecovery::prepareFaultAccess({patcher, id, {slide, size}}); }
     }
     else {
         ok &= resolve(patcher, id, "__ZN30AMDRadeonX6000_AMDVCN2HWEngine10gMetaClassE", engineClass, slide, size);
@@ -843,19 +482,13 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
                       slide, size);
         ok &= resolve(patcher, id, "__ZN31AMDRadeonX6000_IAMDSMLInterface18createSMLInterfaceEj", sml6000, slide, size);
         if (ok) { ok = install(patcher, id, slide, size); }
-        const bool fallback = ok && MMHub::needsStopFallback();
         if (ok) {
-            const auto minOn = installEngineHooks(patcher, id, slide, size,
-                                                  !fallback || checkKernelArgument("-NRedNoVCNMinOn"));
-            NRed::singleton().setProp32("NRedVCNMinOn", minOn);
-            // stopQueue 路由会改写函数入口，先解析原生引用计数布局。
-            const auto restart = releaseHardwareOriginal ? initHardware : initHardwareOriginal;
-            VCNRecovery::install({patcher, id, {slide, size}}, engineVtable, restart);
+            const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
+            installEngineFree(resolver);
+            VCNRecovery::install(resolver, engineVtable);
         }
         has6000 = hooks = ok;
         NRed::singleton().setProp32("NRedVCNIdleGfxOffFix", ok);
-        queueDrainRouted = fallback && installQueueDrain(patcher, id, slide, size);
-        NRed::singleton().setProp32("NRedVCNQueueDrain", queueDrainRouted);
     }
     NRed::singleton().setProp32(old ? "NRedVCNX5000Prepared" : "NRedVCNX6000Prepared", ok);
     SYSLOG("VCN", "%s prepared=%u ready=%u", old ? "X5000" : "X6000", ok, ready());

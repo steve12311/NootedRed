@@ -17,7 +17,7 @@ def main():
     (libkern / 'libkern.h').write_text('#pragma once\n#include <cstring>\n')
     vcn = (ROOT / 'NootedRed/VCN.cpp').read_text()
     functions = '\n'.join(function(vcn, prefix) for prefix in [
-        'bool supported()', 'bool VCN::ready()', 'bool  VCN::allocated()', 'bool queueDrainLayoutFits()', 'void* VCN::allocateEngine()',
+        'bool supported()', 'bool VCN::ready()', 'bool  VCN::allocated()', 'void* VCN::allocateEngine()',
         'OSMetaClassBase* safeCast(', 'void* createSML(', 'void signalWork('])
     allocation = function((ROOT / 'NootedRed/X5000.cpp').read_text(), 'bool X5000::allocateHWEngines(')
     fixture = r'''
@@ -31,7 +31,6 @@ def main():
 #include <map>
 #include <string>
 #include <VCNCapabilities.hpp>
-#include <VCNQueueDrain.hpp>
 #define SYSLOG(...) ((void)0)
 using mach_vm_address_t=uintptr_t;
 struct NRed {
@@ -44,10 +43,6 @@ struct NRed {
 unsigned kernelMinor=6;
 const PenguinWizardry::KernelVersion& currentKernelVersion(){static std::optional<PenguinWizardry::KernelVersion> current;return current.emplace(25,kernelMinor);}
 bool requested=true,loadCompleted=true,has5000=true,has6000=true,hooks=true,engineAllocated=false;
-bool queueDrainRouted=false;
-void* queueDrainEngine=nullptr;
-VCNQueueDrain::Layout queueDrainLayout{{0x60, 0x64}, 0x28, {0x30, 0x38, 0x40}, 0x120, 0x1A0, 0xB0, 0x10, 0x2D8};
-UInt32 hardwareWorkLoopOwner=0x380;
 struct Object {unsigned releases=0;void release(){releases++;}};
 struct OSMetaClass {
     unsigned size=64,allocations=0;Object* object=nullptr;
@@ -58,7 +53,8 @@ struct OSMetaClassBase {const OSMetaClass* meta;const OSMetaClass* getMetaClass(
 struct Pair {const OSMetaClass* oldClass;const OSMetaClass* newClass;};
 Pair pairs[4]{};
 OSMetaClass engine;OSMetaClass* engineClass=&engine;
-static void bindEngine(void*){}
+static void* boundEngine;
+static void bindEngine(void* object){boundEngine=object;}
 mach_vm_address_t safeCastOriginal=0,sml5000=0,sml6000=0,signalOriginal=0;
 void (*notifyAccess)(void*)=nullptr;
 namespace VCN {bool ready();bool allocated();void* allocateEngine();}
@@ -90,7 +86,7 @@ int main(){
         NRed::singleton().device=id;requested=loadCompleted=has5000=has6000=hooks=true;
         engineAllocated=false;engine.object=&engineObject;
         alignas(8) std::array<uint8_t,0x408> object{};
-        assert(x.allocateHWEngines(object.data())&&VCN::allocated());
+        assert(x.allocateHWEngines(object.data())&&VCN::allocated()&&boundEngine==&engineObject);
         assert(getMember<void*>(object.data(),0x3B8)==&pm4Object);
         assert(getMember<void*>(object.data(),0x3C0)==&sdmaObject);
         assert(getMember<void*>(object.data(),0x3F8)==&engineObject);
@@ -112,7 +108,7 @@ int main(){
         assert(getMember<void*>(relocated.data(),0x3F8)==nullptr);
         x.pm4EngineField.offset=0x3B8;
         engine.object=nullptr;x.hasVCN0Field(object.data())=true;
-        assert(x.allocateHWEngines(object.data()));assert(!VCN::allocated()&&!loadCompleted);
+        assert(x.allocateHWEngines(object.data()));assert(!VCN::allocated()&&!loadCompleted&&!boundEngine);
         assert(!x.hasVCN0Field(object.data())&&getMember<void*>(object.data(),0x3F8)==nullptr);
         assert(NRed::singleton().properties.at("NRedVCNEngineAllocated")==0);
         createSML(1);assert(selected==5000&&configuration==1);
@@ -141,19 +137,6 @@ int main(){
     for(bool* state:{&requested,&loadCompleted,&has5000,&has6000,&hooks}){
         *state=false;assert(!VCN::ready());*state=true;
     }
-    OSMetaClass acceleratorClass, channelClass;
-    acceleratorClass.size=0x1fe8;channelClass.size=0x5d8;
-    pairs[0].oldClass=&acceleratorClass;pairs[2].oldClass=&channelClass;
-    engine.object=&engineObject;queueDrainRouted=true;
-    engine.size=0;
-    assert(!queueDrainLayoutFits());
-    engine.size=0x2d8;
-    assert(VCN::allocateEngine()==&engineObject&&queueDrainEngine==&engineObject);
-    channelClass.size=0xB0;
-    assert(VCN::allocateEngine()==&engineObject&&queueDrainEngine==nullptr);
-    channelClass.size=0x5d8;
-    engine.object=nullptr;
-    assert(VCN::allocateEngine()==nullptr&&queueDrainEngine==nullptr);
     puts("PASS: four VCN2 engine slots, core and VCN allocation failure, SML selection, cast size checks and GFX access routing");
 }
 '''.replace('FUNCTIONS', functions).replace('ALLOCATION', allocation)

@@ -3,11 +3,7 @@
 
 namespace MMHub
 {
-    // X6000 可能先于 X5000 加载。只有确认回读未启用时才允许安装旧的停队列补丁。
-    enum class Readback : UInt32 { Pending = 1, Off = 0, Installed = 3, Rejected = ~UInt32{0} };
-    inline Readback state{Readback::Pending};
-
-    inline bool needsStopFallback() { return state == Readback::Off || state == Readback::Rejected; }
+    enum class Readback : UInt32 { Off = 0, Installed = 3, Rejected = ~UInt32{0} };
 
     constexpr char Invalidate[] = "__ZN25AMDRadeonX5000_AMDGFX9VMM22programAndInvalidateVMEPK22AMD_VM_INVALIDATE_INFO";
     constexpr char Initialize[] = "__ZN33AMDRadeonX5000_AMDGFX9SDMAChannel27initializeVMInvalidateFrameEv";
@@ -115,7 +111,7 @@ namespace MMHub
 
     inline UInt32 configure(const RadeonImage::Resolver& resolver, UInt32 major, bool requested)
     {
-        state = !requested ? Readback::Off : install(resolver, major) ? Readback::Installed : Readback::Rejected;
+        const auto state = !requested ? Readback::Off : install(resolver, major) ? Readback::Installed : Readback::Rejected;
         return static_cast<UInt32>(state);
     }
 }
