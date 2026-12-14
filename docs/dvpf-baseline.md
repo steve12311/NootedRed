@@ -64,8 +64,8 @@
 | `NootedRed/VPF/ResolutionIdentity.hpp` | `d44dc4d6ded375eb9d098212a4386808eaff8a59330f18adadebdb734385045c` |
 | `NootedRed/VPF/ValidatedPageBackend.hpp` | `4d1d1e6f2a348cd49aa7654de94462eb867abd1dc61a6a2edbc55d5c563befcd` |
 | `NootedRed/VPF/VerifiedPatchPlan.hpp` | `f21f84aff90a12f02c0af3157dafde7a9956f51af30d58a916a435bd62b5d7d4` |
-| `NootedRed/X5000.cpp` | `62232db972fe8a1beb2dffba225be1b44e9161b0c52bba71082cf1410a9216f6` |
-| `NootedRed/X6000FB.cpp` | `dafae7b04edede164a3543f9ec29c3ea31f8d82daff1610d3c61703e46795902` |
+| `NootedRed/X5000.cpp` | `dad40ddcca3c3b725a9aa798a48b6e0429bf044744f0e02b32ac9e9649c3eb43` |
+| `NootedRed/X6000FB.cpp` | `94b45254273cfdc5d0f2a47565a6a1fdc39517b3fe8f34cbaf1ed2fe57c5a7a9` |
 | `tools/build_cache_section_targets.py` | `3188ba2e853707a216e39172fffeea0a30ea07ef8c790f481a6fd1d43c8a3b90` |
 | `tools/build_opengl_patch.py` | `592925d8aeeb594bae28e8d22a15f232b581e63fc06b64d9e88ce77e57a3e652` |
 | `tools/build_sequoia_surface.py` | `1f1e1c7cc3fc749656e74284e84df90199eb8f93e193137d913934a99567f137` |
@@ -160,6 +160,7 @@
 - `NRedKernelX6000FBKextUUID3`
 - `NRedKernelX6000FBSourceVersionHigh`
 - `NRedKernelX6000FBSourceVersionLow`
+- `NRedMMHubReadbackFix`
 - `NRedMetalTopologyApplied`
 - `NRedMetalTopologyEnabled`
 - `NRedOpenGLBackends`
