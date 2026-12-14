@@ -48,6 +48,11 @@ def native_test(old, new, index):
         assert(VCNQueueDrain::readSuspend(suspend, sizeof(suspend), target(suspend, {wait - suspend}), actual));
         assert(VCNQueueDrain::readsSubmittedStamp(replay, sizeof(replay), target(replay, {old_delta}), actual.submitted));
         assert(actual.users[1] == actual.users[0] + 4);
+        assert(actual.enabled == 0x10 && actual.releaseSlot == 0x2D8);
+        UInt8 moved[sizeof(stop) + 17]{{}};
+        memcpy(moved, stop, 4);
+        memcpy(moved + 21, stop + 4, sizeof(stop) - 4);
+        assert(VCNQueueDrain::readStop(moved, sizeof(moved), actual));
         assert(!VCNQueueDrain::readStop(stop, 0x20, actual));
         stop[0x32] ^= 1;
         assert(!VCNQueueDrain::readStop(stop, sizeof(stop), actual));
@@ -110,7 +115,7 @@ static VCNQueueDrain::Layout queueDrainLayout{
     {offsetof(Engine, users), offsetof(Engine, users) + sizeof(UInt32)},
     offsetof(Engine, accelerator), {offsetof(Engine, channels), offsetof(Engine, channels) + sizeof(void*),
                                   offsetof(Engine, channels) + 2 * sizeof(void*)},
-    0x120, 0x1A0, offsetof(OSMetaClassBase, stamp)
+    0x120, 0x1A0, offsetof(OSMetaClassBase, stamp), offsetof(Engine, enabled), 0x2D8
 };
 OSMetaClass acceleratorClass{1}, channelClass{2}, wrongClass{3};
 struct { OSMetaClass* oldClass; } pairs[3]{{&acceleratorClass}, {&wrongClass}, {&channelClass}};

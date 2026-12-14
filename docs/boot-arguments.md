@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `-NRedDisplayFix` | 原生 RB+ 双源混合、Metal 与 OpenGL 拓扑、共享 SRD 同步 | 显示修复全部关闭 |
 | `-NRedVideoFix` | VCN 硬件视频加速，包含 VP9 硬解及现有解码和编码路径 | VCN 桥接关闭 |
+| `-NRedNoAudioFix` | 禁用外接音频端点修正和原生配置表扩展，保留原有 APU 音频兼容路径 | macOS 14、15、26 默认按驱动核验结果启用 |
 | `NRedECFix` | `0` 指定 AMD，`1` 按固件报告选择，`2` 请求强制切到 EC | 自动选择，与 `1` 相同 |
 | `-NRedUMA` | 动态核验内核驱动与 Metal ABI 后，启用核显的共享内存预算和 Metal UMA 属性 | 使用原驱动的预算和属性 |
 
@@ -48,8 +49,20 @@ UMA 可单独启用。参考构建、状态值和实机验证见 [动态 UMA](um
 | `-NRedRejectTrace` | 记录前 32 次被拒绝的共享缓存（pid、名称、基址、UUID） | `dmesg` |
 | `-NRedVCNPowerTrace` | 统计 PowerPlay 对 VCN 的关断／开启请求，原函数照常执行 | `NRedVCNPG*` |
 
-启用 `-NRedVideoFix` 后，桥接 VCN2 的队列最后一次停止时会调用原生 `waitForTimestamp` 等待已提交作业，
-再执行原生 `stopQueue`。ABI 校验或等待失败时沿用原生停止流程。
+在 macOS 14、15、26 的 Renoir、Cezanne 和 Barcelo 核显上，`-NRedVideoFix` 同时请求
+MMHUB 回读、VCN2 联合复位和仅提交 Fence 的重放。各项单独核验，可用以下参数做对照测试。
+
+| 参数 | 作用 |
+| --- | --- |
+| `-NRedMMHubFix` | 单独启用 X5000 的 MMIO 和 SDMA 回读，无需开启 VCN 桥接 |
+| `-NRedNoMMHubFix` | 关闭两条回读路径，优先于上述两种启用方式 |
+| `-NRedNoVCNResetFix` | 保留原生复位流程，不影响 Fence 重放 |
+| `-NRedNoVCNFenceReplay` | 保留原生提交路径，不影响联合复位 |
+
+安装状态和故障计数见 [VCN 诊断与回退](vcn.md#诊断与回退)。
+
+`NRedMMHubReadbackFix=3` 时，VCN2 正常启停使用原生 `initHardware`、`stopQueue` 和 `releaseHardware`。
+联合复位和仅 Fence 重放只处理出错后仍需恢复的队列和提交。
 
 启用 `-NRedVideoFix` 后，支持的 VCN 2.2 核显默认启用 VP9 硬解。Profile 0（8 位）输出 NV12，
 Profile 2（10 位）输出 P010，最大分辨率为 4096×4096。
@@ -65,14 +78,17 @@ Darwin 23/24/25 共用动态核验和 COW 事务。后端核验完整函数、�
 计数在下一次进程启动时发布到 ioreg。Darwin 23/24 仅记录请求和返回值，
 不读取未核验的 PowerPlay 对象布局；实际后端和关断状态显示为 Unknown。
 
-`-NRedVideoFix` 在 Darwin 23、24、25 使用相同的 VCN 最短开启时间策略。浏览器或播放器快速创建并销毁解码会话时，
-VCN 固件可能无法及时完成动态电源门控，导致后续解码挂起。桥接引擎在常规队列停止路径中等待至最近一次成功初始化满 50 ms，
-再调用原生释放。虚表或调用点核验失败、调用上下文不能休眠时，直接走原生释放路径。可用 `-NRedNoVCNMinOn` 关闭延迟。
+仅在 X6000 加载时已确认 MMHUB 回读关闭或安装失败，才尝试安装旧的停队列保护。
+此时最后一个用户停止队列前可调用原生 `waitForTimestamp`，常规释放可延后到初始化满 50 ms。
+`-NRedNoVCNMinOn` 单独关闭延迟。字段或调用上下文不满足要求时，保留原生启停。
 
 | 属性 | 含义 |
 | --- | --- |
-| `NRedVCNMinOn` | 50 表示已安装；0 表示已关闭；`0xFFFFFFFF` 表示安装失败 |
+| `NRedVCNQueueDrain` | 1 表示已安装停队列前的额外等待，0 表示原生停止 |
+| `NRedVCNMinOn` | 50 表示已安装延迟，0 表示原生释放，`0xFFFFFFFF` 表示安装失败 |
 | `NRedVCNMinOnDelays` | 实际等待过的释放次数 |
+
+外接 HDMI 和 DP 音频独立于显示、视频修复。端点分配、AppleGFXHDA 状态和验证步骤见[外接音频](display-audio.md)。
 
 插件全局关闭 `-NRedOff`、调试参数及上游的 `AMDBacklight` 设置不在本次更名范围内；
 `AMDBacklight=0` 仍会阻止 EC 服务启动。

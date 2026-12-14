@@ -7,6 +7,7 @@
 #include <IOKit/pci/IOPCIDevice.h>
 #include <kern/clock.h>
 #include <Kexts.hpp>
+#include <MMHub.hpp>
 #include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #include <VCN.hpp>
@@ -14,6 +15,7 @@
 #include <VCNKernelData.hpp>
 #include <VCNKernelProfiles.hpp>
 #include <VCNQueueDrain.hpp>
+#include <VCNRecovery.hpp>
 #include <VP9Probe.hpp>
 #include <libkern/OSKextLib.h>
 #include <libkern/c++/OSArray.h>
@@ -297,7 +299,7 @@ namespace
     {
         const auto& layout = queueDrainLayout;
         const auto first = channel == VCNQueueDrain::DecodeChannel ? 0U : 1U;
-        if (queueField<UInt8>(engine, 0x10) != 1 || queueField<UInt32>(engine, layout.users[first]) != 1) {
+        if (queueField<UInt8>(engine, layout.enabled) != 1 || queueField<UInt32>(engine, layout.users[first]) != 1) {
             return QueueDrainResult::Skipped;
         }
         const auto end = first == 0 ? 1U : 3U;
@@ -449,8 +451,7 @@ namespace
 
     constexpr UInt32 MinOnMs = 50;
     constexpr UInt64 NsPerMs = 1000000;
-    constexpr size_t FreeSlot = 0x90, InitSlot = 0x2D0, ReleaseSlot = 0x2D8;
-    constexpr UInt8 StopReleaseCall[] = {0xFF, 0x90, 0xD8, 0x02, 0, 0};
+    UInt32 releaseOffset{0};
     using HardwareAction = bool (*)(void*, UInt32);
     HardwareAction initHardwareOriginal{nullptr}, releaseHardwareOriginal{nullptr};
     void (*freeEngineOriginal)(void*){nullptr};
@@ -472,12 +473,17 @@ namespace
     {
         if (!engine || !engineVtable || *static_cast<const mach_vm_address_t*>(engine) != engineVtable) { return; }
         void* empty{nullptr};
-        __atomic_compare_exchange_n(&bridgedEngine, &empty, engine, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+        if (__atomic_compare_exchange_n(&bridgedEngine, &empty, engine, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+            VCNRecovery::bind(engine, engineClass->getClassSize());
+        }
     }
 
     void freeEngine(void* self)
     {
         if (self == __atomic_load_n(&bridgedEngine, __ATOMIC_ACQUIRE)) {
+            VCNRecovery::unbind(self);
+            void* expected = self;
+            __atomic_compare_exchange_n(&queueDrainEngine, &expected, nullptr, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
             __atomic_store_n(&lastHardwareInit, 0, __ATOMIC_RELAXED);
             __atomic_store_n(&bridgedEngine, nullptr, __ATOMIC_RELEASE);
         }
@@ -503,9 +509,10 @@ namespace
 
     bool stopQueueRelease(mach_vm_address_t caller, mach_vm_address_t start, mach_vm_address_t end)
     {
-        return caller >= start && caller - start >= sizeof(StopReleaseCall) && caller < end
-            && !memcmp(reinterpret_cast<const void*>(caller - sizeof(StopReleaseCall)), StopReleaseCall,
-                       sizeof(StopReleaseCall));
+        constexpr size_t callSize = 6;
+        if (caller < start || caller - start < callSize || caller >= end) { return false; }
+        const auto* call = reinterpret_cast<const UInt8*>(caller - callSize);
+        return call[0] == 0xFF && call[1] == 0x90 && VCNQueueDrain::read32(call + 2) == releaseOffset;
     }
 
     bool waitForMinOn(void* self, UInt32 channel, mach_vm_address_t caller)
@@ -537,7 +544,7 @@ namespace
         return result;
     }
 
-    UInt32 installMinOnTime(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size, bool disabled)
+    UInt32 installEngineHooks(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size, bool disabled)
     {
         constexpr char Table[] = "__ZTV30AMDRadeonX6000_AMDVCN2HWEngine";
         constexpr char Free[] = "__ZN30AMDRadeonX6000_AMDVCN2HWEngine4freeEv";
@@ -545,30 +552,27 @@ namespace
         constexpr char Release[] = "__ZN30AMDRadeonX6000_AMDVCN2HWEngine15releaseHardwareE21eAMDAccelVideoChannel";
         constexpr char Stop[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel";
         constexpr char Suspend[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine21setSuspendResumeStateEb";
-        constexpr size_t TableHeader = 2 * sizeof(mach_vm_address_t);
-        constexpr size_t TableSize = TableHeader + ReleaseSlot + sizeof(mach_vm_address_t);
-        constexpr size_t DecodeReleaseReturn = 0x36;
         const UInt32 fallback = disabled ? 0 : ~UInt32{0};
+        const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
+        const auto vt = resolver.table(Table);
+        const auto free = resolver.symbol(Free);
+        const auto init = resolver.symbol(Init);
+        auto* freeSlot = resolver.image.slot(vt, free);
+        auto* initSlot = resolver.image.slot(vt, init);
+        if (!freeSlot || !initSlot || freeSlot == initSlot) { return fallback; }
 
-        mach_vm_address_t table{0}, free{0}, init{0}, release{0}, stop{0}, suspend{0};
-        if (size < TableSize || slide > ~mach_vm_address_t{0} - size
-            || !resolve(patcher, id, Table, table, slide, size)
-            || table < slide || table - slide > size - TableSize || table % sizeof(mach_vm_address_t)
-            || !resolve(patcher, id, Free, free, slide, size) || !resolve(patcher, id, Init, init, slide, size)) {
-            return fallback;
-        }
-
-        // 直接核对原生虚表槽。`initHardware` 和 `releaseHardware` 的入口都含相对跳转。
-        const auto vt = table + TableHeader;
-        auto& freeSlot = *reinterpret_cast<mach_vm_address_t*>(vt + FreeSlot);
-        auto& initSlot = *reinterpret_cast<mach_vm_address_t*>(vt + InitSlot);
-        auto& releaseSlot = *reinterpret_cast<mach_vm_address_t*>(vt + ReleaseSlot);
-        if (freeSlot != free || initSlot != init) { return fallback; }
-
-        bool enable = !disabled && resolve(patcher, id, Release, release, slide, size) && releaseSlot == release
-            && resolve(patcher, id, Stop, stop, slide, size) && resolve(patcher, id, Suspend, suspend, slide, size)
-            && suspend > stop && suspend - stop > DecodeReleaseReturn && suspend - stop <= 0x200
-            && stopQueueRelease(stop + DecodeReleaseReturn, stop, suspend);
+        const auto release = disabled ? 0 : resolver.symbol(Release);
+        auto* releaseSlot = resolver.image.slot(vt, release);
+        const auto stop = disabled ? 0 : resolver.symbol(Stop);
+        const auto suspend = disabled ? 0 : resolver.symbol(Suspend);
+        const auto offset = reinterpret_cast<mach_vm_address_t>(releaseSlot) - vt;
+        const RadeonImage::Window body{reinterpret_cast<UInt8*>(stop), suspend - stop};
+        const auto releaseCall = [&] {
+            UInt8 call[] = {0x48, 0x8B, 3, 0x48, 0x89, 0xDF, 0xFF, 0x90, 0, 0, 0, 0, 0xE9};
+            memcpy(call + 8, &offset, sizeof(UInt32));
+            return body.find(call) != nullptr;
+        };
+        bool enable = releaseSlot && stop && suspend > stop && suspend - stop <= 0x200 && releaseCall();
         if (enable) {
             const auto resolveCheck = [&patcher](const char* symbol) {
                 const auto check = reinterpret_cast<ThreadCheck>(patcher.solveSymbol(KernelPatcher::KernelID, symbol));
@@ -581,74 +585,115 @@ namespace
             enable = interruptsEnabled && onInterrupt && preemptionEnabled;
         }
 
-        if (MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS) { return fallback; }
-        // 写入前再次核对槽位，以免覆盖其他补丁。
-        if (freeSlot != free || initSlot != init || (enable && releaseSlot != release)) {
-            MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
-            return fallback;
-        }
-        freeEngineOriginal = reinterpret_cast<decltype(freeEngineOriginal)>(free);
-        initHardwareOriginal = reinterpret_cast<HardwareAction>(init);
-        freeSlot = reinterpret_cast<mach_vm_address_t>(freeEngine);
-        initSlot = reinterpret_cast<mach_vm_address_t>(initHardware);
-        if (enable) {
-            stopQueueStart = stop;
-            stopQueueEnd = suspend;
-            releaseHardwareOriginal = reinterpret_cast<HardwareAction>(release);
-            releaseSlot = reinterpret_cast<mach_vm_address_t>(releaseHardware);
-        }
-        MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
-        engineVtable = vt;
+        if (!resolver.install([&] {
+            return resolver.image.slot(vt, free) == freeSlot && resolver.image.slot(vt, init) == initSlot
+                && (!enable || (resolver.image.slot(vt, release) == releaseSlot && releaseCall()));
+        }, [&] {
+            freeEngineOriginal = reinterpret_cast<decltype(freeEngineOriginal)>(free);
+            initHardwareOriginal = reinterpret_cast<HardwareAction>(init);
+            *freeSlot = reinterpret_cast<mach_vm_address_t>(freeEngine);
+            if (enable) {
+                *initSlot = reinterpret_cast<mach_vm_address_t>(initHardware);
+                stopQueueStart = stop;
+                stopQueueEnd = suspend;
+                releaseOffset = static_cast<UInt32>(offset);
+                releaseHardwareOriginal = reinterpret_cast<HardwareAction>(release);
+                *releaseSlot = reinterpret_cast<mach_vm_address_t>(releaseHardware);
+            }
+            engineVtable = vt;
+        })) { return fallback; }
         return enable ? MinOnMs : fallback;
+    }
+
+    bool locateCalls(RadeonImage::Window method, const VCNKernelData::Patch* patches, size_t count,
+                     mach_vm_address_t* addresses, bool verify)
+    {
+        // 同一个方法可能重复调用同一 getter。核对全部调用的次数、顺序和接收者，避免选中其他对象的同号槽。
+        if (!method.data || !count) { return false; }
+        size_t found = 0;
+        for (size_t index = 0; index < count;) {
+            const auto& patch = patches[index];
+            size_t end = index + 1;
+            while (end < count && !memcmp(patches[end].original, patch.original, sizeof(patch.original))) { ++end; }
+            size_t offset = 0;
+            while (KernelPatcher::findPattern(patch.original, nullptr, sizeof(patch.original), method.data,
+                                              method.size, &offset)) {
+                if (found >= end || offset < 10) { return false; }
+                const auto* call = method.data + offset;
+                const auto address = reinterpret_cast<mach_vm_address_t>(call);
+                if ((found && addresses[found - 1] >= address) || (verify && addresses[found] != address)
+                    || memcmp(call - 3, "\x48\x8B\x07", 3)) { return false; }
+                if (patch.original[2] == 0xB0 && patch.original[3] == 2) {
+                    if (memcmp(call - 10, "\x49\x8B\xBE\xF8\x10\0\0", 7)) { return false; }
+                }
+                else {
+                    constexpr char channel[] = "__ZN27AMDRadeonX6000_AMDHWChannel";
+                    const auto receiver = !strncmp(patch.symbol, channel, sizeof(channel) - 1) ? 0x20 : 0x18;
+                    if ((call[-7] != 0x48 && call[-7] != 0x49) || call[-6] != 0x8B
+                        || (call[-5] != 0x7B && call[-5] != 0x7E && call[-5] != 0x7F)
+                        || call[-4] != receiver) { return false; }
+                }
+                addresses[found++] = address;
+                ++offset;
+            }
+            if (found != end) { return false; }
+            index = end;
+        }
+        return true;
     }
 
     bool install(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
     {
-        if (size < 6 || slide > ~mach_vm_address_t{0} - size) { return false; }
-        size_t      patchCount{0};
+        const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
+        size_t patchCount{0};
         const auto* patches = VCNKernelProfiles::patches(currentKernelVersion().major(), patchCount);
         if (!patches || patchCount == 0 || patchCount > 32) { return false; }
-        mach_vm_address_t addresses[32]{};
-        mach_vm_address_t signal{0};
-        if (!resolve(patcher, id, "__ZN26AMDRadeonX6000_AMDHardware22signalGPUWorkSubmittedEv", signal, slide, size)) {
+        mach_vm_address_t addresses[32]{}, functions[32]{};
+        const auto signal = resolver.symbol("__ZN26AMDRadeonX6000_AMDHardware22signalGPUWorkSubmittedEv");
+        if (!signal) { return false; }
+        for (size_t i = 0; i < patchCount; ++i) {
+            if (i && !strcmp(patches[i - 1].symbol, patches[i].symbol)) { continue; }
+            functions[i] = resolver.symbol(patches[i].symbol);
+            if (!functions[i]) { return false; }
+            for (size_t j = 0; j < i; ++j) {
+                if (functions[j] == functions[i]) { return false; }
+            }
+        }
+        bool verify = false;
+        const bool installed = resolver.install([&] {
+            for (size_t i = 0; i < patchCount;) {
+                size_t end = i + 1;
+                while (end < patchCount && !functions[end]) { ++end; }
+                const auto method = resolver.image.method(functions[i], 0x1000);
+                if (!locateCalls(method, patches + i, end - i, addresses + i, verify)) { return false; }
+                i = end;
+            }
+            for (size_t i = 0; i < patchCount; ++i) {
+                if (patches[i].newSlot) { continue; }
+                const auto next = addresses[i] + 5;
+                if (signal >= next ? signal - next > 0x7FFFFFFFULL : next - signal > 0x80000000ULL) { return false; }
+            }
+            verify = true;
+            return true;
+        }, [&] {
+            for (size_t i = 0; i < patchCount; ++i) {
+                const auto& patch = patches[i];
+                UInt8 replacement[6];
+                memcpy(replacement, patch.original, sizeof(replacement));
+                if (patch.newSlot) { memcpy(replacement + 2, &patch.newSlot, sizeof(patch.newSlot)); }
+                else {
+                    const auto displacement = static_cast<SInt32>(signal - addresses[i] - 5);
+                    replacement[0] = 0xE8;
+                    memcpy(replacement + 1, &displacement, sizeof(displacement));
+                    replacement[5] = 0x90;
+                }
+                memcpy(reinterpret_cast<void*>(addresses[i]), replacement, sizeof(replacement));
+            }
+        });
+        if (!installed) {
+            SYSLOG("VCN", "kernel call patch rejected");
             return false;
         }
-        for (size_t i = 0; i < patchCount; ++i) {
-            const auto&       patch = patches[i];
-            mach_vm_address_t function{0};
-            if (!resolve(patcher, id, patch.symbol, function, slide, size)) { return false; }
-            addresses[i] = function + patch.offset;
-            if (patch.newSlot == 0) {
-                const auto next = addresses[i] + 5;
-                if (next < addresses[i]
-                    || (signal >= next ? signal - next > 0x7FFFFFFFULL : next - signal > 0x80000000ULL))
-                {
-                    return false;
-                }
-            }
-            if (function > ~mach_vm_address_t{0} - patch.offset || addresses[i] < slide
-                || addresses[i] > slide + size - sizeof(patch.original)
-                || memcmp(reinterpret_cast<void*>(addresses[i]), patch.original, sizeof(patch.original)))
-            {
-                SYSLOG("VCN", "kernel code mismatch: %s+0x%X", patch.symbol, patch.offset);
-                return false;
-            }
-        }
-        if (MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS) { return false; }
-        for (size_t i = 0; i < patchCount; ++i) {
-            const auto& patch = patches[i];
-            UInt8       replacement[6];
-            memcpy(replacement, patch.original, sizeof(replacement));
-            if (patch.newSlot) { memcpy(replacement + 2, &patch.newSlot, sizeof(patch.newSlot)); }
-            else {
-                const auto displacement = static_cast<SInt32>(signal - addresses[i] - 5);
-                replacement[0]          = 0xE8;
-                memcpy(replacement + 1, &displacement, sizeof(displacement));
-                replacement[5] = 0x90;
-            }
-            memcpy(reinterpret_cast<void*>(addresses[i]), replacement, sizeof(replacement));
-        }
-        MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
         KernelPatcher::RouteRequest routes[] = {
             {"__ZN26AMDRadeonX6000_AMDHardware22signalGPUWorkSubmittedEv", signalWork, signalOriginal},
             {"__ZN39AMDRadeonX6000_AMDAccelSharedUserClient5startEP9IOService", clientStart, clientStart6000},
@@ -725,6 +770,10 @@ void* VCN::allocateEngine()
 void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
 {
     if (!supported()) { return; }
+    if (id == kextRadeonX5000HWLibs.loadIndex) {
+        VCNRecovery::setHWLibs({slide, size});
+        return;
+    }
     if (id == ioAccel.loadIndex) {
         prepareQueueDrainWorkLoop(patcher, id, slide, size);
         return;
@@ -780,7 +829,10 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
             patcher.clearError();
             has5000 = ok;
         }
-        if (ok) { prepareQueueDrain5000(patcher, id, slide, size); }
+        if (ok) {
+            prepareQueueDrain5000(patcher, id, slide, size);
+            VCNRecovery::prepareFaultAccess({patcher, id, {slide, size}});
+        }
     }
     else {
         ok &= resolve(patcher, id, "__ZN30AMDRadeonX6000_AMDVCN2HWEngine10gMetaClassE", engineClass, slide, size);
@@ -791,13 +843,19 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
                       slide, size);
         ok &= resolve(patcher, id, "__ZN31AMDRadeonX6000_IAMDSMLInterface18createSMLInterfaceEj", sml6000, slide, size);
         if (ok) { ok = install(patcher, id, slide, size); }
+        const bool fallback = ok && MMHub::needsStopFallback();
         if (ok) {
-            const auto minOn = installMinOnTime(patcher, id, slide, size, checkKernelArgument("-NRedNoVCNMinOn"));
+            const auto minOn = installEngineHooks(patcher, id, slide, size,
+                                                  !fallback || checkKernelArgument("-NRedNoVCNMinOn"));
             NRed::singleton().setProp32("NRedVCNMinOn", minOn);
+            // stopQueue 路由会改写函数入口，先解析原生引用计数布局。
+            const auto restart = releaseHardwareOriginal ? initHardware : initHardwareOriginal;
+            VCNRecovery::install({patcher, id, {slide, size}}, engineVtable, restart);
         }
         has6000 = hooks = ok;
         NRed::singleton().setProp32("NRedVCNIdleGfxOffFix", ok);
-        queueDrainRouted = ok && installQueueDrain(patcher, id, slide, size);
+        queueDrainRouted = fallback && installQueueDrain(patcher, id, slide, size);
+        NRed::singleton().setProp32("NRedVCNQueueDrain", queueDrainRouted);
     }
     NRed::singleton().setProp32(old ? "NRedVCNX5000Prepared" : "NRedVCNX6000Prepared", ok);
     SYSLOG("VCN", "%s prepared=%u ready=%u", old ? "X5000" : "X6000", ok, ready());

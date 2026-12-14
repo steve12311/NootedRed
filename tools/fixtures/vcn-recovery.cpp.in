@@ -1,0 +1,380 @@
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+using UInt8 = uint8_t;
+using UInt32 = uint32_t;
+using UInt64 = uint64_t;
+using SInt32 = int32_t;
+using mach_vm_address_t = uintptr_t;
+constexpr int KERN_SUCCESS = 0;
+struct KernelPatcher {
+    static constexpr int kernelWriteLock = 0;
+    std::map<std::string, uintptr_t> symbols;
+    uintptr_t solveSymbol(size_t, const char* name, uintptr_t, size_t, bool) { return symbols[name]; }
+    void clearError() {}
+} patcher;
+bool writing, deny;
+UInt8* mutate;
+struct MachInfo {
+    static int setKernelWriting(bool on, int) {
+        assert(on != writing);
+        if (on && deny) { return 1; }
+        if (on && mutate) { *mutate ^= 1; }
+        writing = on;
+        return 0;
+    }
+};
+struct NRed {
+    std::map<std::string, UInt32> props;
+    static NRed& singleton() { static NRed red; return red; }
+    void setProp32(const char* key, UInt32 value) { assert(!writing); props[key] = value; }
+};
+struct Version { UInt32 value; UInt32 major() const { return value; } } version;
+Version currentKernelVersion() { return version; }
+bool noReset, noReplay;
+bool checkKernelArgument(const char* key) {
+    if (!strcmp(key, "-NRedNoVCNResetFix")) { return noReset; }
+    assert(!strcmp(key, "-NRedNoVCNFenceReplay"));
+    return noReplay;
+}
+
+struct OSMetaClass {
+    UInt32 size;
+    UInt32 getClassSize() const { return size; }
+};
+RADEON_IMAGE
+#include <MMHub.hpp>
+#include <VCNRecovery.cpp>
+
+alignas(8) UInt8 memory[0x10000];
+size_t cursor;
+void put(void* object, size_t offset, auto value) {
+    memcpy(static_cast<UInt8*>(object) + offset, &value, sizeof(value));
+}
+void add(const char* name, std::initializer_list<UInt8> code) {
+    assert(cursor + 0x500 <= sizeof(memory) && code.size() <= 0x500);
+    patcher.symbols[name] = reinterpret_cast<Address>(memory + cursor);
+    if (code.size()) { memcpy(memory + cursor, code.begin(), code.size()); }
+    if (!strncmp(name, "__ZTV", 5)) {
+        for (size_t off = 16; off < 0x400; off += 8) { put(memory + cursor, off, Address{1}); }
+    }
+    cursor += 0x500;
+}
+void link(const char* table, size_t slot, const char* symbol) {
+    put(reinterpret_cast<void*>(patcher.symbols.at(table)), 16 + slot, patcher.symbols.at(symbol));
+}
+void native(UInt32 major) {
+    version.value = major;
+    const RadeonImage::Resolver r{patcher, 0, {reinterpret_cast<Address>(memory), sizeof(memory)}};
+    auto* inv = r.method(MMHub::Invalidate).data;
+    auto* dma = r.method(MMHub::Initialize, 0x800).data;
+    auto slot = [&](const char* name, size_t offset) { return reinterpret_cast<Address*>(r.table(name) + offset); };
+    const bool old = major == 23;
+    const auto original = std::vector<UInt8>(memory, memory + cursor);
+    assert(MMHub::install(r, major) && inv[0xDD] == 0x90);
+    memcpy(memory, original.data(), original.size());
+    const size_t shift = 17;
+    memmove(inv + 4 + shift, inv + 4, 0x190);
+    memmove(dma + 4 + shift, dma + 4, 0x4C0);
+    memset(inv + 4, 0x90, shift);
+    memset(dma + 4, 0x90, shift);
+    inv += shift;
+    dma += shift;
+    auto* jump = dma + (old ? 0x2DE : 0x2A0);
+    *jump ^= 1;
+    assert(!MMHub::install(r, major) && inv[0xDD] == 0x75);
+    *jump ^= 1;
+    constexpr UInt32 distance = 11;
+    auto* step = dma + (old ? 0x499 : 0x43C);
+    memmove(step + distance, step, old ? 39 : 54);
+    memset(step, 0x90, distance);
+    put(jump, 0, field<UInt32>(jump, 0) + distance);
+    auto* back = step + distance + (old ? 16 : 9);
+    assert(!MMHub::install(r, major) && inv[0xDD] == 0x75);
+    put(back, 0, field<UInt32>(back, 0) - distance);
+    deny = true;
+    assert(!MMHub::install(r, major) && inv[0xDD] == 0x75);
+    deny = false;
+    mutate = dma + 0x2F0 - (major == 23 ? 0 : 0x30);
+    assert(!MMHub::install(r, major) && inv[0xDD] == 0x75 && !writing);
+    *mutate ^= 1;
+    mutate = nullptr;
+    inv[0xDD] ^= 1;
+    assert(!MMHub::install(r, major) && dma[old ? 0x2C5 : 0x29A] != 0x81);
+    inv[0xDD] ^= 1;
+    assert(MMHub::configure(r, major, false) == 0 && MMHub::needsStopFallback());
+    assert(MMHub::configure(r, 26, true) == UINT32_MAX && MMHub::needsStopFallback());
+    assert(MMHub::configure(r, major, true) == 3 && !MMHub::needsStopFallback() && !writing);
+    assert(inv[0xDD] == 0x90 && inv[0xDE] == 0x90 && !MMHub::install(r, major));
+    const UInt32 end = old ? 0x31C : 0x2DA;
+    assert(!memcmp(dma + (old ? 0x2C5 : 0x29A), old ? MMHub::Poll23 : MMHub::Poll24,
+                   old ? sizeof(MMHub::Poll23) : sizeof(MMHub::Poll24)));
+    assert(dma[end-6] == 0x0F && dma[end-5] == (old ? 0x85 : 0x84));
+    assert(end + field<UInt32>(dma, end-4) == (old ? 0x499U : 0x45BU) + distance);
+
+    getVMM = nullptr;
+    auto* getter = slot(VCNKernelData::Table5000, 0x2E8);
+    getter[1] = *getter;
+    VCNRecovery::prepareFaultAccess(r);
+    assert(!getVMM);
+    *getter = 1;
+    VCNRecovery::prepareFaultAccess(r);
+    assert(getVMM && readFault && clearFault);
+    VCNRecovery::setHWLibs(r.image);
+    auto table = patcher.symbols.at("ttl") + 16;
+    channelLayout.query = 0x90;
+    IPI ipi{};
+    assert(ipi.resolve(&table));
+    for (const auto* name : {"16queryCommandInfo", "12buildCommand", "11submitFrame"}) {
+        auto* fn = r.method(name).data;
+        memmove(fn + 4 + shift, fn + 4, 0x140);
+        memset(fn + 4, 0x90, shift);
+    }
+    assert(ipi.resolve(&table));
+    table = r.image.start + r.image.size - 8;
+    assert(!ipi.resolve(&table));
+    auto* dec = slot("__ZTV32AMDRadeonX6000_AMDVCN2DecChannel", 0x2F8);
+    auto* enc = slot("__ZTV32AMDRadeonX6000_AMDVCN2EncChannel", 0x2F8);
+    auto* llq = slot("__ZTV35AMDRadeonX6000_AMDVCN2EncLLQChannel", 0x2F8);
+    auto d = *dec, e = *enc;
+    for (auto** p : {&dec, &enc, &llq}) {
+        *(*p + 1) = **p;
+        assert(!installReplay(r));
+        **p = 1;
+        ++*p;
+    }
+    for (auto address : {d, e}) {
+        auto* body = reinterpret_cast<UInt8*>(address);
+        memmove(body + 4 + shift, body + 4, 0x1B0);
+        memset(body + 4, 0x90, shift);
+    }
+    mutate = reinterpret_cast<UInt8*>(llq);
+    assert(!installReplay(r) && *dec == d && *enc == e && !writing);
+    *llq = e;
+    mutate = nullptr;
+    auto* changed = reinterpret_cast<UInt8*>(d) + shift + 0x49;
+    *changed ^= 1;
+    assert(!installReplay(r) && *dec == d && *enc == e && *llq == e);
+    *changed ^= 1;
+    VCNRecovery::Restart restart = [](void*, UInt32) { return true; };
+    auto* init = slot("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine", 0x2D0);
+    *init = reinterpret_cast<Address>(restart);
+    const auto engineTable = patcher.symbols.at("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine") + 16;
+    auto* reset = slot("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine", 0x1E8);
+    const auto originalReset = *reset;
+    reset[1] = *reset;
+    assert(!installReset(r, engineTable, restart));
+    *reset++ = 1;
+    auto* body = reinterpret_cast<UInt8*>(originalReset);
+    memmove(body + 4 + shift, body + 4, 0x1B0);
+    memset(body + 4, 0x90, shift);
+    put(body, shift + 0x1E, 0x1A8U);
+    assert(!installReset(r, engineTable, restart));
+    put(body, shift + 0x48, 0x1ACU);
+    noReset = true;
+    VCNRecovery::install(r, engineTable, restart);
+    assert(*reset == originalReset && *dec != d && *enc != e && *llq == *enc);
+    assert(NRed::singleton().props["NRedVCNResetFix"] == 0);
+    assert(NRed::singleton().props["NRedVCNFenceReplayFix"] == 1);
+    noReset = false;
+    noReplay = true;
+    VCNRecovery::install(r, engineTable, restart);
+    assert(*reset != originalReset && layout.queues == 0x1A8);
+    noReplay = false;
+    assert(NRed::singleton().props["NRedVCNResetFix"] == 1);
+    assert(NRed::singleton().props["NRedVCNFenceReplayFix"] == 0);
+    assert(*dec != d && *enc != e && *llq == *enc && !writing);
+    printf("PASS Darwin %u MMIO/SDMA, fault ABI, reset, three replay slots and HWLibs\n", major);
+    cursor = 0;
+    patcher.symbols.clear();
+    memset(memory, 0, sizeof(memory));
+    add("ttl", {});
+}
+
+void readback() {
+    UInt8 code[0x500]{}, mmio[256]{};
+    memcpy(mmio, MMHub::WriteRequest, sizeof(MMHub::WriteRequest));
+    memcpy(mmio + sizeof(MMHub::WriteRequest), MMHub::ReadRequest, sizeof(MMHub::ReadRequest));
+    for (UInt32 major : {23U, 24U, 25U}) {
+        const bool old = major == 23;
+        auto* test = code + (old ? 0x2C5 : 0x29A);
+        const auto size = old ? sizeof(MMHub::Poll23) : sizeof(MMHub::Poll24);
+        auto* start = test + (old ? 29 : 10);
+        memcpy(test, old ? "\x4D\x85\xF6" : "\x41\xF6\xC6\x01", old ? 3 : 4);
+        memcpy(start, old ? MMHub::Poll23 : MMHub::Poll24, size);
+        MMHub::Plan{mmio + sizeof(MMHub::WriteRequest), test, start, start + size,
+                    code + (old ? 0x499 : 0x45B), old}.apply();
+        const auto end = old ? 0x31C : 0x2DA;
+        const auto* poll = code + (old ? 0x2C5 : 0x29A);
+        assert(matches(poll, "\x81\xE1\0\xFF\xFF\x8F\x83\xC9\x08"));
+        assert((old ? matches(code + end - 9, "\x4D\x85\xF6\x0F\x85")
+                    : matches(code + end - 10, "\x41\xF6\xC6\x01\x0F\x84")));
+        assert(end + field<UInt32>(code, end - 4) == (old ? 0x499U : 0x45BU));
+    }
+    RadeonImage::Window window{code, sizeof(code)};
+    assert(window.find(MMHub::Poll24));
+    memcpy(code, MMHub::Poll24, sizeof(MMHub::Poll24));
+    assert(!window.find(MMHub::Poll24));
+    window.size = sizeof(MMHub::Poll24) - 1;
+    assert(!window.find(MMHub::Poll24));
+    put(code, 0, INT32_MIN);
+    assert(!window.relative(code) && !window.relative(code + window.size - 3));
+    puts("PASS SDMA readback, branch targets, duplicate and truncated windows");
+}
+
+void recovery() {
+    UInt8 engine[0x300]{}, other[0x300]{};
+    static std::vector<UInt32> trace;
+    static UInt32 fail, reads;
+    stopRing = [](void* self, UInt32 ring, UInt32* mask) {
+        trace.push_back(ring);
+        if (fail == 50) {
+            UInt32 nested = 123;
+            assert(!resetEngine(self, 0, &nested) && !nested);
+        }
+        *mask = fail == ring + 10 ? 0 : 1U << (ring + 8);
+        return fail != ring && fail != ring + 10;
+    };
+    restartQueue = [](void*, UInt32 channel) { trace.push_back(channel); return fail != channel; };
+    enableInterrupt = [](void*) { trace.push_back(20); return fail != 20; };
+    getVMM = [](void* hw) { return hw; };
+    readFault = [](void*, UInt32 hub, Fault* fault) {
+        assert(hub == 1);
+        fault->status = fail == 30 ? ++reads : 0x100;
+        return true;
+    };
+    clearFault = [](void*, UInt32 hub) { assert(hub == 1); trace.push_back(7); };
+    layout = {{}, 0x18, 0x50, 0xC0, 0x1A0};
+    layout.stop.enabled = 0x10;
+    layout.stop.users[0] = 0x2B8;
+    layout.stop.users[1] = 0x2BC;
+    engine[0x10] = 1;
+    put(engine, 0x18, engine);
+    for (UInt32 i = 0; i < 3; ++i) {
+        put(engine, 0x50 + 8*i, engine);
+        put(engine, 0xC0 + 8*i, engine);
+        put(engine, 0x1A0 + 8*i, i);
+    }
+    VCNRecovery::bind(engine, 0x2BC);
+    assert(!groupEngine);
+    VCNRecovery::unbind(engine);
+    VCNRecovery::bind(engine, sizeof(engine));
+    auto run = [&](UInt32 dec, UInt32 enc, UInt32 primary, UInt32 failure, UInt32 expected,
+                   std::vector<UInt32> steps) {
+        put(engine, layout.stop.users[0], dec);
+        put(engine, layout.stop.users[1], enc);
+        fail = failure;
+        UInt32 mask = ~0U;
+        trace.clear();
+        assert(resetEngine(engine, primary, &mask) == (expected != 0));
+        assert(mask == expected && trace == steps);
+    };
+    run(1, 0, 0, 99, 0x100, {0,7,8,20});
+    run(0, 3, 2, 99, 0x600, {2,1,7,9,10,20});
+    run(1, 4, 1, 99, 0x700, {1,2,0,7,8,9,10,20});
+    run(1, 1, 0, 10, 0, {0});
+    run(1, 1, 0, 11, 0, {0,1,8,20});
+    run(1, 1, 0, 1, 0, {0,1,8,9,20});
+    run(1, 1, 0, 9, 0, {0,1,2,7,8,9,10,20});
+    run(1, 1, 0, 20, 0, {0,1,2,7,8,9,10,20});
+    run(1, 0, 0, 30, 0x100, {0,8,20});
+    run(1, 0, 0, 50, 0x100, {0,7,8,20});
+    assert(groups == 2 && irqFailures == 1 && failures == 5);
+    put(engine, 0x1B0, 1U);
+    run(1, 1, 0, 99, 0, {});
+    put(engine, 0x1B0, 2U);
+    put(engine, 0x60, static_cast<void*>(nullptr));
+    run(1, 1, 0, 99, 0, {});
+    VCNRecovery::unbind(other);
+    assert(groupEngine == engine);
+    VCNRecovery::unbind(engine);
+    assert(!groupEngine);
+    run(1, 1, 0, 99, 0x100, {0});
+    puts("PASS VCN grouped recovery, failed stop/restart/IRQ, fault replacement, reentry and unbind");
+}
+
+void fence() {
+    static UInt32 step, failAt, queue;
+    static UInt8 source[256];
+    memset(source, 0xCD, sizeof(source));
+    IPI ipi{
+        [](void*, UInt32 q, UInt32 inst, UInt32 cmd, UInt32* output) -> UInt32 {
+            assert(q == queue && !inst);
+            assert(cmd == (step == 0 ? (q ? 0x12U : 0U) : (q ? 0x15U : 2U)));
+            output[0] = cmd + 0x10000;
+            return ++step == failAt ? 0xE00002BC : 0;
+        },
+        [](void*, UInt32 q, UInt32, const UInt32* args, void* dest) -> UInt32 {
+            if (step == 1) {
+                assert(args[0] == (q ? 0x10012U : 0x10000U) && args[2] == (q ? 5U : 7U));
+                memset(dest, 0xCC, q ? 0x14 : 0x38);
+            } else {
+                assert(step == 3 && args[0] == (q ? 0x10015U : 0x10002U) && args[2] == 4 && args[4] == 77);
+                put(dest, 0, args[4]);
+            }
+            return ++step == failAt ? 1 : 0;
+        },
+        [](void*, UInt32 q, UInt32, void* data) -> UInt32 {
+            auto* bytes = static_cast<UInt8*>(data);
+            const auto& spec = q ? EncodeFrame : DecodeFrame;
+            for (UInt32 i=0; i<spec.size; ++i) {
+                if (i >= spec.ib && i < spec.fence) { assert(bytes[i] == 0xCC); }
+                else if (i < spec.fence || i >= spec.fence + 4) { assert(bytes[i] == source[i]); }
+            }
+            assert(field<UInt32>(bytes, spec.fence) == 77);
+            return ++step == failAt ? 2 : 0;
+        }
+    };
+    for (queue = 0; queue <= 2; ++queue) {
+        const auto& spec = queue ? EncodeFrame : DecodeFrame;
+        for (failAt = 0; failAt <= 5; ++failAt) {
+            step = 0;
+            assert(submitFence(ipi, nullptr, queue, 0, spec, source, queue ? 1 : 2, 77) == !failAt);
+            assert(step == (failAt ? failAt : 5));
+        }
+        assert(!submitFence(ipi, nullptr, queue, 0, spec, source, 0, 77));
+        assert(!submitFence(ipi, nullptr, queue, 0, spec, source, 3, 77));
+    }
+    channelLayout = {0x28, 0x18, 0x4C, 0x158, 0xD8, 0x140, 0x150, 0x138, 0x14C, 0x90};
+    UInt8 channel[0x160]{}, info[0x50]{};
+    static OSMetaClass meta{0x15C};
+    for (auto& cls : channelClasses) { cls = &meta; }
+    decode = encode = [](void*, void*) -> UInt32 { return 42; };
+    VCNRecovery::bind(memory, 0x300);
+    assert(!replayEngine);
+    VCNRecovery::unbind(memory);
+    meta.size = sizeof(channel);
+    put(channel, 0x28, memory);
+    put(info, 0x4C, 2U);
+    VCNRecovery::bind(memory, 0x300);
+    assert(commit<true>(channel, info) == 42);
+    put(info, 0, 2U);
+    assert(commit<true>(channel, info) == 0);
+    put(info, 0, 0U);
+    put(info, 0x4C, 0U);
+    assert(commit<false>(channel, info) == 0 && replayFailures == 2 && !replays);
+    VCNRecovery::unbind(memory);
+    assert(commit<true>(channel, info) == 42);
+    puts("PASS VCN Dec/Enc/LLQ fence frames, all IPI failures, normal IB and foreign engine");
+}
+
+int main() {
+    assert(!MMHub::needsStopFallback());
+    for (auto state : {MMHub::Readback::Off, MMHub::Readback::Rejected, MMHub::Readback::Installed,
+                       MMHub::Readback::Pending}) {
+        MMHub::state = state;
+        assert(MMHub::needsStopFallback() == (state == MMHub::Readback::Off || state == MMHub::Readback::Rejected));
+    }
+    const RadeonImage overflow{UINTPTR_MAX - 1, 3};
+    assert(!overflow.contains(UINTPTR_MAX, 1));
+    add("ttl", {});
+    NATIVE_TESTS
+    readback();
+    recovery();
+    fence();
+}

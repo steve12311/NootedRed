@@ -46,7 +46,7 @@ const PenguinWizardry::KernelVersion& currentKernelVersion(){static std::optiona
 bool requested=true,loadCompleted=true,has5000=true,has6000=true,hooks=true,engineAllocated=false;
 bool queueDrainRouted=false;
 void* queueDrainEngine=nullptr;
-VCNQueueDrain::Layout queueDrainLayout{{0x60, 0x64}, 0x28, {0x30, 0x38, 0x40}, 0x120, 0x1A0, 0xB0};
+VCNQueueDrain::Layout queueDrainLayout{{0x60, 0x64}, 0x28, {0x30, 0x38, 0x40}, 0x120, 0x1A0, 0xB0, 0x10, 0x2D8};
 UInt32 hardwareWorkLoopOwner=0x380;
 struct Object {unsigned releases=0;void release(){releases++;}};
 struct OSMetaClass {

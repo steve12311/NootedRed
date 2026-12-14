@@ -73,6 +73,7 @@ struct GFXHDAController
 
 class AppleGFXHDA
 {
+    bool              nativeProfiles{false};
     GFXHDAController  controller;
     OSMetaClass*      orgFunctionGroupTahiti{nullptr};
     OSMetaClass*      orgWidget1002AAA0{nullptr};

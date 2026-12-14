@@ -50,6 +50,33 @@ VA identify 载荷分别按本机 PCI 生成，只将该设备映射到已有的
 AppleGVA 在无 Intel、仅 AMD 可用的机型回退出口选择已有的 AMD 解码器，
 保留混合 GPU、已知机型、显式设备请求及无可用 GPU 的原生选择。
 
+### MMHUB 同步与 VCN2 恢复
+
+实现参考 [HiMetre 的 MMHUB 与 VCN2 故障分析](https://github.com/HiMetre/NootedRed/tree/66b604d67c56d7436af9b7b6dff01611c031398f)。
+
+MMHUB、VCN 跨驱动调用和恢复钩子共用 `RadeonImage`。内核侧通过 `PatternSolveRequest` 解析驱动符号，
+再用 Lilu 在有界代码窗口内匹配指令。跨驱动调用按方法核对接收者、调用次数和顺序，
+生成表中的函数内偏移只用于离线比对。恢复钩子按方法地址在对应虚表中查找唯一槽位。
+写入前在内核写锁内再次核验。匹配失败时跳过对应补丁组。
+
+X5000 的 MMIO 和 SDMA 路径都在写入失效请求后回读本轮 REQ，再轮询 ACK。
+SDMA 根据当前指令识别循环结构，核对回跳和退出目标后重新计算分支位移。
+SDMA 初始化复用原生的回读指令，保留 GFXHUB 附加命令和 MMHUB 循环出口。
+MMIO 和 SDMA 必须同时通过核验才会写入。该补丁可以脱离 VCN 单独启用。
+
+恢复路径从原生方法提取队列、通道和提交参数的字段位置，并核对解码和编码两条路径。
+引擎绑定时按实际类大小检查访问范围。跨驱动硬件槽位、VCN2 帧格式和命令编号仍按已验证的 ABI 限制，
+不接受未知的调用约定。
+
+MMHUB 回读安装成功后，正常启停不再额外等待时间戳或延迟 50 ms。若 X6000 先加载，
+回读状态尚未确定，保留原生启停，不在驱动运行中补装旧钩子。回读关闭或拒绝时的兼容路径见[启动参数](boot-arguments.md)。
+
+桥接引擎复位时，先按原生引用计数确定活跃队列。编码和低延迟编码共用计数。
+只有全部停用且故障记录未变时，才请求 X5000 清除本次观测到的 MMHUB 故障。
+停止失败时尝试恢复已停队列。停用、重新启动或时间戳中断恢复失败时，返回失败并清零重放掩码。
+普通提交继续调用原方法。仅对 `SKIP_IB` 或空 IB，使用原生命令接口生成 NOP 和 Fence。
+提交成功表示硬件接收了同步帧，跳过的作业没有产生视频结果。
+
 ## 生成与验证
 
 在当前适配的 macOS 主机执行；不匹配的驱动／缓存不得直接复用补丁：
@@ -67,10 +94,18 @@ python3 tools/test_vcn_engine_bridge.py
 python3 tools/test_vcn_kernel_abi.py
 python3 tools/test_vcn_kernel_abi.py --sanitize
 python3 tools/test_vcn_idle_calls.py
+python3 tools/test_vcn_kernel_install.py --sanitize
+python3 tools/test_vcn_queue_drain.py
+python3 tools/test_vcn_recovery.py
+python3 tools/test_vcn_recovery.py --native 25 /
 python3 tools/test_vcn_gva_choice.py
 python3 tools/test_compute_vtable.py
 ```
 
+恢复测试默认运行 ASan/UBSan 队列和提交模拟。`--native <Darwin 主版本> <根目录>` 可重复，
+根目录应含对应系统或已解包 KDK 的 `System/Library`。原生样本覆盖 23J631、24H241、25G342。
+原生恢复测试还会移动代码块、分支目标和虚表槽位，检查重复匹配、错误跳转和写锁内变更。
+`test_vcn_kernel_install.py --sanitize --native <Darwin 主版本> <X6000 可执行文件>` 可逐个比对原生调用点。
 中间文件位于 `build/vcn/`，子进程限时 60 秒。
 VA 回归对每份载荷穷举完整 16 位 PCI 空间，并验证 IOKit 失败和错误请求；
 启动回归直接编译实际 capability gate，覆盖真实 provider 不符、加载延迟与失败。
@@ -84,10 +119,12 @@ ABI 回归编译实际核验函数，覆盖两侧所有槽位、getter 尾部变
 
 ## 实机验收与限制
 
-既有 Cezanne `1638` 的正常尺寸 H.264／HEVC 短视频已观察到硬解与软件像素摘要一致；
-64×64 H.264 仍失败。新增三种设备尚无等价实机结果。
-Hackintool 检查曾触发 VCN0Dec 未完成与 WindowServer 看门狗；GFXOFF 调用修正已通过
-离线回归，消除挂起的实机验证尚未完成，不能声明稳定或完整解码支持。
+在 Cezanne `1002:1638`、macOS 26.7.3（25G342）上，MMHUB 两条回读均已安装，
+队列等待和 50 ms 延迟均未安装。H.264、HEVC 和 HEVC Main10 的 64×64 样本各解码 3 帧，
+硬解与软件解码的像素摘要一致。三种格式的 1280×720 硬编均完成 24 帧并通过解码回读。
+
+短时测试未触发联合复位或仅 Fence 重放。实际故障恢复、长时间并发和其他三种设备仍待验证。
+Hackintool 检查曾触发 VCN0Dec 未完成与 WindowServer 看门狗，仍需单独复测。
 
 验收覆盖 Hackintool 创建／销毁解码器、至少五分钟空闲后再启动、持续播放与桌面响应。
 保留有次数上限的诊断字段／日志；记录触发时间、硬解属性及 `.gpuRestart`／WindowServer 报告。
@@ -97,7 +134,22 @@ Apple TV 在线观看的密钥请求及系统网络／音频 panic 需要独立�
 
 ## 诊断与回退
 
-用 `ioreg -l -w0 -r -n IGPU | rg 'NRedVCN'` 读取诊断。
+用 `ioreg -l -w0 -r -n IGPU | rg 'NRed(MMHub|VCN)'` 读取诊断。
+
+| 属性 | 含义 |
+| --- | --- |
+| `NRedMMHubReadbackFix` | 3 表示 MMIO 和 SDMA 已一起安装 |
+| `NRedVCNResetFix`、`NRedVCNFenceReplayFix` | 1 表示对应虚表已安装。三项安装状态均以 0 表示关闭，以 `0xFFFFFFFF` 表示拒绝安装 |
+| `NRedVCNResetGroupReady` | 1 表示桥接引擎已绑定，引用计数字段在对象范围内 |
+| `NRedVCNFenceReplayReady` | 1 表示引擎已绑定，解码、编码和低延迟编码通道的字段均在对象范围内 |
+| `NRedVCNResets`、`NRedVCNResetGroupCount` | 复位尝试次数、成功恢复多条队列的次数 |
+| `NRedVCNResetFailed`、`NRedVCNResetIrqFailed` | 恢复失败次数、其中时间戳中断恢复失败的次数 |
+| `NRedVCNFaultCount`、`NRedVCNFaultCleared` | 复位时观测到的 MMHUB 故障次数、调用清除接口的次数 |
+| `NRedVCNFenceReplayCount`、`NRedVCNFenceReplayFail` | 仅 Fence 提交的成功与失败次数 |
+
+计数在首次发生相应事件时发布。实机对照应固定码流与并发负载，每次只切换[一项参数](boot-arguments.md)，
+比较编解码并发、Metal 并发和睡眠唤醒后的故障计数增量、超时和输出内容。安装状态不能证明页错误已消失。
+
 `NRedVCNRequested=1`、`CapabilityVersion=2`、`DeviceID` 和 `Generation` 表示能力判定已执行；
 `Generation=0x0202` 表示 VCN 2.2，`0x0100` 只表示 VCN1 家族（不是精确的 IP 小版本）。
 `NRedVCNRejected` / `UserRejected` 的 3/4/5 分别表示设备未知、系统未适配、视频代际未实现；
@@ -105,12 +157,15 @@ Apple TV 在线观看的密钥请求及系统网络／音频 panic 需要独立�
 `NRedVCNKernelABIRejected=1` 表示桥接依赖的虚表或 getter 不符；
 `NRedVCNX5000ABIValidated` / `X6000ABIValidated` 表示对应驱动核验通过，不能代替真实硬解结果。
 
-`NativeLoadReady`、`EngineAllocated`、`LastHardwareInit`、`UserApplied` 和 `DecoderPID`
-分别记录内核准备、引擎分配、真实硬件初始化、用户态事务和解码进程。
+`NativeLoadReady`、`EngineAllocated`、`UserApplied` 和 `DecoderPID`
+分别记录内核准备、引擎分配、用户态事务和解码进程。
+只有旧版延迟释放钩子启用时才会发布 `LastHardwareInit`。
 `UserCacheUUID0..3` 记录实际缓存 UUID 的四个原始 32 位字；
 `UserDynamicMatched` / `UserDynamicApplied` 分别表示动态解析成功／事务完成并恢复 RX，
 `UserDynamicRejected` 表示内容或布局核验失败，`UserDynamicReads` 记录有上限的读取次数。
-`UserD04=1` 表示缓存不匹配，`UserD06=1` 表示代码不匹配；
+`UserD04=1` 表示缓存不匹配，`UserD06=1` 表示代码不匹配。
+若同时看到匹配和拒绝记录，可对照 `UserCacheUUID0..3` 与 `UserRejectUUID0..3`。
+例如，缺少视频映像的 DriverKit 缓存被拒绝时，系统缓存仍可正常应用补丁。
 `UserEnabled` 只表示 hook 注册，不能作为硬解成功证据。
 
 验收使用 `-NRedVideoFix`，记录 CPU/PCI、`sw_vers`、`uname -r`、诊断字段及解码器的

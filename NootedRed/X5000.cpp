@@ -16,6 +16,7 @@
 #include <Headers/kern_util.hpp>
 #include <KernelDisplayEvidence.hpp>
 #include <Kexts.hpp>
+#include <MMHub.hpp>
 #include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #include <PenguinWizardry/PatcherPlus.hpp>
@@ -200,6 +201,13 @@ void X5000::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_a
     KernelDisplayEvidence::captureKext(KernelDisplayEvidence::Kext::X5000, slide, size);
     KernelDisplayEvidence::publish();
     installNativeRBPlusBlend(patcher, id, slide, size);
+
+    const bool readback = (checkKernelArgument("-NRedVideoFix") || checkKernelArgument("-NRedMMHubFix"))
+        && !checkKernelArgument("-NRedNoMMHubFix")
+        && NRed::singleton().getASICRevision().graphics == ASICProfile::GraphicsIP::GC93;
+    const auto status = MMHub::configure({patcher, id, {slide, size}}, currentKernelVersion().major(), readback);
+    NRed::singleton().setProp32("NRedMMHubReadbackFix", status);
+    if (status == ~UInt32{0}) { SYSLOG("MMHub", "X5000 invalidate readback rejected"); }
 
     UInt32*           orgChannelTypes;
     mach_vm_address_t orgStartHWEngines;

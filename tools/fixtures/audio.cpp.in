@@ -1,0 +1,277 @@
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+using UInt8 = uint8_t;
+using UInt16 = uint16_t;
+using UInt32 = uint32_t;
+using SInt32 = int32_t;
+using UInt64 = uint64_t;
+using mach_vm_address_t = uintptr_t;
+using IOReturn = int;
+constexpr int KERN_SUCCESS = 0, kIOReturnSuccess = 0;
+struct KernelPatcher {
+    static constexpr int kernelWriteLock = 1;
+    std::map<std::string, uintptr_t> names;
+    uintptr_t solveSymbol(size_t, const char* name, uintptr_t, size_t, bool) { return names[name]; }
+    void clearError() {}
+    struct RouteRequest {
+        uintptr_t from{};
+        template<class T> RouteRequest(const char*, T, uintptr_t&) {}
+    };
+    bool routeMultiple(size_t, RouteRequest* routes, size_t count, uintptr_t, size_t) {
+        assert(count == 2 && routes[1].from);
+        return allowRoutes;
+    }
+    bool allowRoutes = false;
+};
+struct MachInfo {
+    static int setKernelWriting(bool, int) { return 0; }
+};
+RADEON_IMAGE
+#include <AudioController.hpp>
+#define FunctionCast(fn, value) reinterpret_cast<decltype(&fn)>(value)
+#define OSDynamicCast(cls, obj) dynamic_cast<cls*>(obj)
+struct Object { virtual ~Object() = default; void release() {} };
+struct OSNumber: Object { UInt32 n{}; UInt32 unsigned32BitValue() const { return n; } };
+struct OSData: Object {
+    UInt32 n{};
+    size_t getLength() const { return 4; }
+    const void* getBytesNoCopy() const { return &n; }
+};
+struct IOService {
+    IOService* parent{};
+    bool inactive{};
+    OSNumber port, connector;
+    OSData codec;
+    UInt64 id = 55;
+    unsigned writes{};
+    UInt8 fields[0x9000]{};
+    IOService* getProvider() { return parent; }
+    bool isInactive() { return inactive; }
+    UInt64 getRegistryEntryID() { return id; }
+    Object* copyProperty(const std::string& key) {
+        if (key == "port-number") return &port;
+        if (key == "connector-type") return &connector;
+        return &codec;
+    }
+    bool setProperty(const std::string& name, UInt32* value, size_t size) {
+        assert(name == "audio-codec-info" && size == 4);
+        ++writes;
+        codec.n = *value;
+        return true;
+    }
+    static inline IOService* published{};
+    static Object* registryEntryIDMatching(UInt64 n) {
+        static Object dictionary;
+        return published && published->id == n ? &dictionary : nullptr;
+    }
+    static IOService* copyMatchingService(Object*) { return published; }
+    void release() {}
+};
+struct NRed {
+    IOService gpu;
+    UInt32 state{};
+    static NRed& singleton() { static NRed n; return n; }
+    bool ownsIGPU(IOService* provider) { return provider == &gpu; }
+    void setProp32(const char*, UInt32 value) { state = value; }
+};
+using IOLock = bool;
+IOLock* IOLockAlloc() { static bool locked; return &locked; }
+void IOLockFree(IOLock*) {}
+void IOLockLock(IOLock* l) { assert(!*l); *l = true; }
+void IOLockUnlock(IOLock* l) { assert(*l); *l = false; }
+#include <DisplayAudio.cpp>
+
+using namespace DisplayAudio;
+alignas(16) static UInt8 image[0x500000];
+template<typename T>
+void writeAt(void* base, size_t offset, T value) { memcpy(static_cast<UInt8*>(base)+offset, &value, sizeof(T)); }
+
+static void native(const std::string& name, bool hda) {
+    std::ifstream file(name, std::ios::binary);
+    file.read(reinterpret_cast<char*>(image), sizeof(image));
+    auto size = static_cast<size_t>(file.gcount());
+    assert(size && size < sizeof(image));
+    KernelPatcher k;
+    uintptr_t base = reinterpret_cast<uintptr_t>(image), disk, offset;
+    std::ifstream symbols(name + ".symbols");
+    symbols >> disk;
+    for (std::string symbol; symbols >> symbol >> offset;) { k.names[symbol] = base + offset; }
+    RadeonImage::Resolver r{k, 1, {base, size}};
+    if (hda) {
+        using namespace AudioController;
+        for (auto factoryName : {Group, Widget}) {
+            auto m = r.method(factoryName);
+            auto cmp = m.find("\x3D\xE0\xAA\0\0\x74");
+            assert(cmp);
+            auto slot = Window{image,size}.relative(cmp+10+cmp[6]);
+            assert(slot);
+            writeAt(slot, 0, base + (RadeonImage::read<UInt64>(slot, 0) & 0xFFFFFFFFFFFF) - disk);
+        }
+        auto method = r.method(Group);
+        auto cmp = method.find("\x3D\xE0\xAA\0\0\x74");
+        cmp[1] ^= 1;
+        assert(!AudioController::install(r));
+        cmp[1] ^= 1;
+        auto probe = r.method(Probe);
+        assert(AudioController::install(r));
+        auto ref = RadeonImage::match(probe, "\x48\x8D\x05????\x31\xC9\x4C\x8B\x75\xD0");
+        if (!ref) ref = RadeonImage::match(probe, "\x48\x8D\x05????\x45\x31\xFF\x4C\x8B\x75\xD0");
+        assert(ref && reinterpret_cast<uintptr_t>(ref+7)+RadeonImage::read<SInt32>(ref,3)==reinterpret_cast<uintptr_t>(profiles));
+        assert(profiles[12].device == Raven && profiles[13].device == Renoir);
+        assert(profiles[5].device == Compatible && !memcmp(profiles[5].data, profiles[12].data, 40));
+        assert(!AudioController::install(r));
+    } else {
+        Layout l{};
+        auto* entry = resolve(r, l);
+        assert(entry && l.count == 0x24C && l.disabled == 0x3A5 && l.stride == 0x48 && l.endpoint == 12);
+        assert(l.controller == 0x8A40 && l.helper == 0x7938 && l.dal == 0x48 && l.coreOffset == 0x648);
+        assert(l.links == 0x380 && l.linkCount == 0x1C && l.signal == 0x3EC);
+        auto* formats = Window{entry, 0x500}.find("\x83\xBB\x4C\x02\0\0\0\x74");
+        assert(formats);
+        formats[2] ^= 4;
+        assert(!resolve(r,l));
+        formats[2] ^= 4;
+        auto* signal = Window{entry, 0x500}.find("\x41\x8B\x80\xEC\x03\0\0\x8D\x48\xFC");
+        assert(signal);
+        auto* kind = Window{entry, 0x500}.find("\x8B\x8B\xEC\x03\0\0\x81\xF9");
+        assert(kind);
+        signal[3] -= 4;
+        assert(!resolve(r,l));
+        kind[2] -= 4;
+        assert(resolve(r, l) && l.signal == 0x3E8);
+        signal[3] += 4;
+        kind[2] += 4;
+        memcpy(image+size, entry, 32);
+        assert(!resolve({k, 1, {base, size+32}}, l));
+        assert(!resolve({k, 1, {base, static_cast<size_t>(entry-image)+50}}, l));
+        enabled = false;
+        DisplayAudio::install(r, 22, false);
+        assert(!enabled);
+        DisplayAudio::install(r, 25, true);
+        assert(!enabled);
+        DisplayAudio::install(r, 25, false);
+        assert(!enabled && !NRed::singleton().state);
+        k.allowRoutes = true;
+        DisplayAudio::install(r, 25, false);
+        assert(enabled && NRed::singleton().state == 2);
+    }
+    printf("PASS %s\n",name.c_str());
+}
+
+static void checksum(UInt8* block) {
+    block[127] = 0;
+    for (int i=0; i<127; ++i) block[127] -= block[i];
+}
+
+static void exercise() {
+    layout = {0x3EC, 8, 0x218, 0x24C, 0x250, 0x3A5, 0x380, 28, 480, 48, 72, 12, 4, 8, 2048,
+              0x8A40, 0x7938, 72, 0x648, {0x30100,0x50100,0x70100,0x90100,0xB0100,0xD0100}};
+    UInt8 sink[2056]{};
+    auto* edid = sink+8;
+    memset(edid+1, 255, 6);
+    edid[126] = 1;
+    checksum(edid);
+    auto* ext = edid + 128;
+    ext[0] = 2; ext[1] = 3; ext[2] = 8; ext[4] = 0x23; ext[5] = 9; ext[6] = 7; ext[7] = 1;
+    checksum(ext);
+    Audio info{};
+    assert(info.parse(edid,256) && info.count==1 && info.modes[0].channels==2);
+    assert(!Audio{}.parse(edid,128) && !Audio{}.parse(edid,257) && !Audio{}.parse(edid,384));
+    ext[5] ^= 1;
+    assert(!Audio{}.parse(edid,256));
+    ext[2] = 7; checksum(ext);
+    assert(!Audio{}.parse(edid,256));
+    ext[2] = 4; checksum(ext);
+    assert(!Audio{}.parse(edid,256));
+    ext[3] = 64; checksum(ext);
+    assert(Audio{}.parse(edid,256));
+    writeAt(sink, 4, 256U);
+    IOService fb;
+    fb.parent = &NRed::singleton().gpu;
+    fb.port.n = 1; fb.connector.n = 0x400;
+    IOService::published = &fb;
+    UInt8 controller[0x8000]{}, helper[128]{}, dal[0x800]{}, dc[0x400]{}, ctx[0x200]{};
+    std::array<UInt8,1024> stream{};
+    writeAt(&fb,layout.controller,controller);
+    writeAt(controller,layout.helper,helper);
+    writeAt(helper,layout.dal,dal);
+    writeAt(dal,layout.coreOffset,dc);
+    writeAt(dc,layout.linkCount,2U);
+    writeAt(dc,layout.links+8,&fb);
+    writeAt(ctx,0,stream.data());
+    ctx[layout.streamCount]=1;
+    writeAt(stream.data(),0,sink);
+    writeAt(stream.data(),layout.link,&fb);
+    writeAt(stream.data(),layout.signal,32U);
+    stream[layout.disabled]=1;
+    enabled = true;
+    lock = IOLockAlloc();
+    originalReport = reinterpret_cast<uintptr_t>(+[](IOService* service) {
+        service->codec.n = layout.pins[3];
+        return 0;
+    });
+    static UInt32 result;
+    originalMap = reinterpret_cast<uintptr_t>(+[](const void*, void*, UInt8*) { return result; });
+    result = 1;
+    const auto untouched = stream;
+    assert(mapResources(dc,ctx,stream.data()) == 1 && stream == untouched && fb.writes == 0);
+    assert(!report(&fb) && fb.writes == 1 && fb.codec.n == layout.pins[0]);
+    writeAt(ctx,layout.status+layout.endpoint,3U);
+    assert(mapResources(dc,ctx,stream.data()) == 1 && fb.codec.n == layout.pins[3]);
+    writeAt(ctx,layout.status+layout.endpoint,0U);
+    stream = untouched;
+    fb.writes = 0;
+    assert(!report(&fb) && fb.writes == 0);
+    const auto saved = stream;
+    auto map = [&] { return mapResources(dc,ctx,stream.data()); };
+    result = 3;
+    assert(map()==3 && stream==saved && fb.writes==0);
+    result = 1;
+    assert(map()==1 && fb.codec.n==layout.pins[0] && fb.writes==1);
+    assert(stream[layout.flags] == 129 && stream[layout.disabled]==0 && RadeonImage::read<UInt32>(stream.data(),layout.count)==1);
+    assert(map()==1 && fb.writes==1);
+    writeAt(ctx,layout.status+layout.endpoint,3U);
+    assert(map()==1 && fb.codec.n==layout.pins[3]);
+    writeAt(ctx,layout.status+layout.endpoint,1U);
+    assert(map()==1 && fb.codec.n==layout.pins[1]);
+    ctx[layout.streamCount]=2;
+    auto other=stream;
+    writeAt(ctx,8,other.data());
+    assert(map()==1 && fb.codec.n==layout.pins[3]);
+    ctx[layout.streamCount]=1;
+    fb.connector.n = 2;
+    assert(!report(&fb) && map()==1 && fb.codec.n==layout.pins[3]);
+    fb.connector.n = 0x400;
+    assert(!report(&fb) && fb.codec.n==layout.pins[1]);
+    fb.inactive=true;
+    writeAt(ctx,layout.status+layout.endpoint,2U);
+    assert(map()==1 && fb.codec.n==layout.pins[1]);
+    IOService::published=nullptr;
+    stream=saved;
+    writeAt(stream.data(),layout.signal,128U);
+    auto internal=stream;
+    assert(map()==1 && stream==internal);
+    stream=saved; ext[127] ^= 1;
+    assert(map()==1 && stream==saved);
+    using namespace AudioController;
+    createGroup = +[](void* device){return device;};
+    for (auto id : {Raven, Renoir, UInt16{0xAB20}}) {
+        UInt32 device[]{Codec,0,id};
+        assert(selectProfile(device)==device && device[2]==(id==0xAB20?id:Compatible));
+        UInt32 intel[]{0x80862805,0,id};
+        assert(selectProfile(intel)==intel && intel[2]==id);
+    }
+    puts("PASS native profile selection, CTA audio, rollback, remap, MST, hotplug and internal panels");
+}
+
+int main(int argc, char** argv) {
+    exercise();
+    for (int i=1;i<argc;++i) native(argv[i],i%2==0);
+}

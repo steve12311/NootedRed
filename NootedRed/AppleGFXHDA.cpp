@@ -4,6 +4,7 @@
 // See LICENSE for details.
 
 #include <AppleGFXHDA.hpp>
+#include <AudioController.hpp>
 #include <Headers/kern_iokit.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <Headers/kern_util.hpp>
@@ -12,8 +13,8 @@
 #include <libkern/OSTypes.h>
 
 static constexpr UInt32 AMDVendorID        = 0x1002;
-static constexpr UInt32 RavenHDMIDeviceID  = 0x15DE;
-static constexpr UInt32 RenoirHDMIDeviceID = 0x1637;
+static constexpr UInt32 RavenHDMIDeviceID  = AudioController::Raven;
+static constexpr UInt32 RenoirHDMIDeviceID = AudioController::Renoir;
 
 static AppleGFXHDA moduleInstance;
 
@@ -24,6 +25,23 @@ void AppleGFXHDA::processKext(KernelPatcher& patcher, size_t id, mach_vm_address
     if (kextAppleGFXHDA.loadIndex != id) { return; }
 
     NRed::singleton().hwLateInit();
+
+    const auto major = currentKernelVersion().major();
+    auto& red = NRed::singleton();
+    red.setProp32("NRedAudioNativeProfiles", 0);
+    if (major > 25 || (major >= 23 && !checkKernelArgument("-NRedNoAudioFix"))) {
+        if (major > 25 || !AudioController::install({patcher, id, {slide, size}})) {
+            // 未识别的新驱动不回退到旧版控制器的固定成员布局。
+            red.setProp32("NRedAudioNativeProfiles", ~UInt32{0});
+            return;
+        }
+        nativeProfiles = true;
+        KernelPatcher::RouteRequest probe{AudioController::Probe, wrapProbe, orgProbe};
+        const bool ready = patcher.routeMultipleLong(id, &probe, 1, slide, size);
+        if (!ready) { patcher.clearError(); }
+        red.setProp32("NRedAudioNativeProfiles", ready ? 1 : 2);
+        return;
+    }
 
     KernelPatcher::SolveRequest solveRequests[] = {
         {"__ZN34AppleGFXHDAFunctionGroupATI_Tahiti10gMetaClassE", this->orgFunctionGroupTahiti},
@@ -44,7 +62,7 @@ void AppleGFXHDA::processKext(KernelPatcher& patcher, size_t id, mach_vm_address
 IOService* AppleGFXHDA::wrapProbe(IOService* that, IOService* provider, SInt32* score)
 {
     const auto dev = OSDynamicCast(IOPCIDevice, provider);
-    if (dev == nullptr) { return FunctionCast(wrapProbe, singleton().orgProbe)(that, provider, score); }
+    if (!that || !score || dev == nullptr) { return FunctionCast(wrapProbe, singleton().orgProbe)(that, provider, score); }
 
     const auto vendorID = WIOKit::readPCIConfigValue(dev, WIOKit::kIOPCIConfigVendorID);
     const auto deviceID = WIOKit::readPCIConfigValue(dev, WIOKit::kIOPCIConfigDeviceID);
@@ -59,6 +77,11 @@ IOService* AppleGFXHDA::wrapProbe(IOService* that, IOService* provider, SInt32* 
     dev->setProperty("built-in", bytes, sizeof(bytes));
 
     that->setProperty("NootedRedGFXHDA", bytes, sizeof(bytes));
+
+    char hdaGfxBytes[] = "onboard-1";
+    dev->setProperty("hda-gfx", hdaGfxBytes, sizeof(hdaGfxBytes));
+
+    if (singleton().nativeProfiles) { return FunctionCast(wrapProbe, singleton().orgProbe)(that, provider, score); }
 
     singleton().controller.provider(that)                   = provider;
     singleton().controller.vendorID(that)                   = vendorID;
@@ -80,9 +103,6 @@ IOService* AppleGFXHDA::wrapProbe(IOService* that, IOService* provider, SInt32* 
 
     *score = 1;
 
-    char hdaGfxBytes[] = "onboard-1";
-    dev->setProperty("hda-gfx", hdaGfxBytes, sizeof(hdaGfxBytes));
-
     DBGLOG("GFXHDA", "Initialised Raven or Renoir device.");
 
     return that;
@@ -90,6 +110,7 @@ IOService* AppleGFXHDA::wrapProbe(IOService* that, IOService* provider, SInt32* 
 
 void* AppleGFXHDA::wrapCreateAppleHDAFunctionGroup(void* devId)
 {
+    if (!devId) { return FunctionCast(wrapCreateAppleHDAFunctionGroup, singleton().orgCreateAppleHDAFunctionGroup)(devId); }
     const auto vendorID = getMember<UInt16>(devId, 0x2);
     const auto deviceID = getMember<UInt32>(devId, 0x8);
     if (vendorID == AMDVendorID && (deviceID == RavenHDMIDeviceID || deviceID == RenoirHDMIDeviceID)) {
@@ -100,10 +121,11 @@ void* AppleGFXHDA::wrapCreateAppleHDAFunctionGroup(void* devId)
 
 void* AppleGFXHDA::wrapCreateAppleHDAWidget(void* devId)
 {
+    if (!devId) { return FunctionCast(wrapCreateAppleHDAWidget, singleton().orgCreateAppleHDAWidget)(devId); }
     auto vendorID = getMember<UInt16>(devId, 0x2);
     auto deviceID = getMember<UInt32>(devId, 0x8);
     if (vendorID == AMDVendorID && (deviceID == RavenHDMIDeviceID || deviceID == RenoirHDMIDeviceID)) {
         return singleton().orgWidget1002AAA0->alloc();
     }
-    return FunctionCast(wrapCreateAppleHDAFunctionGroup, singleton().orgCreateAppleHDAFunctionGroup)(devId);
+    return FunctionCast(wrapCreateAppleHDAWidget, singleton().orgCreateAppleHDAWidget)(devId);
 }
