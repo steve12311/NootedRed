@@ -52,17 +52,23 @@
 1. **源头修复：补齐 `MMHUB` `REQ` 回读屏障（零热路径开销）**
    - **CPU MMIO 路径**：对 `AMDRadeonX5000_AMDGFX9VMM::programAndInvalidateVM + 0xD6` 执行 24 字节严格校验后，将 `+0xDD` 的条件跳转 `75 0F` 修补为 `90 90`，恢复对 `MMHUB` 的 `regIf->readReg32(ENG5_REQ)` 回读。
    - **SDMA0 路径**：在启动期 Hook `AMDRadeonX5000_AMDGFX9SDMAChannel::initializeVMInvalidateFrame` 虚表槽（`+0x370`），校验模板特征后将 `GFXHUB`（`+0x440`）的 6-DWORD `SDMA_OP_POLL_REGMEM (ALWAYS)` 回读包复制到 `MMHUB`（`+0x640`），并将目标寄存器偏移改写为 `MMHUB ENG6_REQ << 2`，一次性覆盖 VMID 分配与页表刷新两条 SDMA0 路径。
-2. **兜底自愈：VCN2 多队列联合复位与 Fence-Only 重放**
+2. **兜底自愈：VCN2 多队列联合复位与 Fence-Only / 伴随重放拦截**
    - 校验原生 `stopQueue` 的 `decUsers` / `encUsers` 成员偏移，复位触发时将同 VCN2 引擎上所有活跃伴生队列（`VCN0Dec` / `VCN0Enc` / `VCN0EncLLQ`）成组停用，确保 `active_queue_count` 归 `0` 以触发真实的 `_engine_uninitialize` + `_engine_initialize`。
    - 清除 `MMHUB` 页错误并重新拉起所有被停用的队列，通过 `enableTimestampInterrupt` 重新使能时间戳中断，返回合并后的通道 `outMask` 给 X5000 同步重放。
    - 在 VCN2 Dec/Enc/EncLLQ 虚表的 `commitIndirectCommandBuffer` 拦截 `SKIP_IB`（`flags & 2` 或 `ibSize == 0`）重放帧，用模板尾部原生 NOP 覆盖 IB 槽、修补 fence 时间戳后仅提交完成包，彻底阻断肇事任务再次卡死。
+   - **跨进程伴随重放拦截**：fail-closed 校验 `AMDRadeonX5000_AMDAccelChannel::replayBuffers` 的 `SubmitFlagReplay (0x20)` 与 `SubmitFlagSkipIB (0x02)` 字节特征后，在多队列联合复位后的 5 秒窗口内将伴随通道上带 `0x20` 的重放帧同样降级为 Fence-Only，打破双 PID 并发挂起时的“单 `culpritTask` 乒乓复位死循环”（正常新提交不带 `0x20`，不受影响）。
+3. **跨驱动桥接与多上下文排空加固（2026-12-15 全面反汇编审计）**
+   - **`waitForTimestamp` 跨驱动桥接**：`AMDRadeonX6000_AMDVCNHWEngine::setSuspendResumeState`（7 处休眠路径）与 `AMDAccelVideoContext::submitCPMsg` 会直接调用 `AMDRadeonX6000_AMDAccelChannel::waitForTimestamp`，而该函数对 `AMDGFX9Hardware` 存在 6 处虚表错位调用（如 `+0x3B0` 误调 `getASICHangState` 致空指针崩溃、`+0x2A0` 误调 `invalidateDevice`）。现将其按 `safeCast` 识别并转发回原生 X5000 `waitForTimestamp`。
+   - **多路 VideoContext 并发拆解排空**：放宽 `VCNQueueDrain::waitForQueue` 的 `users != 1` 限制，使 ≥2 个视频上下文并发存在时拆解旧上下文也会先排空当前快照时间戳，避免 `freeAllGPUMappings` 抢先释放 VMID 导致 `VCNU` 页错误；同时将末用户 `TimestampChanged` 重试次数提升至有界 3 次。
+   - 完整事故时间线、反汇编证据与安全项核验见 [docs/vcn2-incident-2026-12-15-audit.md](docs/vcn2-incident-2026-12-15-audit.md)。
 
 #### 1.4 状态核验（`ioreg`）
 
 运行 `ioreg -l | grep -E "NRedMMHub|NRedVCN"` 可确认全部状态：
 - `NRedMMHubReadbackFix = 3`（bit 0 = MMIO 回读屏障已生效，bit 1 = SDMA0 模板回读屏障已生效）
 - `NRedVCNResetFix = 1`、`NRedVCNResetGroupReady = 1`、`NRedVCNFenceReplayFix = 1`
-- 运行时统计：`NRedVCNResets`、`NRedVCNResetGroupCount`、`NRedVCNFaultCount`（正常长期运行应保持为 `0`）
+- `NRedVCNWaitBridge = 1`、`NRedVCNReplayFlagVerified = 1`
+- 运行时统计：`NRedVCNResets`、`NRedVCNResetGroupCount`、`NRedVCNFaultCount`、`NRedVCNWaitBridgeCalls`、`NRedVCNFenceReplayDec`、`NRedVCNFenceReplayEnc`、`NRedVCNGroupReplaySkipped`（正常长期运行应保持异常计数为 `0`）
 
 ---
 

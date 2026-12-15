@@ -18,7 +18,7 @@ def main():
     vcn = (ROOT / 'NootedRed/VCN.cpp').read_text()
     functions = '\n'.join(function(vcn, prefix) for prefix in [
         'bool supported()', 'bool VCN::ready()', 'bool  VCN::allocated()', 'bool queueDrainLayoutFits()', 'void* VCN::allocateEngine()',
-        'OSMetaClassBase* safeCast(', 'void* createSML(', 'void signalWork('])
+        'OSMetaClassBase* safeCast(', 'void* createSML(', 'void signalWork(', 'bool waitForTimestampBridge('])
     allocation = function((ROOT / 'NootedRed/X5000.cpp').read_text(), 'bool X5000::allocateHWEngines(')
     fixture = r'''
 #include <array>
@@ -61,7 +61,8 @@ struct Pair {const OSMetaClass* oldClass;const OSMetaClass* newClass;};
 Pair pairs[4]{};
 OSMetaClass engine;OSMetaClass* engineClass=&engine;
 static void bindEngine(void*){}
-mach_vm_address_t safeCastOriginal=0,sml5000=0,sml6000=0,signalOriginal=0;
+mach_vm_address_t safeCastOriginal=0,sml5000=0,sml6000=0,signalOriginal=0,wait5000=0,wait6000Original=0;
+UInt32 waitBridgeCalls=0;
 void (*notifyAccess)(void*)=nullptr;
 namespace VCN {bool ready();bool allocated();void* allocateEngine();}
 template<typename T>T& getMember(void* object,unsigned offset){return *reinterpret_cast<T*>(static_cast<uint8_t*>(object)+offset);}
@@ -77,14 +78,18 @@ ALLOCATION
 OSMetaClassBase* stockCast(const OSMetaClassBase* object,const OSMetaClass* target){
     return object&&object->meta==target?const_cast<OSMetaClassBase*>(object):nullptr;
 }
-unsigned selected=0,configuration=0,notified=0,nativeSignals=0;
+unsigned selected=0,configuration=0,notified=0,nativeSignals=0,wait5000Hits=0,wait6000Hits=0;
+UInt32 lastWaitStamp=0;
 void* stockSML(unsigned value){selected=5000;configuration=value;return &selected;}
 void* nativeSML(unsigned value){selected=6000;configuration=value;return &selected;}
 void notify(void*){notified++;}void nativeSignal(void*){nativeSignals++;}
+bool mockWait5000(void*,UInt32 stamp){wait5000Hits++;lastWaitStamp=stamp;return true;}
+bool mockWait6000(void*,UInt32 stamp){wait6000Hits++;lastWaitStamp=stamp;return false;}
 int main(){
     safeCastOriginal=reinterpret_cast<uintptr_t>(stockCast);
     sml5000=reinterpret_cast<uintptr_t>(stockSML);sml6000=reinterpret_cast<uintptr_t>(nativeSML);
     signalOriginal=reinterpret_cast<uintptr_t>(nativeSignal);notifyAccess=notify;
+    wait5000=reinterpret_cast<uintptr_t>(mockWait5000);wait6000Original=reinterpret_cast<uintptr_t>(mockWait6000);
     Object engineObject,pm4Object,sdmaObject;
     auto& x=X5000::singleton();x.pm4.object=&pm4Object;x.sdma.object=&sdmaObject;
     for(unsigned minor:{0U,1U,6U,7U,99U})for(unsigned id:{0x15E7U,0x1636U,0x1638U,0x164CU}){
@@ -160,9 +165,23 @@ int main(){
     assert(VCN::allocateEngine()==&engineObject&&!resetGroupReady);
     assert(NRed::singleton().properties.at("NRedVCNResetGroupReady")==0);
     engine.size=0x2d8;
+    // waitForTimestampBridge: routes bridged X5000 channel to wait5000, native X6000 / unallocated to wait6000Original
+    OSMetaClass nativeX6000Channel;
+    OSMetaClassBase x5000Ch{&channelClass}, x6000Ch{&nativeX6000Channel};
+    wait5000Hits=wait6000Hits=waitBridgeCalls=0;
+    assert(VCN::allocated());
+    assert(waitForTimestampBridge(&x5000Ch, 0x1234) == true);
+    assert(wait5000Hits == 1 && wait6000Hits == 0 && lastWaitStamp == 0x1234);
+    assert(NRed::singleton().properties.at("NRedVCNWaitBridgeCalls") == 1);
+    assert(waitForTimestampBridge(&x6000Ch, 0x5678) == false);
+    assert(wait5000Hits == 1 && wait6000Hits == 1 && lastWaitStamp == 0x5678);
+    assert(waitForTimestampBridge(nullptr, 0x9999) == false);
+    assert(wait5000Hits == 1 && wait6000Hits == 2);
     engine.object=nullptr;
     assert(VCN::allocateEngine()==nullptr&&queueDrainEngine==nullptr&&!resetGroupReady);
-    puts("PASS: four VCN2 engine slots, core and VCN allocation failure, SML selection, cast size checks and GFX access routing");
+    assert(waitForTimestampBridge(&x5000Ch, 0xABCD) == false);
+    assert(wait5000Hits == 1 && wait6000Hits == 3);
+    puts("PASS: four VCN2 engine slots, core and VCN allocation failure, SML selection, cast size checks, waitForTimestamp bridge and GFX access routing");
 }
 '''.replace('FUNCTIONS', functions).replace('ALLOCATION', allocation)
     util = WORK / "stubs/Headers"

@@ -78,6 +78,12 @@ def load_kc_bytes():
     sdma_vt = syms5['__ZTV33AMDRadeonX5000_AMDGFX9SDMAChannel']
     sdma_slot_va = struct.unpack('<Q', read5(sdma_vt + 16 + 0x370, 8))[0] & 0x3FFFFFFF
     assert sdma_slot_va == (syms5['__ZN33AMDRadeonX5000_AMDGFX9SDMAChannel27initializeVMInvalidateFrameEv'] & 0x3FFFFFFF)
+    replay_buffers_bytes = read5(
+        syms5['__ZN30AMDRadeonX5000_AMDAccelChannel13replayBuffersEP11IOAccelTask'],
+        0x280,
+    )
+    assert '__ZN30AMDRadeonX5000_AMDAccelChannel16waitForTimestampEj' in syms5
+    assert '__ZN30AMDRadeonX6000_AMDAccelChannel16waitForTimestampEj' in syms6
     reset_bytes = read6(syms6['__ZN26AMDRadeonX6000_AMDHWEngine5resetE18_eAMD_HW_RING_TYPEPj'], 0x68)
     enable_irq_bytes = read6(syms6['__ZN29AMDRadeonX6000_AMDVCNHWEngine24enableTimestampInterruptEv'], 0x40)
     stop_queue_bytes = read6(syms6['__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel'], 0x100)
@@ -118,6 +124,7 @@ def load_kc_bytes():
         getter_bytes,
         inv_bytes,
         sdma_init_bytes,
+        replay_buffers_bytes,
         reset_bytes,
         enable_irq_bytes,
         stop_queue_bytes,
@@ -417,6 +424,7 @@ int main() {
         "enableIrq"
     }));
     assert(NRed::singleton().props["NRedVCNResetGroupCount"] == 1);
+    assert(groupReplayUntilNs == fakeClockNs + GroupReplayWindowNs);
 
     // Case E3: Encode-only hang on VCN0EncLLQ (decUsers == 0, encUsers == 1) -> resets both EncLLQ(2) and companion Enc(1), skips idle Dec(0)
     *reinterpret_cast<UInt32*>(engineBuf + resetDecUsersOffset) = 0;
@@ -443,15 +451,18 @@ int main() {
     assert(mask == (1U << 12));
     assert((trace == std::vector<std::string>{"getVMFaultInfo", "resetOrig:0", "initHw:8", "enableIrq"}));
     assert(NRed::singleton().props["NRedVCNResetGroupCount"] == 2);
+    assert(groupReplayUntilNs == 0);
 
     // Case E5: Companion ring restart fails -> fails closed, clears outMask, skips enableIrq
     *reinterpret_cast<UInt32*>(engineBuf + resetDecUsersOffset) = 1;
     *reinterpret_cast<UInt32*>(engineBuf + resetEncUsersOffset) = 1;
+    groupReplayUntilNs = fakeClockNs + GroupReplayWindowNs;
     mockFailInitChannel = 10;
     trace.clear();
     mask = 0xFFFF;
     assert(resetEngine(engineBuf, 0, &mask) == false);
     assert(mask == 0);
+    assert(groupReplayUntilNs == 0);
     assert((trace == std::vector<std::string>{
         "getVMFaultInfo",
         "resetOrig:0", "resetOrig:1", "resetOrig:2",
@@ -608,8 +619,63 @@ int main() {
     assert(commitVCN2Dec(decChan, submitInfo) == 0x1234);
     assert(trace == std::vector<std::string>{"commitOrig"});
     assert(NRed::singleton().props["NRedVCNFenceReplayFail"] == 1);
+    assert(NRed::singleton().props["NRedVCNFenceReplayDec"] == 1);
+    assert(NRed::singleton().props["NRedVCNFenceReplayEnc"] == 2);
+    assert(NRed::singleton().props.count("NRedVCNGroupReplaySkipped") == 0);
 
-    puts("PASS VCN reset recovery, VCN2 fence-only replay fix, MMHUB readback barrier fix, and live KC ABI checks");
+    // G6: Group-reset companion replay (flags = SubmitFlagReplay 0x20, ibSize > 0) within 5s window -> fence-only skip
+    *reinterpret_cast<const void**>(decChan + ChannelTemplateOffset) = decTmpl;
+    replayFlagVerified = true;
+    fakeClockNs = 20000000000ULL;
+    groupReplayUntilNs = fakeClockNs + GroupReplayWindowNs;
+    trace.clear();
+    lastSubmittedSize = DecFrameSize;
+    lastSubmittedFrame.clear();
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitFlagsOffset) = SubmitFlagReplay;
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitTimestampOffset) = 0x4E60;
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitIBSizeOffset) = 0x100;
+    assert(commitVCN2Dec(decChan, submitInfo) == 0x4E60);
+    assert((trace == std::vector<std::string>{"ipiGetCmdInfo:2", "ipiBuildCmd", "ipiSubmitFrame"}));
+    assert(NRed::singleton().props["NRedVCNFenceReplayDec"] == 2);
+    assert(NRed::singleton().props["NRedVCNGroupReplaySkipped"] == 1);
+
+    trace.clear();
+    lastSubmittedSize = EncFrameSize;
+    lastSubmittedFrame.clear();
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitFlagsOffset) = SubmitFlagReplay;
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitTimestampOffset) = 0x410D;
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitIBSizeOffset) = 0x80;
+    assert(commitVCN2Enc(encChan, submitInfo) == 0x410D);
+    assert((trace == std::vector<std::string>{"ipiGetCmdInfo:21", "ipiBuildCmd", "ipiSubmitFrame"}));
+    assert(NRed::singleton().props["NRedVCNFenceReplayEnc"] == 3);
+    assert(NRed::singleton().props["NRedVCNGroupReplaySkipped"] == 2);
+
+    // G7: Normal non-replay submit (flags = 0, ibSize > 0) during group window -> must NEVER be skipped
+    trace.clear();
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitFlagsOffset) = 0;
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitTimestampOffset) = 0x410E;
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitIBSizeOffset) = 0x80;
+    assert(commitVCN2Enc(encChan, submitInfo) == 0x410E);
+    assert(trace == std::vector<std::string>{"commitOrig"});
+    assert(NRed::singleton().props["NRedVCNGroupReplaySkipped"] == 2);
+
+    // G8: Expired window -> SubmitFlagReplay falls back to original
+    fakeClockNs = groupReplayUntilNs + 1;
+    trace.clear();
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitFlagsOffset) = SubmitFlagReplay;
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitTimestampOffset) = 0x410F;
+    *reinterpret_cast<UInt32*>(submitInfo + SubmitIBSizeOffset) = 0x80;
+    assert(commitVCN2Enc(encChan, submitInfo) == 0x410F);
+    assert(trace == std::vector<std::string>{"commitOrig"});
+
+    // G9: Fail-closed when replayFlagVerified is false even inside window
+    fakeClockNs = groupReplayUntilNs - 1;
+    replayFlagVerified = false;
+    trace.clear();
+    assert(commitVCN2Enc(encChan, submitInfo) == 0x410F);
+    assert(trace == std::vector<std::string>{"commitOrig"});
+
+    puts("PASS VCN reset recovery, VCN2 fence-only & group-replay fix, MMHUB readback barrier fix, and live KC ABI checks");
     return 0;
 }
 '''
@@ -633,6 +699,7 @@ def main():
             getter_b,
             inv_b,
             sdma_init_b,
+            replay_buf_b,
             reset_b,
             enable_irq_b,
             stop_queue_b,
@@ -652,6 +719,7 @@ def main():
             {arr("getterBytes", getter_b)}
             {arr("invBytes", inv_b)}
             {arr("sdmaInitBytes", sdma_init_b)}
+            {arr("replayBufBytes", replay_buf_b)}
             {arr("resetBytes", reset_b)}
             {arr("enableIrqBytes", enable_irq_b)}
             {arr("stopQueueBytes", stop_queue_b)}
@@ -662,10 +730,12 @@ def main():
             memcpy(img5.data() + 0x1000, getterBytes, sizeof(getterBytes));
             memcpy(img5.data() + 0x1200, invBytes, sizeof(invBytes));
             memcpy(img5.data() + 0x1800, sdmaInitBytes, sizeof(sdmaInitBytes));
+            memcpy(img5.data() + 0x4000, replayBufBytes, sizeof(replayBufBytes));
             const auto hwVtOff = 0x2000;
             const auto sdmaVtOff = 0x3000;
             const auto getterAddr = base5 + 0x1000;
             const auto sdmaInitAddr = base5 + 0x1800;
+            const auto replayBufAddr = base5 + 0x4000;
             memcpy(img5.data() + hwVtOff + 16 + VmmGetterSlot, &getterAddr, sizeof(getterAddr));
             memcpy(img5.data() + sdmaVtOff + 16 + SdmaInitVMInvSlot, &sdmaInitAddr, sizeof(sdmaInitAddr));
 
@@ -673,6 +743,7 @@ def main():
             kp5.symbols["__ZTV30AMDRadeonX5000_AMDGFX9Hardware"] = base5 + hwVtOff;
             kp5.symbols["__ZTV33AMDRadeonX5000_AMDGFX9SDMAChannel"] = base5 + sdmaVtOff;
             kp5.symbols["__ZN33AMDRadeonX5000_AMDGFX9SDMAChannel27initializeVMInvalidateFrameEv"] = sdmaInitAddr;
+            kp5.symbols["__ZN30AMDRadeonX5000_AMDAccelChannel13replayBuffersEP11IOAccelTask"] = replayBufAddr;
             kp5.symbols["__ZN25AMDRadeonX5000_AMDGFX9VMM14getVMFaultInfoE16eAMD_VM_HUB_TYPEPN23AMDRadeonX5000_AMDHWVMM13VM_FAULT_INFOE"] = base5 + 0x1400;
             kp5.symbols["__ZN25AMDRadeonX5000_AMDGFX9VMM12clearVMFaultE16eAMD_VM_HUB_TYPE"] = base5 + 0x1500;
             kp5.symbols["__ZN23AMDRadeonX5000_AMDHWVMM17getContextForVMIDEj16eAMD_VM_HUB_TYPE"] = base5 + 0x1600;
@@ -680,23 +751,30 @@ def main():
 
             prepareResetProbe5000(kp5, 0, base5, img5.size(), true);
             assert(NRed::singleton().props["NRedMMHubReadbackFix"] == 0 && !vmmGetterVerified);
+            assert(NRed::singleton().props["NRedVCNReplayFlagVerified"] == 0 && !replayFlagVerified);
 
-            // Corrupt invReadback and sdmaInit bytes -> must fail closed and leave both untouched
+            // Corrupt invReadback, sdmaInit and replayBuffers bytes -> must fail closed and leave all untouched
             img5[0x1200 + InvReadbackCheckOffset] ^= 1;
             img5[0x1800 + SdmaInitCheck2Offset] ^= 1;
+            img5[0x4000 + ReplayBuffersFlag20Offset] ^= 1;
             prepareResetProbe5000(kp5, 0, base5, img5.size(), false);
             assert(vmmGetterVerified && NRed::singleton().props["NRedMMHubReadbackFix"] == 0);
+            assert(!replayFlagVerified && NRed::singleton().props["NRedVCNReplayFlagVerified"] == 0);
             assert(img5[0x1200 + InvReadbackJneOffset] == 0x75 && img5[0x1200 + InvReadbackJneOffset + 1] == 0x0F);
             assert(*reinterpret_cast<mach_vm_address_t*>(base5 + sdmaVtOff + 16 + SdmaInitVMInvSlot) == sdmaInitAddr);
             img5[0x1200 + InvReadbackCheckOffset] ^= 1;
             img5[0x1800 + SdmaInitCheck2Offset] ^= 1;
+            img5[0x4000 + ReplayBuffersFlag20Offset] ^= 1;
 
-            // Exact live KC bytes -> patches MMIO jne->nop and hooks SDMA initializeVMInvalidateFrame vtable slot
+            // Exact live KC bytes -> patches MMIO jne->nop, hooks SDMA vtable, and verifies replayBuffers 0x20/0x02 flags
             prepareResetProbe5000(kp5, 0, base5, img5.size(), false);
             assert(vmmGetterVerified && NRed::singleton().props["NRedMMHubReadbackFix"] == 1);
+            assert(replayFlagVerified && NRed::singleton().props["NRedVCNReplayFlagVerified"] == 1);
             assert(img5[0x1200 + InvReadbackJneOffset] == 0x90 && img5[0x1200 + InvReadbackJneOffset + 1] == 0x90);
             assert(*reinterpret_cast<mach_vm_address_t*>(base5 + sdmaVtOff + 16 + SdmaInitVMInvSlot) == reinterpret_cast<mach_vm_address_t>(initSDMAVMInvalidateFrame));
             assert(initSDMAVMInvFrameOriginal == reinterpret_cast<InitSDMAVMInvFrameFn>(sdmaInitAddr));
+            // Reset replayFlagVerified before synthetic unit tests below
+            replayFlagVerified = false;
 
             memcpy(img6.data() + 0x1000, resetBytes, sizeof(resetBytes));
             memcpy(img6.data() + 0x1200, enableIrqBytes, sizeof(enableIrqBytes));

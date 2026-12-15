@@ -169,8 +169,18 @@ int main() {
     expect(&other, 8, {108});
     expect(&engine, 12, {112});
     assert(workLoop.entered == 0);
-    engine.users[0] = 2;
+    engine.users[0] = 0;
     expect(&engine, 8, {108});
+    // Multi-user teardown (users > 1): still drains snapshot submitted stamp once,
+    // without looping if a surviving concurrent context submits newer frames.
+    engine.users[0] = 2;
+    expect(&engine, 8, {5, 108});
+    assert(nativeGated);
+    advances = 2;
+    expect(&engine, 8, {5, 108});
+    assert(nativeGated);
+    advances = 0;
+    channels[0].stamp = 5;
     engine.users[0] = 1;
     engine.enabled = 0;
     expect(&engine, 8, {108});
@@ -193,18 +203,22 @@ int main() {
     advances = 1;
     expect(&engine, 8, {5, 6, 108});
     assert(nativeGated);
-    advances = 2;
-    expect(&engine, 8, {6, 7, 108});
+    advances = 3;
+    expect(&engine, 8, {6, 7, 8, 9, 108});
+    assert(nativeGated);
+    advances = 4;
+    expect(&engine, 8, {9, 10, 11, 12, 108});
     assert(!nativeGated);
+    advances = 0;
     compete = true;
-    expect(&engine, 8, {8, 108});
+    expect(&engine, 8, {13, 108});
     compete = false;
     workLoop.busy = false;
     assert(!workLoop.held && workLoop.entered == workLoop.left);
     callerGated = workLoop.held = true;
-    expect(&engine, 8, {8, 108});
+    expect(&engine, 8, {13, 108});
     assert(workLoop.held && workLoop.entered == workLoop.left);
-    puts("PASS VCN drain order, engine scope, final user, encode pair, busy gate, stale timestamp, ABI and timeout fallback");
+    puts("PASS VCN drain order, engine scope, multi-user drain, bounded retries, encode pair, busy gate, stale timestamp, ABI and timeout fallback");
     NATIVE
 }
 '''

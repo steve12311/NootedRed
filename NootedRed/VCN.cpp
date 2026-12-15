@@ -57,8 +57,9 @@ namespace
     bool                  queueDrainRouted{false};
     void*                 queueDrainEngine{nullptr};
     VCNQueueDrain::Layout queueDrainLayout{};
-    mach_vm_address_t     stopQueueOriginal{0}, replay5000{0}, wait5000{0}, accelLookup{0};
+    mach_vm_address_t     stopQueueOriginal{0}, replay5000{0}, wait5000{0}, wait6000Original{0}, accelLookup{0};
     size_t                replay5000Size{0};
+    UInt32                waitBridgeCalls{0};
     UInt32                hardwareWorkLoopOwner{0};
     IOWorkLoop*           (*hardwareWorkLoop)(const IOService*){nullptr};
     constexpr char        StopQueueSymbol[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel";
@@ -297,7 +298,7 @@ namespace
     {
         const auto& layout = queueDrainLayout;
         const auto first = channel == VCNQueueDrain::DecodeChannel ? 0U : 1U;
-        if (queueField<UInt8>(engine, 0x10) != 1 || queueField<UInt32>(engine, layout.users[first]) != 1) {
+        if (queueField<UInt8>(engine, 0x10) != 1 || queueField<UInt32>(engine, layout.users[first]) == 0) {
             return QueueDrainResult::Skipped;
         }
         const auto end = first == 0 ? 1U : 3U;
@@ -325,7 +326,7 @@ namespace
                      || queueField<IOService*>(engine, layout.accelerator) != accelerator
                      || !queueField<void*>(accelerator, hardwareWorkLoopOwner)
                      || hardwareWorkLoop(accelerator) != gate.loop) { drain = QueueDrainResult::Skipped; }
-            else {
+            else if (queueField<UInt32>(engine, layout.users[first]) == 1) {
                 for (auto i = first; i < end; ++i) {
                     if (getQueueChannel(engine, accelerator, i) != channels[i]) {
                         drain = QueueDrainResult::Skipped;
@@ -363,7 +364,9 @@ namespace
             accelerator->retain();
         }
         auto drain = gate.enter() ? waitForQueue(engine, accelerator, channel, gate) : QueueDrainResult::Skipped;
-        if (drain == QueueDrainResult::TimestampChanged) { drain = waitForQueue(engine, accelerator, channel, gate); }
+        for (unsigned retries = 0; drain == QueueDrainResult::TimestampChanged && retries < 3; ++retries) {
+            drain = waitForQueue(engine, accelerator, channel, gate);
+        }
         if (drain != QueueDrainResult::Completed) { gate.leave(); }
         const auto result = original(engine, channel);
         gate.leave();
@@ -432,6 +435,36 @@ namespace
                                                    2 * sizeof(void*) + LookupSlot);
         if (!accelLookup) { return false; }
         KernelPatcher::RouteRequest route{StopQueueSymbol, stopQueue, stopQueueOriginal};
+        const auto installed = patcher.routeMultiple(id, &route, 1, slide, size);
+        patcher.clearError();
+        return installed;
+    }
+
+    // X6000 的 setSuspendResumeState 与 submitCPMsg 会直接调用 X6000::AMDAccelChannel::waitForTimestamp，
+    // 但该函数中存在 6 处相对 X5000 AMDGFX9Hardware 错位的虚表调用（如 +0x3B0 误调 getASICHangState 导致空指针崩溃）。
+    // 将桥接后的 X5000 通道转发回原生 X5000::waitForTimestamp，其余 X6000 设备保持原路径。
+    bool waitForTimestampBridge(void* self, UInt32 stamp)
+    {
+        if (VCN::allocated() && wait5000 && self && safeCastOriginal && pairs[2].oldClass) {
+            const auto cast = reinterpret_cast<OSMetaClassBase* (*)(const OSMetaClassBase*, const OSMetaClass*)>(
+                safeCastOriginal);
+            if (cast(static_cast<const OSMetaClassBase*>(self), pairs[2].oldClass)) {
+                const auto calls = __atomic_add_fetch(&waitBridgeCalls, 1U, __ATOMIC_RELAXED);
+                NRed::singleton().setProp32("NRedVCNWaitBridgeCalls", calls);
+                return reinterpret_cast<bool (*)(void*, UInt32)>(wait5000)(self, stamp);
+            }
+        }
+        return reinterpret_cast<bool (*)(void*, UInt32)>(wait6000Original)(self, stamp);
+    }
+
+    bool installWaitForTimestampBridge(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
+    {
+        if (!wait5000) { return false; }
+        KernelPatcher::RouteRequest route{
+            "__ZN30AMDRadeonX6000_AMDAccelChannel16waitForTimestampEj",
+            waitForTimestampBridge,
+            wait6000Original,
+        };
         const auto installed = patcher.routeMultiple(id, &route, 1, slide, size);
         patcher.clearError();
         return installed;
@@ -737,6 +770,11 @@ namespace
     constexpr size_t SubmitTimestampOffset        = 0x18;
     constexpr size_t SubmitIBSizeOffset           = 0x4C;
     constexpr UInt32 SubmitFlagSkipIB             = 0x2;
+    constexpr UInt32 SubmitFlagReplay             = 0x20;
+    constexpr UInt64 GroupReplayWindowNs          = 5000000000ULL;
+    constexpr size_t ReplayBuffersFlag20Offset    = 0x17C;
+    constexpr size_t ReplayBuffersFlag02Offset    = 0x275;
+    constexpr size_t ReplayBuffersVerifyWindow    = 0x280;
     constexpr size_t ChannelInstOffset            = 0x138;
     constexpr size_t ChannelIpiOffset             = 0x140;
     constexpr size_t ChannelQueueTypeOffset       = 0x150;
@@ -783,10 +821,13 @@ namespace
     UInt32                     resetDecUsersOffset{0}, resetEncUsersOffset{0};
     bool                       resetUsersVerified{false};
     bool                       resetGroupReady{false};
+    bool                       replayFlagVerified{false};
+    UInt64                     groupReplayUntilNs{0};
     UInt32                     vcnResetCount{0}, vcnResetRestarted{0}, vcnResetFailed{0}, vcnResetIrqFailed{0};
     UInt32                     vcnResetGroupCount{0};
     UInt32                     vcnFaultCount{0}, vcnFaultCleared{0};
-    UInt32                     vcnFenceReplayCount{0}, vcnFenceReplayFail{0};
+    UInt32                     vcnFenceReplayCount{0}, vcnFenceReplayDec{0}, vcnFenceReplayEnc{0};
+    UInt32                     vcnGroupReplaySkipped{0}, vcnFenceReplayFail{0};
 
     void recordHardwareInitStamp()
     {
@@ -943,12 +984,17 @@ namespace
                 if (groupStopped > 1U) {
                     const auto grpCount = __atomic_add_fetch(&vcnResetGroupCount, 1U, __ATOMIC_RELAXED);
                     NRed::singleton().setProp32("NRedVCNResetGroupCount", grpCount);
+                    __atomic_store_n(&groupReplayUntilNs, nowNs() + GroupReplayWindowNs, __ATOMIC_RELEASE);
+                }
+                else {
+                    __atomic_store_n(&groupReplayUntilNs, 0, __ATOMIC_RELEASE);
                 }
                 SYSLOG("VCN", "reset#%u ring=%u q=%u restarted %u/%u ok (dec=%u enc=%u mask=0x%X fault=%u irq=%u)",
                        resets, ringType, queueType, restartedCount, groupStopped, decUsers, encUsers, combinedMask,
                        hasFault ? 1U : 0U, irqOk ? 1U : 0U);
             }
             else {
+                __atomic_store_n(&groupReplayUntilNs, 0, __ATOMIC_RELEASE);
                 const auto failCount = __atomic_add_fetch(&vcnResetFailed, 1U, __ATOMIC_RELAXED);
                 NRed::singleton().setProp32("NRedVCNResetFailed", failCount);
                 combinedMask = 0;
@@ -973,7 +1019,11 @@ namespace
         if (!self || !info) { return original(self, info); }
         const auto flags  = queueField<UInt32>(info, SubmitFlagsOffset);
         const auto ibSize = queueField<UInt32>(info, SubmitIBSizeOffset);
-        if ((flags & SubmitFlagSkipIB) == 0 && ibSize != 0) { return original(self, info); }
+        const bool skipIB = (flags & SubmitFlagSkipIB) != 0 || ibSize == 0;
+        const auto until  = __atomic_load_n(&groupReplayUntilNs, __ATOMIC_ACQUIRE);
+        const bool groupReplay = !skipIB && (flags & SubmitFlagReplay) != 0
+            && __atomic_load_n(&replayFlagVerified, __ATOMIC_ACQUIRE) && until != 0 && nowNs() <= until;
+        if (!skipIB && !groupReplay) { return original(self, info); }
 
         const auto  ts   = queueField<UInt32>(info, SubmitTimestampOffset);
         const auto* tmpl = queueField<const UInt8*>(self, ChannelTemplateOffset);
@@ -1013,9 +1063,21 @@ namespace
 
         const auto count = __atomic_add_fetch(&vcnFenceReplayCount, 1U, __ATOMIC_RELAXED);
         NRed::singleton().setProp32("NRedVCNFenceReplayCount", count);
+        if (qType == 0) {
+            const auto decCount = __atomic_add_fetch(&vcnFenceReplayDec, 1U, __ATOMIC_RELAXED);
+            NRed::singleton().setProp32("NRedVCNFenceReplayDec", decCount);
+        }
+        else {
+            const auto encCount = __atomic_add_fetch(&vcnFenceReplayEnc, 1U, __ATOMIC_RELAXED);
+            NRed::singleton().setProp32("NRedVCNFenceReplayEnc", encCount);
+        }
+        if (groupReplay) {
+            const auto grpSkip = __atomic_add_fetch(&vcnGroupReplaySkipped, 1U, __ATOMIC_RELAXED);
+            NRed::singleton().setProp32("NRedVCNGroupReplaySkipped", grpSkip);
+        }
         if (count <= 16U) {
-            SYSLOG("VCN", "fence-only replay#%u %s q=%u flags=0x%X ib=%u ts=0x%X", count, tag, qType, flags, ibSize,
-                   ts);
+            SYSLOG("VCN", "fence-only replay#%u %s q=%u flags=0x%X ib=%u ts=0x%X grp=%u", count, tag, qType, flags,
+                   ibSize, ts, groupReplay ? 1U : 0U);
         }
         return ts;
     }
@@ -1036,6 +1098,7 @@ namespace
     {
         if (disabled) {
             NRed::singleton().setProp32("NRedMMHubReadbackFix", 0);
+            NRed::singleton().setProp32("NRedVCNReplayFlagVerified", 0);
             return;
         }
         constexpr UInt8  VmmGetterCode[] = {0x55, 0x48, 0x89, 0xE5, 0x48, 0x8B, 0x87, 0x88, 0x03, 0x00, 0x00, 0x5D, 0xC3};
@@ -1114,6 +1177,24 @@ namespace
                 MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
             }
         }
+
+        // 3) 校验 AMDAccelChannel::replayBuffers 的 SubmitFlagReplay (0x20) 与 SubmitFlagSkipIB (0x02) 标志位，
+        // 供多队列联合复位期间在 commitVCN2FenceOnly 中安全拦截不同 PID 伴随通道的重放 IB，打破乒乓复位死循环。
+        constexpr char  ReplaySym[]      = "__ZN30AMDRadeonX5000_AMDAccelChannel13replayBuffersEP11IOAccelTask";
+        constexpr UInt8 ReplayFlag20[]   = {0xFF, 0x90, 0x80, 0x01, 0x00, 0x00, 0x80, 0x8D, 0xB8, 0xFE, 0xFF, 0xFF, 0x20};
+        constexpr UInt8 ReplayFlag02[]   = {0x80, 0x8D, 0xB8, 0xFE, 0xFF, 0xFF, 0x02};
+        mach_vm_address_t replayBufAddr{0};
+        bool replayVerified{false};
+        if (size >= ReplayBuffersVerifyWindow && slide <= ~mach_vm_address_t{0} - size
+            && resolve(patcher, id, ReplaySym, replayBufAddr, slide, size)
+            && replayBufAddr >= slide && replayBufAddr - slide <= size - ReplayBuffersVerifyWindow
+            && !memcmp(reinterpret_cast<const void*>(replayBufAddr + ReplayBuffersFlag20Offset), ReplayFlag20, sizeof(ReplayFlag20))
+            && !memcmp(reinterpret_cast<const void*>(replayBufAddr + ReplayBuffersFlag02Offset), ReplayFlag02, sizeof(ReplayFlag02)))
+        {
+            replayVerified = true;
+        }
+        __atomic_store_n(&replayFlagVerified, replayVerified, __ATOMIC_RELEASE);
+        NRed::singleton().setProp32("NRedVCNReplayFlagVerified", replayVerified ? 1U : 0U);
 
         NRed::singleton().setProp32("NRedMMHubReadbackFix", __atomic_load_n(&mmhubReadbackFix, __ATOMIC_ACQUIRE));
     }
@@ -1331,6 +1412,9 @@ namespace
         MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
 
         NRed::singleton().setProp32("NRedVCNFenceReplayCount", 0);
+        NRed::singleton().setProp32("NRedVCNFenceReplayDec", 0);
+        NRed::singleton().setProp32("NRedVCNFenceReplayEnc", 0);
+        NRed::singleton().setProp32("NRedVCNGroupReplaySkipped", 0);
         NRed::singleton().setProp32("NRedVCNFenceReplayFail", 0);
         return 1;
     }
@@ -1477,6 +1561,9 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
         has6000 = hooks = ok;
         NRed::singleton().setProp32("NRedVCNIdleGfxOffFix", ok);
         queueDrainRouted = ok && installQueueDrain(patcher, id, slide, size);
+        const auto waitBridged = ok && installWaitForTimestampBridge(patcher, id, slide, size);
+        NRed::singleton().setProp32("NRedVCNWaitBridge", waitBridged ? 1U : 0U);
+        if (waitBridged) { NRed::singleton().setProp32("NRedVCNWaitBridgeCalls", 0); }
     }
     NRed::singleton().setProp32(old ? "NRedVCNX5000Prepared" : "NRedVCNX6000Prepared", ok);
     SYSLOG("VCN", "%s prepared=%u ready=%u", old ? "X5000" : "X6000", ok, ready());
