@@ -3450,8 +3450,9 @@ inline constexpr UserCacheSectionData::Target SectionTargets[] = {
     {"/System/Library/Extensions/AMDRadeonVADriver2.bundle/Contents/MacOS/AMDRadeonVADriver2", 0x38CA87A0ULL, "__DATA_CONST", "__const", 0xD38ULL, 664, 1},
     {"/System/Library/Extensions/AMDRadeonVADriver2.bundle/Contents/MacOS/AMDRadeonVADriver2", 0x38CAAA70ULL, "__DATA_CONST", "__const", 0x3008ULL, 664, 1},
     {"/System/Library/Extensions/AMDRadeonVADriver2.bundle/Contents/MacOS/AMDRadeonVADriver2", 0x38CAACC0ULL, "__DATA_CONST", "__const", 0x3258ULL, 664, 1},
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2F9758ULL, "__DATA_CONST", "__const", 0x1A7208ULL, 1544, 0},
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2F9760ULL, "__DATA_CONST", "__const", 0x1A7210ULL, 1544, 0},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x1FD8E0ULL, "__TEXT", "__const", 0x0ULL, 32, 4, "_kCFAllocatorDefault"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2F9758ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 0, "_kCFBooleanTrue"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2F9760ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 0, "_kCFBooleanFalse"},
     {"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox", 0x2EE54298ULL, "__DATA_CONST", "__const", 0x1478ULL, 1144, 1},
     {"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox", 0x2EE542D0ULL, "__DATA_CONST", "__const", 0x14B0ULL, 1144, 1},
     {"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox", 0x2EE542E0ULL, "__DATA_CONST", "__const", 0x14C0ULL, 1144, 1},
@@ -3486,6 +3487,14 @@ inline constexpr ABISlot ABISlots[] = {
     {16, 17, 112, 8, 500},
     {11, 17, 72, 13, 0},
     {17, 17, 72, 13, 0},
+};
+struct Profile {
+    static constexpr auto& Sites = Patches;
+    static constexpr auto& Images = ResolverImages;
+    static constexpr auto& Functions = ResolverFunctions;
+    static constexpr auto& Locations = ResolverLocations;
+    static constexpr auto& Targets = SectionTargets;
+    static constexpr auto& Slots = ABISlots;
 };
 inline constexpr UInt32 DecoderAdmissionPatch = 0;
 inline constexpr UInt32 MaxPatchSize = 512;

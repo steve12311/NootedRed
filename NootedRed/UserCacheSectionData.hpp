@@ -3,7 +3,7 @@
 namespace UserCacheSectionData {
 struct Target {
  const char* path; unsigned long long rva; const char* segment; const char* section;
- unsigned long long offset; unsigned command; unsigned index;
+ unsigned long long offset; unsigned command; unsigned index; const char* symbol = nullptr;
 };
 inline constexpr Target Targets[] = {
     {"/System/Library/Extensions/AMDRadeonVADriver2.bundle/Contents/MacOS/AMDRadeonVADriver2", 0x32EAB9C0ULL, "__DATA", "__common", 0x0ULL, 976, 1},

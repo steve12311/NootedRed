@@ -9,6 +9,11 @@ UUID 仅用于诊断和已核验计划的身份核对；其他 UUID 仍须通过
 - 沿用四种 VCN 2.2 APU 的设备准入和原有视频补丁；不开放 VCN1 或 Darwin 27。
 - 匹配 23 或 24 个完整函数及全部外部引用、数据节，核对后端使用的构造函数和虚函数槽位。
   函数或数据搬移时重建 rel32；对象布局、槽位或实现不同则拒绝，不按系统主版本直接放行。
+- VP9 和 VideoToolbox 的 RDD 候选共用 VCN 视频解析器。Darwin 24、25 的配置按导出名定位
+  `kCFAllocatorDefault` 等 CoreFoundation 常量，核对所属节和每个 GOT 槽的实际指向。
+  参考偏移只用来关联配置。符号缺失、重名或绑定不符时，拒绝对应的补丁组。
+- VP9 使用 VPF 的 `VerifiedPatchPlan` 检查站点范围和重叠，并向协调器提供安装证明。
+  基础视频补丁就绪后，VP9 仍在独立事务中安装。
 - VP9 安装工作区显式清零，使用现有 COW、读回核验、回滚和 RX 恢复事务。
   写入前权限失败且已恢复时允许重试；写入失败后停止本次启动的 VP9 写入。
 - 29 至 31 个站点（含 VideoToolbox 筛选入口）加入同一安装事务和协调器完成证明；
@@ -22,10 +27,13 @@ UUID 仅用于诊断和已核验计划的身份核对；其他 UUID 仍须通过
 `tools/build_vp9_decode_patch.py --check` 使用当前参考缓存重现生成数据；
 同时刷新三版数据时，按 Darwin 25、24、23 的顺序生成。其他参考缓存可通过 `--cache` 和 `--uuid` 指定。
 `tools/test_vp9_resolver_live.py` 只读当前缓存，验证原生解析、已补丁函数匹配及原视频解析器共存。
+对参考 UUID 逐项比对原始地址和字节。对其他 UUID，按实际函数定位站点，核对原始字节和重定位目标。
 
 ```sh
 python3 tools/test_vp9_parser.py
 python3 tools/test_vp9_dynamic.py
+python3 tools/test_vp9_resolver_live.py
+python3 tools/test_cache_section_live.py --rdd-only
 python3 tools/test_video_cache_dynamic.py --vp9 --sanitize
 python3 tools/test_vp9_backend.py
 python3 tools/test_vp9_message.py

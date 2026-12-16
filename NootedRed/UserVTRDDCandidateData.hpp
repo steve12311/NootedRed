@@ -1073,10 +1073,11 @@ inline constexpr UserCacheResolver::Location ResolverLocations[] = {
     {3, 478},
 };
 inline constexpr UserCacheSectionData::Target SectionTargets[] = {
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E1529A0ULL, "__DATA_CONST", "__const", 0x450ULL, 1544, 0},
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2BD480ULL, "__DATA_CONST", "__const", 0x16AF30ULL, 1544, 0},
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2BD4E0ULL, "__DATA_CONST", "__const", 0x16AF90ULL, 1544, 0},
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2F9758ULL, "__DATA_CONST", "__const", 0x1A7208ULL, 1544, 0},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x1FD8E0ULL, "__TEXT", "__const", 0x0ULL, 32, 4, "_kCFAllocatorDefault"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E1529A0ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 0, "_kCFTypeArrayCallBacks"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2BD480ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 0, "_kCFTypeDictionaryKeyCallBacks"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2BD4E0ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 0, "_kCFTypeDictionaryValueCallBacks"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3E2F9758ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 0, "_kCFBooleanTrue"},
     {"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox", 0x2EE54298ULL, "__DATA_CONST", "__const", 0x1478ULL, 1144, 1},
     {"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox", 0x2EE543C0ULL, "__DATA_CONST", "__const", 0x15A0ULL, 1144, 1},
     {"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox", 0x2EE54620ULL, "__DATA_CONST", "__const", 0x1800ULL, 1144, 1},
@@ -1978,10 +1979,11 @@ inline constexpr UserCacheResolver::Location ResolverLocations[] = {
     {3, 428},
 };
 inline constexpr UserCacheSectionData::Target SectionTargets[] = {
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3D1CB1A0ULL, "__DATA_CONST", "__const", 0x8E0ULL, 1544, 1},
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3D335CA0ULL, "__DATA_CONST", "__const", 0x16B3E0ULL, 1544, 1},
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3D335D00ULL, "__DATA_CONST", "__const", 0x16B440ULL, 1544, 1},
-    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3D372088ULL, "__DATA_CONST", "__const", 0x1A77C8ULL, 1544, 1},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x2027A0ULL, "__TEXT", "__const", 0x0ULL, 32, 4, "_kCFAllocatorDefault"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3D1CB1A0ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 1, "_kCFTypeArrayCallBacks"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3D335CA0ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 1, "_kCFTypeDictionaryKeyCallBacks"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3D335D00ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 1, "_kCFTypeDictionaryValueCallBacks"},
+    {"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 0x3D372088ULL, "__DATA_CONST", "__const", 0x0ULL, 1544, 1, "_kCFBooleanTrue"},
     {"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox", 0x2C6866D0ULL, "__DATA_CONST", "__const", 0x1690ULL, 1144, 1},
     {"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox", 0x2C686800ULL, "__DATA_CONST", "__const", 0x17C0ULL, 1144, 1},
     {"/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox", 0x2C686A60ULL, "__DATA_CONST", "__const", 0x1A20ULL, 1144, 1},

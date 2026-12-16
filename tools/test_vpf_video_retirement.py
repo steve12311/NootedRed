@@ -48,7 +48,8 @@ class VideoRetirementTests(unittest.TestCase):
         text = SOURCE.read_text()
         self.assertIn('"_shared_region_check_np"', text)
         self.assertIn('"_vm_map_destroy"', text)
-        hook = text[text.index('int wrappedSharedRegionCheck') : text.index('}    // namespace')]
+        start = text.index('int wrappedSharedRegionCheck')
+        hook = text[start : text.index('}    // namespace', start)]
         original = hook.index('originalCheck)(process, args, returnValue)')
         lease = hook.index('UserPatchMapGate::Lease')
         patch = hook.index('patchSharedRegion(process, args, result)')

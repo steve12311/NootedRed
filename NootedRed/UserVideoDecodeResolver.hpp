@@ -25,12 +25,12 @@ namespace UserVideoDecodeResolver
     static_assert(ImageCount
                   == sizeof(UserSonomaVideoData::ResolverImages) / sizeof(UserSonomaVideoData::ResolverImages[0]));
     static_assert(PatchCount == sizeof(UserSonomaVideoData::Patches) / sizeof(UserSonomaVideoData::Patches[0]));
-    template<size_t Images, size_t Functions, size_t Locations>
+    template<size_t Images, size_t Functions, size_t Locations, size_t Stride = MaxPatchSize>
     struct ResolvedPlan
     {
         UserVideoDecodeData::Patch       patches[Locations]{};
-        UInt8                            original[Locations][MaxPatchSize]{};
-        UInt8                            patched[Locations][MaxPatchSize]{};
+        UInt8                            original[Locations][Stride]{};
+        UInt8                            patched[Locations][Stride]{};
         UInt32                           reads{0}, count{0};
         UserCacheResolver::ImageBounds   images[Images]{};
         UserCacheResolver::KnownLocation locations[Functions]{};
@@ -53,6 +53,8 @@ namespace UserVideoDecodeResolver
         static_assert(Images <= sizeof(plan.images) / sizeof(plan.images[0]));
         static_assert(Functions <= sizeof(plan.locations) / sizeof(plan.locations[0]));
         static_assert(Locations <= sizeof(plan.patches) / sizeof(plan.patches[0]));
+        constexpr UInt32 stride = sizeof(plan.original[0]);
+        static_assert(stride == sizeof(plan.patched[0]));
         plan.count = 0;
         if (!patches) { return false; }
         if (!UserCacheResolver::resolveImages(input, base, imageRefs, plan.images)) { return false; }
@@ -64,7 +66,7 @@ namespace UserVideoDecodeResolver
             && fast->lookup(group, functionImages, Functions, plan.locations))
         {
             if (UserCacheResolver::resolveFunctions(input, base, imageRefs, functions, patches, locations, plan.patches,
-                                                    &plan.original[0][0], &plan.patched[0][0], MaxPatchSize,
+                                                    &plan.original[0][0], &plan.patched[0][0], stride,
                                                     plan.images, sectionRelative, sectionTargets, sectionTargetCount,
                                                     plan.locations, nullptr))
             {
@@ -79,7 +81,7 @@ namespace UserVideoDecodeResolver
             fast->rejectHot();
         }
         if (!UserCacheResolver::resolveFunctions(input, base, imageRefs, functions, patches, locations, plan.patches,
-                                                 &plan.original[0][0], &plan.patched[0][0], MaxPatchSize, plan.images,
+                                                 &plan.original[0][0], &plan.patched[0][0], stride, plan.images,
                                                  sectionRelative, sectionTargets, sectionTargetCount, nullptr,
                                                  plan.locations))
         {

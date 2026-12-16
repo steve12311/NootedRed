@@ -111,7 +111,7 @@ def main():
         header = ('// 由 tools/build_cache_section_targets.py 生成，不手工编辑。\n#pragma once\n'
                   'namespace UserCacheSectionData {\nstruct Target {\n'
                   ' const char* path; unsigned long long rva; const char* segment; const char* section;\n'
-                  ' unsigned long long offset; unsigned command; unsigned index;\n};\n'
+                  ' unsigned long long offset; unsigned command; unsigned index; const char* symbol = nullptr;\n};\n'
                   'inline constexpr Target Targets[] = {\n')
         for (path, rva), (segment, section, offset, hint, index) in sorted(targets.items()):
             header += f'    {{"{path}", 0x{rva:X}ULL, "{segment}", "{section}", 0x{offset:X}ULL, {hint}, {index}}},\n'

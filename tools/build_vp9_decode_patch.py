@@ -187,6 +187,18 @@ def reference_payloads(namespaces):
     return reusable
 
 
+def profile_header():
+    return """struct Profile {
+    static constexpr auto& Sites = Patches;
+    static constexpr auto& Images = ResolverImages;
+    static constexpr auto& Functions = ResolverFunctions;
+    static constexpr auto& Locations = ResolverLocations;
+    static constexpr auto& Targets = SectionTargets;
+    static constexpr auto& Slots = ABISlots;
+};
+"""
+
+
 def payload_sources(major):
     return [f"UserVP9Decode{PROFILES[reference][0]}Data" for reference in (25, 24) if reference > major]
 
@@ -507,6 +519,7 @@ def main():
         header += ("struct ABISlot { UInt32 constructor, field, slot, function, offset; };\n"
                    "inline constexpr ABISlot ABISlots[] = {\n")
         header += ''.join('    {' + ', '.join(map(str, row)) + '},\n' for row in abi_slots) + '};\n'
+        header += profile_header()
         admission_patch = next(i for i, row in enumerate(records) if row[0] == selection_index)
         header += f'inline constexpr UInt32 DecoderAdmissionPatch = {admission_patch};\n'
         pages = len({(function_address(f) + o) // 4096 for f, o, *_ in records})
