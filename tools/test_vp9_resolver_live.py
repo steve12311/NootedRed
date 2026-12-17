@@ -46,21 +46,27 @@ static int reader(uint64_t address,void* bytes,size_t length){
  }
  return 1;
 }
-template<class Patch,size_t Sites,size_t Functions>
-static void check(const Patch (&reference)[Sites],const UserCacheResolver::Function (&functions)[Functions],
-                  const UserCacheResolver::Location (&locations)[Sites]){
+template<class Patch,size_t Sites,size_t Functions,size_t Images,size_t Sections>
+static void check(const uint8_t (&uuid)[16],const Patch (&reference)[Sites],const UserCacheResolver::Function (&functions)[Functions],
+                  const UserCacheResolver::Location (&locations)[Sites],
+                  const UserCacheResolver::ImageReference (&images)[Images],
+                  const UserCacheSectionData::Target (&sections)[Sections]){
  uint8_t scan[UserSharedCache::Input::ScanSize];
  static UserVP9DecodeResolver::Plan plan,combined;
  static UserVideoDecodeResolver::RDDPlan rdd,repeated;
  UserSharedCache::Input native{reader,{}};native.scanBuffer=scan;
  assert(UserVP9DecodeResolver::resolve(native,base,plan,MAJOR)&&plan.count==Sites);
+ uint8_t actualUUID[16];assert(reader(base+88,actualUUID,sizeof(actualUUID))==0);
+ const bool exact=!memcmp(actualUUID,uuid,sizeof(actualUUID));
  for(unsigned i=0;i<Sites;++i){
   const auto& p=plan.patches[i];const auto& g=reference[i];
-  assert(p.offset==g.offset&&p.size==g.size);
-  assert(!memcmp(p.original,g.original,p.size));
   const auto& loc=locations[i];
   const auto& fn=functions[loc.function];
+  assert(p.size==g.size&&base+p.offset==plan.locations[loc.function].address+loc.offset);
+  if(exact)assert(p.offset==g.offset&&!memcmp(p.original,g.original,p.size));
   for(unsigned byte=0;byte<p.size;++byte){
+   if(!UserCacheResolver::skipped(loc.offset+byte,fn.originalRefs,fn.originalCount))
+    assert(p.original[byte]==g.original[byte]);
    if(!UserCacheResolver::skipped(loc.offset+byte,fn.patchedRefs,fn.patchedCount))
     assert(p.patched[byte]==g.patched[byte]);
   }
@@ -82,8 +88,21 @@ static void check(const Patch (&reference)[Sites],const UserCacheResolver::Funct
  UserSharedCache::Input both{reader,{}};both.scanBuffer=scan;
  assert(UserVideoDecodeResolver::resolveRDD(both,base,repeated,MAJOR)&&repeated.count==rdd.count);
  for(unsigned i=0;i<rdd.count;++i)assert(repeated.locations[i].patched);
+ // VP9 重用已核验的计划。被后端覆盖的原始 GOT 引用无法从安装后的代码恢复。
+ uint64_t addresses[Functions];
+ for(unsigned f=0;f<Functions;++f)addresses[f]=plan.locations[f].address;
  for(unsigned f=0;f<Functions;++f){
   assert(UserCacheResolver::matches(both,plan.locations[f].address,functions[f],f,true,reference,locations,Sites));
+  const auto& fn=functions[f];
+  for(unsigned r=0;r<fn.patchedCount;++r){
+   const auto& ref=fn.patchedRefs[r];
+   uint8_t field[4];uint64_t actual,expected;
+   assert(both.read(addresses[f]+ref.offset,field,4));
+   assert(UserSharedCache::relativeTarget(addresses[f]+ref.offset,0,field,actual));
+   assert(UserCacheResolver::target(both,ref,plan.images,Images,images,functions,addresses,Functions,
+                                    expected,true,sections,Sections));
+   assert(ref.indirect?UserCacheResolver::binding(both,actual,ref.indirect,expected):actual==expected);
+  }
  }
  for(auto id:{0x15E7U,0x1636U,0x1638U,0x164CU}){
   UserSharedCache::Input in{reader,{}};in.scanBuffer=scan;
@@ -98,7 +117,7 @@ static void check(const Patch (&reference)[Sites],const UserCacheResolver::Funct
 }
 int main(){
  namespace Data=VP9_DATA;
- check(Data::Patches,Data::ResolverFunctions,Data::ResolverLocations);
+ check(Data::CacheUUID,Data::Patches,Data::ResolverFunctions,Data::ResolverLocations,Data::ResolverImages,Data::SectionTargets);
 }
 
 '''

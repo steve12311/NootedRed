@@ -47,9 +47,14 @@ jobs:
           python3 tools/test_vp9_probe.py --offline
           python3 tools/test_vp9_compare.py
           python3 tools/test_vcn_native_load.py
-          python3 tools/test_vcn_min_on.py
+          python3 tools/test_vcn_engine_lifetime.py
+          python3 tools/test_vcn_recovery.py
+          python3 tools/test_vcn_kernel_install.py --sanitize
+          python3 tools/test_vcn_engine_bridge.py
           python3 tools/test_phase_timing.py
           python3 tools/test_vcn_power_trace.py
+      - name: Test HDMI and DP audio
+        run: python3 tools/test_audio_fix.py
       - name: Test EC backlight service
         run: |
           python3 tools/test_ec_backlight_service.py

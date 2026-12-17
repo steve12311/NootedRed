@@ -1,9 +1,6 @@
-// VP9: risolve i siti del backend VP9 nella cache condivisa corrente.
-// Tutte le funzioni toccate sono verificate per intero (byte e riferimenti rel32); i bersagli dati
-// fuori da __TEXT passano dalla tabella SectionTargets generata insieme alle patch.
+// 复用 VCN 视频解析流程，额外核对 VP9 后端调用的虚函数槽位。
 #pragma once
-#include <UserCacheResolver.hpp>
-#include <UserSharedCache.hpp>
+#include <UserVideoDecodeResolver.hpp>
 #include <UserVP9DecodeData.hpp>
 #include <UserVP9DecodeSequoiaData.hpp>
 #include <UserVP9DecodeSonomaData.hpp>
@@ -13,7 +10,6 @@ namespace UserVP9DecodeResolver
     using namespace UserVP9DecodeData;
     static constexpr UInt32 ImageCount   = sizeof(ResolverImages) / sizeof(ResolverImages[0]);
     static constexpr UInt32 PatchCount   = sizeof(Patches) / sizeof(Patches[0]);
-    static constexpr UInt32 SectionCount = sizeof(SectionTargets) / sizeof(SectionTargets[0]);
     static constexpr UInt32 FunctionCount = sizeof(ResolverFunctions) / sizeof(ResolverFunctions[0]);
     static_assert(PatchCount > 0 && PatchCount <= 32);
     static_assert(MaxPatchSize <= 512);
@@ -34,33 +30,21 @@ namespace UserVP9DecodeResolver
     static_assert(UserVP9DecodeSequoiaData::MaxPatchSize <= MaxPatchSize);
     static_assert(UserVP9DecodeSonomaData::MaxPatchSize <= MaxPatchSize);
 
-    struct Plan
+    struct Plan : UserVideoDecodeResolver::ResolvedPlan<MaxImages, MaxFunctions, MaxSites, MaxPatchSize>
     {
-        UInt32                         count{0};
-        UserVideoDecodeData::Patch     patches[MaxSites]{};
-        UInt8                          original[MaxSites][MaxPatchSize]{};
-        UInt8                          patched[MaxSites][MaxPatchSize]{};
-        UserCacheResolver::ImageBounds images[MaxImages]{};
-        UserCacheResolver::KnownLocation locations[MaxFunctions]{};
+        UserSharedCache::Range cache{};
     };
 
-    template<size_t Images, size_t Functions, size_t Sites, size_t Sections, typename Slot, size_t Slots>
-    inline bool resolveSet(UserSharedCache::Input& input, UInt64 base, Plan& plan,
-                           const UserCacheResolver::ImageReference (&images)[Images],
-                           const UserCacheResolver::Function (&functions)[Functions],
-                           const UserVideoDecodeData::Patch (&patches)[Sites],
-                           const UserCacheResolver::Location (&locations)[Sites],
-                           const UserCacheSectionData::Target (&sections)[Sections], const Slot (&slots)[Slots])
+    template<typename Data>
+    inline bool resolveSet(UserSharedCache::Input& input, UInt64 base, Plan& plan)
     {
-        static_assert(Images <= MaxImages && Functions <= MaxFunctions && Sites <= MaxSites);
-        if (!UserCacheResolver::resolveImages(input, base, images, plan.images)
-            || !UserCacheResolver::resolveFunctions(input, base, images, functions, patches, locations, plan.patches,
-                                                   &plan.original[0][0], &plan.patched[0][0], MaxPatchSize, plan.images,
-                                                   true, sections, Sections, nullptr, plan.locations))
+        if (!UserVideoDecodeResolver::resolveSet(input, base, Data::Sites, plan, Data::Images, Data::Functions,
+                                                 Data::Locations, true, nullptr, Data::Targets,
+                                                 sizeof(Data::Targets) / sizeof(Data::Targets[0])))
         {
             return false;
         }
-        for (const auto& slot : slots) {
+        for (const auto& slot : Data::Slots) {
             UInt8      field[4];
             UInt64     table, target;
             const auto address = plan.locations[slot.constructor].address + slot.field;
@@ -69,32 +53,19 @@ namespace UserVP9DecodeResolver
                 || !input.read(table + slot.slot, &target, sizeof(target))
                 || target != plan.locations[slot.function].address + slot.offset)
             {
+                plan.count = 0;
                 return false;
             }
         }
-        plan.count = Sites;
+        plan.cache = input.cache;
+        plan.reads = input.reads;
         return true;
     }
 
-    // 版本只选择参考数据；安装仍以完整函数、节引用和 ABI 核验为前提。
     inline bool resolve(UserSharedCache::Input& input, UInt64 base, Plan& plan, UInt32 major = 25)
     {
         plan.count = 0;
-        switch (major) {
-            case 23: {
-                namespace Data = UserVP9DecodeSonomaData;
-                return resolveSet(input, base, plan, Data::ResolverImages, Data::ResolverFunctions, Data::Patches,
-                                  Data::ResolverLocations, Data::SectionTargets, Data::ABISlots);
-            }
-            case 24: {
-                namespace Data = UserVP9DecodeSequoiaData;
-                return resolveSet(input, base, plan, Data::ResolverImages, Data::ResolverFunctions, Data::Patches,
-                                  Data::ResolverLocations, Data::SectionTargets, Data::ABISlots);
-            }
-            case 25:
-                return resolveSet(input, base, plan, ResolverImages, ResolverFunctions, Patches, ResolverLocations,
-                                  SectionTargets, ABISlots);
-            default: return false;
-        }
+        return UserPatchProfiles::dispatch(
+            major, [&](auto profile) { return resolveSet<typename decltype(profile)::VP9>(input, base, plan); });
     }
 }    // namespace UserVP9DecodeResolver

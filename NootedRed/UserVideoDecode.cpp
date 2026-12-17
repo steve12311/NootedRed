@@ -308,12 +308,9 @@ namespace
         return true;
     }
 
-    bool appendVTRDDCandidates(VPF::VerifiedPatchPlan& plan, UserSharedCache::Input& input, UInt64 base,
-                               UInt32 major, UserVideoDecodeResolver::RDDPlan& candidates, VPF::FastResolution& fast)
+    template<typename Resolved>
+    bool appendResolvedSites(VPF::VerifiedPatchPlan& plan, UInt64 base, const Resolved& candidates)
     {
-        UserSharedCache::Input candidateInput{input.reader, input.cache};
-        candidateInput.scanBuffer = input.scanBuffer;
-        if (!UserVideoDecodeResolver::resolveRDD(candidateInput, base, candidates, major, &fast)) { return true; }
         for (UInt32 i = 0; i < candidates.count; ++i) {
             const auto& patch = candidates.patches[i];
             if (!plan.addSite(base + patch.offset, patch.offset, patch.size, VPF::NoFunction, 0, patch.original,
@@ -323,6 +320,15 @@ namespace
             }
         }
         return true;
+    }
+
+    bool appendVTRDDCandidates(VPF::VerifiedPatchPlan& plan, UserSharedCache::Input& input, UInt64 base,
+                               UInt32 major, UserVideoDecodeResolver::RDDPlan& candidates, VPF::FastResolution& fast)
+    {
+        UserSharedCache::Input candidateInput{input.reader, input.cache};
+        candidateInput.scanBuffer = input.scanBuffer;
+        if (!UserVideoDecodeResolver::resolveRDD(candidateInput, base, candidates, major, &fast)) { return true; }
+        return appendResolvedSites(plan, base, candidates);
     }
 
     // 规划器只判断功能组前提；补丁选择仍由现有策略和 FairPlay 掩码给出。
@@ -595,33 +601,10 @@ namespace
 
         struct Workspace
         {
-            struct Row
-            { UInt8 bytes[UserVP9DecodeData::MaxPatchSize]; } saved[MaxSites];
-            UserPatchMemory::Page pages[MaxPages];
+            UInt8                  saved[MaxSites][MaxPatchSize];
+            UserPatchMemory::Page  pages[MaxPages];
+            VPF::VerifiedPatchPlan install;
         };
-
-        struct ProofPlan
-        {
-            UInt64 base;
-            struct Site
-            {
-                UInt64       address;
-                UInt32       size;
-                const UInt8* original;
-                const UInt8* replacement;
-            };
-            UInt32 siteCount() const { return plan->count; }
-            Site   site(const UInt32 index) const
-            {
-                const auto& patch = plan->patches[index];
-                return {base + patch.offset, patch.size, patch.original, patch.patched};
-            }
-        };
-
-        void settle(UserPatchCoordinator::Participant* participant, const UInt64 base)
-        {
-            if (participant) { UserPatchCoordinator::settlePatched(*participant, ProofPlan{base}); }
-        }
 
         // 同一启动内仅复用相同 UUID 和基址的已核验计划。
         bool resolved(const UInt64 base, const UInt8* uuid)
@@ -674,20 +657,22 @@ namespace
                 return;
             }
             memset(work, 0, sizeof(*work));
-            const auto siteCount = plan->count;
+            auto& install = work->install;
+            install.reset(base, plan->cache);
+            install.setReads(plan->reads);
+            bool valid = appendResolvedSites(install, base, *plan);
+            const auto siteCount = install.siteCount();
             UInt32 pageCount{0}, originals{0}, patched{0};
-            bool   valid{true};
             for (UInt32 i = 0; valid && i < siteCount; ++i) {
-                const auto& site    = plan->patches[i];
-                const auto  address = base + site.offset;
-                if (site.size == 0 || site.size > MaxPatchSize || site.offset >= UserSharedCache::UserLimit - base
-                    || readUser(address, work->saved[i].bytes, site.size) != 0)
+                const auto& site    = install.site(i);
+                const auto  address = site.address;
+                if (site.size > MaxPatchSize || readUser(address, work->saved[i], site.size) != 0)
                 {
                     valid = false;
                     break;
                 }
-                if (memcmp(work->saved[i].bytes, site.original, site.size) == 0) { ++originals; }
-                else if (memcmp(work->saved[i].bytes, site.patched, site.size) == 0) {
+                if (memcmp(work->saved[i], site.original, site.size) == 0) { ++originals; }
+                else if (memcmp(work->saved[i], site.replacement, site.size) == 0) {
                     ++patched;
                 }
                 else {
@@ -697,20 +682,21 @@ namespace
                     valid = false;
                 }
             }
-            if (!valid || (originals != siteCount && patched != siteCount)) {
-                // Stato misto o byte sconosciuti: non si tocca nulla.
+            const auto planState = originals == siteCount ? VPF::PlanState::AllOriginal :
+                                   patched == siteCount   ? VPF::PlanState::AllPatched : VPF::PlanState::Mixed;
+            if (!valid || !install.seal(planState) || !install.installable()) {
                 NRed::singleton().setProp32("NRedVP9Mixed", 1);
                 VCN::setVP9Ready(false);
                 IODelete(work, Workspace, 1);
                 return;
             }
-            if (patched == siteCount) {
+            if (planState == VPF::PlanState::AllPatched) {
                 bool executable{true};
                 for (UInt32 p = 0; executable && p < pageCount; ++p) {
                     executable = executablePage(map, work->pages[p].address);
                 }
                 if (executable) {
-                    settle(participant, base);
+                    if (participant) { UserPatchCoordinator::settlePatched(*participant, install); }
                     VCN::setVP9Ready(true);
                     NRed::singleton().setProp32("NRedVTDecoderAdmissionRevision", 1);
                     const auto count = __atomic_fetch_add(&alreadyCount, 1U, __ATOMIC_RELAXED);
@@ -726,9 +712,11 @@ namespace
             ExecutorOps ops{map, queryRegion, error, readUser, writeUser};
             using Executor =
                 VPF::SharedRegionTransaction<ExecutorOps, UserVideoDecodeData::Patch, UserPatchMemory::Page, MaxPatchSize>;
-            Executor executor(ops, base, plan->patches, siteCount,
-                              reinterpret_cast<UInt8(*)[MaxPatchSize]>(work->saved), work->pages, pageCount, 0);
+            Executor executor(ops, base, plan->patches, siteCount, work->saved, work->pages, pageCount, 0);
             const auto committed = executor.commit([] { return true; });
+            if (participant && committed.status == VPF::TransactionStatus::Installed) {
+                UserPatchCoordinator::settlePatched(*participant, install);
+            }
             IODelete(work, Workspace, 1);
             if (committed.status != VPF::TransactionStatus::Installed) {
                 VCN::setVP9Ready(false);
@@ -752,7 +740,6 @@ namespace
                 return;
             }
             const auto count = __atomic_fetch_add(&appliedCount, 1U, __ATOMIC_RELAXED);
-            settle(participant, base);
             VCN::setVP9Ready(true);
             NRed::singleton().setProp32("NRedVTDecoderAdmissionRevision", 1);
             if (count < 16) { NRed::singleton().setProp32("NRedVP9Applied", count + 1); }

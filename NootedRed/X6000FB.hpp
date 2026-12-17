@@ -9,7 +9,6 @@
 #include <GPUDriversAMD/FB/AmdDeviceMemoryManager.hpp>
 #include <GPUDriversAMD/FB/BiosParser.hpp>
 #include <Headers/kern_patcher.hpp>
-#include <IOKit/IOService.h>
 
 class X6000FB
 {
@@ -38,11 +37,6 @@ class X6000FB
     readBiosImage_t*       readPciAtomBiosImage{nullptr};
     validateBiosImage_t*   validateAtomBiosImage{nullptr};
     mach_vm_address_t      orgCreatePspDirectory{0};
-    mach_vm_address_t      orgResourceMapPoolResources{0};
-    mach_vm_address_t      orgReportCapabilitiesLinkInfo{0};
-    SInt32                 encToAud[8]{-1, -1, -1, -1, -1, -1, -1, -1};
-    IOService*             trackedAudioFbs[6]{};
-    SInt32                 trackedAudioEncs[6]{-1, -1, -1, -1, -1, -1};
 
 public:
     static X6000FB& singleton();
@@ -71,6 +65,4 @@ private:
     static size_t   readVramAtomBiosImage(void* self, UInt8* buffer, size_t bufferSize);
     static IOReturn readAtomBios(void* self);
     static AmdAtomPspDirectory* wrapCreatePspDirectory(AmdAtomFwHelper* biosHelper, UInt32 tableOffset);
-    static UInt32               wrapResourceMapPoolResources(const void* dc, void* context, void* stream);
-    static IOReturn             wrapReportCapabilitiesLinkInfo(IOService* self);
 };

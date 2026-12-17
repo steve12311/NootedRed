@@ -3500,6 +3500,14 @@ inline constexpr ABISlot ABISlots[] = {
     {11, 17, 72, 13, 0},
     {17, 17, 72, 13, 0},
 };
+struct Profile {
+    static constexpr auto& Sites = Patches;
+    static constexpr auto& Images = ResolverImages;
+    static constexpr auto& Functions = ResolverFunctions;
+    static constexpr auto& Locations = ResolverLocations;
+    static constexpr auto& Targets = SectionTargets;
+    static constexpr auto& Slots = ABISlots;
+};
 inline constexpr UInt32 DecoderAdmissionPatch = 0;
 inline constexpr UInt32 MaxPatchSize = 512;
 inline constexpr UInt32 PageCount = 10;

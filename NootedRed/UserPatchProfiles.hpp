@@ -8,6 +8,9 @@
 #include <UserVTRDDCandidateData.hpp>
 #include <UserVideoDecodeData.hpp>
 
+namespace UserVP9DecodeSonomaData { struct Profile; }
+namespace UserVP9DecodeSequoiaData { struct Profile; }
+namespace UserVP9DecodeData { struct Profile; }
 namespace UserPatchProfiles
 {
 
@@ -31,6 +34,7 @@ namespace UserPatchProfiles
         static inline constexpr auto  SurfacePCIOffset= UserSonomaSurfaceData::PCISite[1];
         static inline constexpr auto& SurfaceDevices= UserSonomaSurfaceData::DeviceIDs;
         using VTRDD                                      = UserVTRDDCandidateData::Sonoma::Profile;
+        using VP9                                        = UserVP9DecodeSonomaData::Profile;
     };
 
     struct SequoiaData
@@ -53,6 +57,7 @@ namespace UserPatchProfiles
         static inline constexpr auto  SurfacePCIOffset= UserSequoiaSurfaceData::PCISite[1];
         static inline constexpr auto& SurfaceDevices= UserSequoiaSurfaceData::DeviceIDs;
         using VTRDD                                      = UserVTRDDCandidateData::Sequoia::Profile;
+        using VP9                                        = UserVP9DecodeSequoiaData::Profile;
     };
 
     template<typename Data>
@@ -87,6 +92,7 @@ namespace UserPatchProfiles
             {UserSurfaceSyncData::DriverPath, sizeof(UserSurfaceSyncData::DriverPath)},
         };
         using VTRDD                                          = UserVTRDDCandidateData::Tahoe::Profile;
+        using VP9                                            = UserVP9DecodeData::Profile;
         static inline constexpr auto& Original0              = UserSurfaceSyncData::Original0;
         static inline constexpr auto& Original1              = UserSurfaceSyncData::Original1;
         static inline constexpr auto& Patched1               = UserSurfaceSyncData::Patched1;

@@ -1,5 +1,6 @@
 # 2026-12-15 VCN2 意外重启根因排查与跨驱动全面审计报告
 
+> 适用分支：`v1.0.0-pre-release.3-vcn2`（基于上游 `steve12311/NootedRed` `v1.0.0-pre-release.3` / `0194d72`）  
 > 适用环境：Lenovo Yoga 14s ACH 2021 / AMD Ryzen 7 5800H（Cezanne APU，VCN 2.0，PCI `1002:1638`）/ macOS 26.7.3（Build `25G342`）  
 > 证据来源：`/Library/Logs/DiagnosticReports/` 实机崩溃日志 + `/System/Library/KernelCollections/SystemKernelExtensions.kc` 本机内核镜像实时反汇编（`AMDRadeonX5000`、`AMDRadeonX6000`、`AMDRadeonX5000HWLibs`）  
 > 原则：**所有结论均以日志原始字段或实时反汇编指令/偏移为直接依据，不做猜测；尚未闭环的边界问题明确标注。**
@@ -44,7 +45,7 @@
 
 ---
 
-## 3. 审计证实的 3 个 GPU/VCN 缺陷（本次已全部修复）
+## 3. 审计证实的 3 个 GPU/VCN 缺陷与本分支处置方案
 
 ### 缺陷 1（P0）：`AMDRadeonX6000_AMDAccelChannel::waitForTimestamp` 跨驱动虚表错位
 
@@ -61,9 +62,9 @@
 | `+0x23a` | `*0x288(%rax)` | `AMDGFX10Hardware::verifyThreadsActive()`（X5000 在 `+0x280`） | 1 字节布尔 getter（`0x4383e4a`: `mov 0x30c(%rdi), %al; and $1, %al`） | 跳过线程活跃性校验并读取无关标志位 |
 
 - **根治方案（`NootedRed/VCN.cpp`）**：
-  - 新增 `waitForTimestampBridge` 与 `installWaitForTimestampBridge`，通过 `KernelPatcher::routeMultiple` 拦截 `__ZN30AMDRadeonX6000_AMDAccelChannel16waitForTimestampEj`（前提：`wait5000` 已解析）。
+  - 在 `VCN::processKext`（X5000 侧）通过 `RadeonImage::Resolver::method` 解析 `__ZN30AMDRadeonX5000_AMDAccelChannel16waitForTimestampEj`，同时校验映像边界与 `55 48 89 E5` 函数序言；新增 `waitForTimestampBridge` 与 `installWaitForTimestampBridge`，通过 `KernelPatcher::routeMultiple` 拦截 `__ZN30AMDRadeonX6000_AMDAccelChannel16waitForTimestampEj`（前提：`wait5000` 校验通过）。
   - 在桥接函数内检查 `VCN::allocated() && wait5000 && self && safeCastOriginal && pairs[2].oldClass` 并通过 `safeCastOriginal(self, pairs[2].oldClass)` 精确判定 `self` 为 X5000 通道对象后，转发至原生 `AMDRadeonX5000_AMDAccelChannel::waitForTimestamp`；非 X5000 对象（如原生 X6000 独显）或未分配 VCN 时无条件回退原函数。
-  - 新增 `ioreg` 状态键：`NRedVCNWaitBridge`（`1`/`0`）、`NRedVCNWaitBridgeCalls`。
+  - 新增 `ioreg` 状态键：`NRedVCNWaitBridge`（`1`/`0`）、`NRedVCNWaitBridgeCalls`（为避免极端高频调用带来 IORegistry 锁竞争，`setProp32` 写入设置 `<= 64` 次上限）。
 
 ---
 
@@ -74,9 +75,9 @@
   - `AMDRadeonX5000_AMDAccelTask::freeAllGPUMappings`（`0x4356aaa`）与 `free` → `releaseVMContext` → `releaseVMID`（`0x4376680`）**不会等待 VCN 队列完成，也不会主动刷新 MMHUB TLB**。
   - 既有 `NootedRed/VCN.cpp` 的 `waitForQueue`（原 line 300）限制了 `if (users[first] != 1) return Skipped`，导致只要同一时间存在 **≥2 个并发 VideoContext**（例如浏览器/抖音信息流快速切换视频、旧解码器销毁与新解码器创建重叠），销毁旧上下文时 **`VCNQueueDrain` 会直接跳过排空**；随后旧任务的 `freeAllGPUMappings()` 立即撤销 GPU 页表并释放 `VMID`，若 VCNU 硬件仍在访问该旧任务的在途帧缓冲，即直接触发 `VM Protection Fault (MM, VCNU)`。
   - 此外，既有 `stopQueue` 对 `TimestampChanged` 仅重试 1 次，在持续高帧率并发下容易过早放弃排空。
-- **根治方案（`NootedRed/VCN.cpp`）**：
-  - `waitForQueue` 放宽入口守卫为 `users[first] == 0` 才跳过，使 `users >= 1`（包含多用户并发拆解 `users > 1`）都在 `stopQueue` 前先快照当前 `submitted[i]` 并执行 `wait5000` 排空，确保即将拆解任务的在途帧全部退休后再进入 `freeAllGPUMappings`。
-  - 仅在 `users[first] == 1`（最后一个用户即将下电关闭硬件队列）时检查 `TimestampChanged` 并在 `stopQueue` 中做最多 3 次有界重试；当 `users[first] > 1`（仍有存活上下文持续提交新帧）时，只需完成本次快照时间戳等待即返回 `Completed`，既消除多上下文拆解竞态又绝不因其他上下文持续提交而活锁。
+- **本分支处置策略（对齐上游 `v1.0.0-pre-release.3` pre-release 验证）**：
+  - 上游在 `cec1e24` 已整体移除 `VCNQueueDrain` 与 `VCNMinOn`，以恢复完全原生的队列启停路径、消除销毁等待延迟并避免在 pre-release 阶段掩盖真实问题。
+  - 本分支严格以上游主线为主，**暂不重新叠加 `VCNQueueDrain`**，以便直接检验上游新版原地重排 `MMHub.hpp` 在高频多路拆解下的真实表现（依靠联合复位与缺陷 3 的伴随重放拦截保活系统并落盘 `.gpuRestart` 证据）；若实机复现 `FreeAllGpuMappings` 后紧跟的 `VCNU` 页错误，可随时参照 `master` 分支（`cdee4b8`）的多用户排空方案（`users >= 1` 快照排空 + 末用户有界 3 次重试）补回。
 
 ---
 
@@ -92,10 +93,10 @@
     1. 本轮 `VCN0Dec` 触发联合复位 → `culpritTask = PID 5249` → `VCN0Dec` 的重放帧带 `0x20 | 0x02`（被我们的 Fence-Only 跳过），但 `VCN0EncLLQ` 的重放帧只带 `0x20`（**不含 `0x02`**），原样将已挂起的编码 IB 重放进刚重启的 VCN2 引擎；
     2. 约 7 秒后 `VCN0EncLLQ` 超时触发下一轮联合复位 → `culpritTask = PID 5062` → `VCN0EncLLQ` 被跳过，而 `VCN0Dec` 只带 `0x20` 被原样重放进引擎；
     3. 两条通道由此形成精确的**跨进程乒乓重放死循环**，每次都把刚恢复的 VCN2 再次毒化，直至 120 秒后拖垮 `WindowServer`。
-- **根治方案（`NootedRed/VCN.cpp`）**：
-  - **Fail-Closed 字节校验**：在 `prepareResetProbe5000` 中校验 `__ZN30AMDRadeonX5000_AMDAccelChannel13replayBuffersEP11IOAccelTask` 的 `+0x17C`（13 字节：`FF 90 80 01 00 00 80 8D B8 FE FF FF 20`）与 `+0x275`（7 字节：`80 8D B8 FE FF FF 02`），通过后置位 `replayFlagVerified` 并发布 `NRedVCNReplayFlagVerified = 1`。
-  - **联合复位窗口**：当 `resetEngine` 成功完成多队列联合复位（`groupStopped > 1`）时，开启 `groupReplayUntilNs = nowNs() + 5s`（单队列复位或失败时清零）。
-  - **伴随重放安全拦截**：在 `commitVCN2FenceOnly` 中，若 `!skipIB && (flags & 0x20) != 0 && replayFlagVerified && until != 0 && nowNs() <= until`，将伴随通道上带有 `SubmitFlagReplay (0x20)` 的重放帧同样降级为 Fence-Only 退休（正常新提交的帧 `flags & 0x20 == 0`，**绝不受影响**），一次性清空两条通道上的滞留坏帧、打破乒乓死循环，让用户态 VideoToolbox 收到完成事件后干净重建新帧。
+- **根治方案（`NootedRed/VCNRecovery.cpp`，对齐上游 `RadeonImage` 动态校验架构）**：
+  - **Fail-Closed 动态指令校验**：在 `VCNRecovery::prepareFaultAccess` 中用 `RadeonImage::match` 动态定位 `__ZN30AMDRadeonX5000_AMDAccelChannel13replayBuffersEP11IOAccelTask` 内的 `orb $0x20`（13 字节：`FF 90 80 01 00 00 80 8D ?? ?? ?? ?? 20`）与 `orb $0x02; movl $0`（17 字节：`80 8D ?? ?? ?? ?? 02 C7 85 ?? ?? ?? ?? 00 00 00 00`），核验两者写入完全相同的负栈偏移 `flags` 字段（`flagsDisp < -4` 防止有符号溢出）且紧随其后清零 `flags + 4`，通过后置位 `replayFlagVerified` 并发布 `NRedVCNReplayFlagVerified = 1`。该匹配不依赖函数内硬编码偏移，已在 Darwin 25（macOS 26.7.3）实机驱动校验通过；Darwin 23/24 尚未经 KDK 实测，若指令调度不同则安全 fail-closed 为 `0`。
+  - **联合复位窗口**：当 `VCNRecovery::recover` 成功完成多队列联合复位（`active & (active - 1)`）时，开启 `groupReplayUntilNs = nowNs() + 5s`（单队列复位、复位失败或 `VCNRecovery::unbind` 时立即清零）。
+  - **伴随重放安全拦截**：在 `VCNRecovery::commit<Decode>` 中，若 `!skipIB && (flags & 0x20) != 0 && replayFlagVerified && until != 0 && nowNs() <= until`，将伴随通道上带有 `SubmitFlagReplay (0x20)` 的重放帧通过上游动态 IPI `submitFence`（`recordFenceSubmit`）降级为 Fence-Only 退休（正常新提交的帧 `flags & 0x20 == 0`，**绝不受影响**；若伴随路径 IPI 意外失败，安全回退 `original`），一次性清空两条通道上的滞留坏帧、打破乒乓死循环，让用户态 VideoToolbox 收到完成事件后干净重建新帧。
   - **细粒度 `ioreg` 观测**：新增 `NRedVCNReplayFlagVerified`、`NRedVCNFenceReplayDec`、`NRedVCNFenceReplayEnc`、`NRedVCNGroupReplaySkipped`。
 
 ---
@@ -113,48 +114,48 @@
    - `AMDSWScheduler`（`0x40` / `0x48` / `0x58`，步长 `0x98`）
 4. **备忘观察（当前未修改）**
    - `AMDRadeonX5000_AMDGFX9VMM::programAndInvalidateVM`（`0x438cddf`）仅在 `hubType == 0`（`GFXHUB`）时调用 `disableGfxOff()`（`+0x3e8`），对 `MMHUB` 跳过该调用。当前未发现其直接引发故障的证据，留作后续排查备忘。
-5. **诚实保留的开放边界**
-   - 在 `224807.gpuRestart` 中，`Reset #1`（当时 `decUsers == 0`，只复位了 `Enc`/`EncLLQ`）恢复编码 14.2 秒后，新建的 `VCN0Dec` 首帧 `TS 0x4e60` 在 **没有任何 `VM Protection Fault`** 的情况下即挂起。该首帧卡死究竟是由编码通道残余状态触发，还是随后被缺陷 3 放大成 24 轮死循环，目前从离线日志无法 100% 单点归因。
-   - 本次修复后，即便偶发类似首帧挂起，缺陷 3 的伴随重放拦截与细粒度计数（`NRedVCNFenceReplayDec` / `NRedVCNFenceReplayEnc` / `NRedVCNGroupReplaySkipped`）可确保单次复位即可脱困，并为后续实机观测提供精确分通道证据。
+5. **开放边界与 2026-12-17 实机硬件闭环**
+   - 在 `224807.gpuRestart` 中，`Reset #1`（当时 `decUsers == 0`，只复位了 `Enc`/`EncLLQ`）恢复编码 14.2 秒后，新建的 `VCN0Dec` 首帧 `TS 0x4e60` 在 **没有任何 `VM Protection Fault`** 的情况下即挂起。
+   - **2026-12-17 实机压测与四轮硬件实验（见第 6 节）已彻底查清该现象的底层硬件边界**：Cezanne VCN 2.0.2 在发生 `VCNU (0x1D)` MMHUB VM Protection Fault 后，单 IP 级的任何 VCN 复位（含 PGFSM 全 Tile 物理断电至 `0xDEADBEEF` 与 SMU `0x0B/0x0C` 电源循环）均无法恢复 `VCN0Dec` 的取指引擎，必须依赖整卡 `MODE2` ASIC 复位。
 
 ---
 
-## 5. 测试与构建验收
+## 5. 测试、静态分析与构建验收
 
 ### 5.1 新增与更新的自动化回归用例
-- [test_vcn_queue_drain.py](../tools/test_vcn_queue_drain.py)：覆盖 `users == 0` 跳过、多用户并发拆解（`users == 2`）单次快照排空（含并发新提交不循环）、`users == 1` 下最多 3 次有界重试与第 4 次失败回退。
-- [test_vcn_reset_fix.py](../tools/test_vcn_reset_fix.py)：
-  - 针对本机 `SystemKernelExtensions.kc` 真实字节校验 `replayBuffers` 的 `+0x17C` / `+0x275` 特征码及篡改后 fail-closed 行为，并校验 X5000/X6000 `waitForTimestamp` 符号存在性；
-  - 单元测试覆盖多队列联合复位开启 5s 窗口、单队列/失败复位清零窗口、窗口内 `SubmitFlagReplay (0x20)` 伴随帧降级为 Fence-Only 并更新 `Dec`/`Enc`/`GroupReplaySkipped` 计数、正常新帧（`flags = 0`）绝不误拦、超时失效及未校验 fail-closed。
-- [test_vcn_engine_bridge.py](../tools/test_vcn_engine_bridge.py)：覆盖 `waitForTimestampBridge` 对桥接 X5000 通道转发 `wait5000` 并计数，对原生 X6000 通道、`nullptr` 及未分配状态回退 `wait6000Original`。
+- [test_vcn_recovery.py](../tools/test_vcn_recovery.py) + [vcn-recovery.cpp.in](../tools/fixtures/vcn-recovery.cpp.in)：
+  - 针对本机 Darwin 25 真实驱动校验 `replayBuffers` 动态特征匹配与篡改后 fail-closed 行为，并校验 X5000/X6000 `waitForTimestamp` 符号存在性；
+  - 单元测试覆盖多队列联合复位开启 5s 窗口、单队列/失败复位及 `unbind` 清零窗口、窗口内 `SubmitFlagReplay (0x20)` 伴随帧拦截与 `recordFenceSubmit` 分通道计数（`Dec`/`Enc`/`GroupReplaySkipped`）、正常新帧（`flags = 0`）绝不误拦、超时失效及未校验 fail-closed。
+- [test_vcn_engine_bridge.py](../tools/test_vcn_engine_bridge.py)：覆盖 `waitForTimestampBridge` 对桥接 X5000 通道转发 `wait5000` 并计数（含 `<= 64` 写入上限断言），对原生 X6000 通道、`nullptr` 及未分配状态回退 `wait6000Original`。
 
 ### 5.2 实机执行结果（全部通过）
-- `python3 tools/test_vcn_queue_drain.py` — **PASS**
-- `python3 tools/test_vcn_reset_fix.py` — **PASS**（含 live `SystemKernelExtensions.kc` 字节校验）
+- `clang++ --analyze`（完整 `-mkernel -fapple-kext` 参数）：`NootedRed/VCN.cpp` 与 `NootedRed/VCNRecovery.cpp` 均 **CLEAN（0 告警）**
+- `python3 tools/test_vcn_recovery.py --native 25 /` — **PASS**（含本机 Darwin 25 驱动实机校验）
 - `python3 tools/test_vcn_engine_bridge.py` — **PASS**
+- `python3 tools/test_vcn_engine_lifetime.py` — **PASS**
 - `python3 tools/test_vcn_kernel_install.py` — **PASS**
-- `python3 tools/test_vcn_min_on.py` — **PASS**
 - `python3 tools/test_vcn_kernel_abi.py --sanitize` — **PASS**
 - `python3 tools/test_vcn_native_load.py` — **PASS**
 - `python3 tools/test_vcn_task_gate.py` — **PASS**
-- `python3 tools/test_audio_fix.py` — **PASS**
-- `python3 tools/build_standalone_kext.py` — **PASS**（零告警生成 `build/Release/NootedRed.kext`，`3330888` 字节）
-- `python3 tools/test_vcn_package_dependencies.py build/Release/NootedRed.kext/Contents/Info.plist` — **PASS**
+- `python3 tools/test_audio_fix.py --native /` — **PASS**（含本机 `AMDRadeonX6000Framebuffer` 与 `AppleGFXHDA`）
+- `python3 tools/test_vp9_parser.py`、`test_vp9_dynamic.py`、`test_vt_decoder_admission.py`、`test_ec_backlight_service.py`、`test_vpf_baseline.py`、`test_display_baseline.py` — **PASS**
+- `python3 tools/build_standalone_kext.py` — **PASS**（38 个源文件，VCN 模块零告警；产物 `build/standalone/NootedRed.kext`）
+- `python3 tools/test_vcn_package_dependencies.py`、`tools/test_ec_backlight_binary.py`、`plutil -lint`、`codesign --verify` 及本机 `BootKernelExtensions.kc` 新增导入符号核验（6/6 全部存在）— **PASS**
 
 ### 5.3 上机部署后的 `ioreg` 核验清单
 
 替换 EFI 中的 `NootedRed.kext` 并重启后，执行：
 
 ```sh
-ioreg -l | grep -E "NRedMMHub|NRedVCN"
+ioreg -l | grep -E "NRedMMHub|NRedVCN|NRedAudio"
 ```
 
 预期核心状态键：
 - `NRedMMHubReadbackFix = 3`
-- `NRedVCNResetFix = 1`
-- `NRedVCNResetGroupReady = 1`
-- `NRedVCNFenceReplayFix = 1`
+- `NRedVCNResetFix = 1`、`NRedVCNResetGroupReady = 1`
+- `NRedVCNFenceReplayFix = 1`、`NRedVCNFenceReplayReady = 1`
 - `NRedVCNWaitBridge = 1`（新增：X6000→X5000 `waitForTimestamp` 跨驱动桥接生效）
-- `NRedVCNWaitBridgeCalls`（新增：休眠/息屏或 `submitCPMsg` 触发次数）
-- `NRedVCNReplayFlagVerified = 1`（新增：`replayBuffers` 的 `0x20`/`0x02` 标志位特征校验通过）
+- `NRedVCNWaitBridgeCalls`（新增：休眠/息屏或 `submitCPMsg` 触发次数，上限 64）
+- `NRedVCNReplayFlagVerified = 1`（新增：`replayBuffers` 的 `0x20`/`0x02` 标志位动态校验通过）
+- `NRedAudioFix = 2`、`NRedAudioNativeProfiles = 1`
 - 运行时诊断计数：`NRedVCNResets`、`NRedVCNResetGroupCount`、`NRedVCNFaultCount`、`NRedVCNFenceReplayDec`、`NRedVCNFenceReplayEnc`、`NRedVCNGroupReplaySkipped`

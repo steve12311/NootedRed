@@ -35,7 +35,7 @@
 | `NootedRed/Regs/DCN1.hpp` | `73846cec2ad0905d47f882785358670190b96de366b725bc3c7e6644d4eed8ad` |
 | `NootedRed/Regs/DCN2.hpp` | `9ca4097dd25427673f854f045f14e9cf41c8e526df3d8580df987fa94c5b14e5` |
 | `NootedRed/Regs/DCNRegisterLayout.hpp` | `bd90e856fa611d08e53a8aa4ef02f05cd96bcd1351f82e5b7355f8409feddbcb` |
-| `NootedRed/UserCacheResolver.hpp` | `c209231f0ad91756fbbc94e92a7fa5e2e637ae76e51f8bf893c4d8c53c211691` |
+| `NootedRed/UserCacheResolver.hpp` | `e941b09e870edf61ab7b058808932a62b8697735e46e7a240671394a9d3a61d0` |
 | `NootedRed/UserOpenGL.cpp` | `7777b2f1c67920fd4051a542a8bb9ff18d559e37e8e91f3c2fd621ea58f82d66` |
 | `NootedRed/UserOpenGLData.hpp` | `1fa6d8f8517ccfd3785ba30acd7baf7a80b46c9f32b3f63f90b4feb6d4114b9b` |
 | `NootedRed/UserOpenGLResolver.hpp` | `ce9985d4711ad9e36e50f39c8287e1162a0caf60cad614d6ce486d33124ddb5d` |
@@ -43,14 +43,14 @@
 | `NootedRed/UserPatchCoordinator.hpp` | `d260050c545cd5a7444c9e5384b2e6006a3d6360b7c583d837625ded4523892f` |
 | `NootedRed/UserPatchMapGate.hpp` | `6d0b86ad16a7453f85f4e03a087eeb6e7ee6c557deaa51648a951e492f8144c0` |
 | `NootedRed/UserPatchMemory.hpp` | `aed903b82c278a2a5eeac726f9eb39cda2877f8d74d1574cabf291e42571335b` |
-| `NootedRed/UserPatchProfiles.hpp` | `2d64c27d9b3fe7c6ac86eb9487512d8ad93ed7fc8a9cde306e51421134263f64` |
+| `NootedRed/UserPatchProfiles.hpp` | `62007d07f400cddb8b5791de7d1cb4f4dda3fb77d82006a5f72f0af45dc00450` |
 | `NootedRed/UserSequoiaSurfaceData.hpp` | `1104b7debc95509a1324f36605915fccb96a84e04f1d6cfe106d32e80cd8869b` |
 | `NootedRed/UserSharedCache.hpp` | `b70f6bcf15a994ca010ef7c11bd667b0a2abed158c7672a00c6fb8964ec39aac` |
 | `NootedRed/UserSonomaSurfaceData.hpp` | `ddfec585505093cb207c29344ca88b1f17328a2ecc542d54da1294f8c5545f64` |
 | `NootedRed/UserSurfaceSync.cpp` | `67427021baf54b8b4cac332dbe9d0cb3124133e8d14f879c8cef266d87442ea6` |
 | `NootedRed/UserSurfaceSyncData.hpp` | `57ddd67f7717e85229d91c7ded68b30f5c5787d9caf5be4fcae6116ba0af47ef` |
 | `NootedRed/UserSurfaceSyncResolver.hpp` | `70a32ecd1a9dc233f054f8d6760fceb91c9d3e29e7537dcc1c9225aac07c455e` |
-| `NootedRed/UserVideoDecode.cpp` | `fd6a91c2f6b44f72c897691834f721f1b168ae18a147561199133290ae66919d` |
+| `NootedRed/UserVideoDecode.cpp` | `19717c5dec77a7ccd5c64809af8a060ab4de0e87ff52b9f67fc591a02079721b` |
 | `NootedRed/VCNCapabilities.hpp` | `06157467e237356b7bfed293eb6d87b94947b50f3edada870fedc33e47e4b61d` |
 | `NootedRed/VPF/DisplayDependencyPlanner.hpp` | `6561a41b694dd146cb9226b6be51664473aac34bd8decf2aa7b41a0daff3623b` |
 | `NootedRed/VPF/DisplayManifest.hpp` | `97aa8caa3e9e7f4c9c289f4d6bfe273b8b211448b01046cae8cc7af9727debfb` |
@@ -61,12 +61,12 @@
 | `NootedRed/VPF/GLManifestData.hpp` | `c4f735ea1d026a563146363b7d680f4095894847c4865760d779100d9e515bb5` |
 | `NootedRed/VPF/MetalTransactionExecutor.hpp` | `db17db74348da5cf6603d2807fc11c7f9d88f307e4cd344b954cbc190e8936ca` |
 | `NootedRed/VPF/PatchManifestData.hpp` | `88614ea51853323d1c3a63842b4aefd051388f7c11cdcd4ae13947f2b7106b47` |
-| `NootedRed/VPF/ResolutionIdentity.hpp` | `d44dc4d6ded375eb9d098212a4386808eaff8a59330f18adadebdb734385045c` |
+| `NootedRed/VPF/ResolutionIdentity.hpp` | `67e74793c58ce3701219318fd3e3e621ca76f2c3529e376960e1af4f74de872b` |
 | `NootedRed/VPF/ValidatedPageBackend.hpp` | `4d1d1e6f2a348cd49aa7654de94462eb867abd1dc61a6a2edbc55d5c563befcd` |
 | `NootedRed/VPF/VerifiedPatchPlan.hpp` | `f21f84aff90a12f02c0af3157dafde7a9956f51af30d58a916a435bd62b5d7d4` |
-| `NootedRed/X5000.cpp` | `62232db972fe8a1beb2dffba225be1b44e9161b0c52bba71082cf1410a9216f6` |
-| `NootedRed/X6000FB.cpp` | `dafae7b04edede164a3543f9ec29c3ea31f8d82daff1610d3c61703e46795902` |
-| `tools/build_cache_section_targets.py` | `3188ba2e853707a216e39172fffeea0a30ea07ef8c790f481a6fd1d43c8a3b90` |
+| `NootedRed/X5000.cpp` | `dad40ddcca3c3b725a9aa798a48b6e0429bf044744f0e02b32ac9e9649c3eb43` |
+| `NootedRed/X6000FB.cpp` | `94b45254273cfdc5d0f2a47565a6a1fdc39517b3fe8f34cbaf1ed2fe57c5a7a9` |
+| `tools/build_cache_section_targets.py` | `a2fdccda1d2597411b4b2df3d86466e6520ecb4290e4be7053aeb2578439dc59` |
 | `tools/build_opengl_patch.py` | `592925d8aeeb594bae28e8d22a15f232b581e63fc06b64d9e88ce77e57a3e652` |
 | `tools/build_sequoia_surface.py` | `1f1e1c7cc3fc749656e74284e84df90199eb8f93e193137d913934a99567f137` |
 | `tools/build_surface_sync_patch.py` | `d4182babbec51d716838ed2b8490c46738ed019fc8f88c27a89055be5ed64318` |
@@ -160,6 +160,7 @@
 - `NRedKernelX6000FBKextUUID3`
 - `NRedKernelX6000FBSourceVersionHigh`
 - `NRedKernelX6000FBSourceVersionLow`
+- `NRedMMHubReadbackFix`
 - `NRedMetalTopologyApplied`
 - `NRedMetalTopologyEnabled`
 - `NRedOpenGLBackends`

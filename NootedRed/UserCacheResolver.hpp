@@ -319,6 +319,92 @@ namespace UserCacheResolver
                     [](UInt64, bool) { return true; });
     }
 
+    // 共享缓存中的 n_value 尚未加 slide。仅在当前映像的外部定义区查找精确符号名。
+    __attribute__((noinline)) inline bool symbolTarget(Input& input, const ImageBounds& image, const char* symbol,
+                                                       UInt64 slide, UInt32 commandSize, UInt32 commandCount,
+                                                       UInt32 segmentCommand, UInt32 sectionIndex, UInt64& address)
+    {
+        Range  link{}, file{};
+        UInt32 symoff{}, nsyms{}, stroff{}, strsize{}, first{}, count{}, sections{}, ordinal{};
+        UInt32 cursor = 32;
+        for (UInt32 i = 0; i < commandCount; ++i) {
+            UInt8 command[72];
+            const auto remaining = commandSize - (cursor - 32);
+            if (remaining < 8 || !input.read(image.address + cursor, command, 8)) { return false; }
+            const auto kind = word(command), length = word(command + 4);
+            if (length < 8 || (length & 7) || length > remaining) { return false; }
+            if (kind == 0x19) {
+                if (length < 72 || !input.read(image.address + cursor, command, 72)) { return false; }
+                const auto nsects = word(command + 64);
+                if (nsects > 64 || length != 72 + 80 * nsects) { return false; }
+                if (cursor == segmentCommand && sectionIndex < nsects) { ordinal = sections + sectionIndex + 1; }
+                sections += nsects;
+                if (memcmp(command + 8, "__LINKEDIT", 11) == 0) {
+                    const auto start = wide(command + 24), size = wide(command + 32);
+                    file = {wide(command + 40), wide(command + 48)};
+                    if (link.size || start >= UserLimit - slide || !size || !file.size || file.size > size
+                        || !image.contains(start + slide, size))
+                    {
+                        return false;
+                    }
+                    link = {start + slide, size};
+                }
+            }
+            else if (kind == 2) {    // LC_SYMTAB
+                if (length != 24 || nsyms || !input.read(image.address + cursor, command, 24)) { return false; }
+                symoff  = word(command + 8);
+                nsyms   = word(command + 12);
+                stroff  = word(command + 16);
+                strsize = word(command + 20);
+                if (!nsyms || !strsize) { return false; }
+            }
+            else if (kind == 0xB) {    // LC_DYSYMTAB
+                if (length != 80 || count || !input.read(image.address + cursor, command, 24)) { return false; }
+                first = word(command + 16);
+                count = word(command + 20);
+                if (!count) { return false; }
+            }
+            cursor += length;
+        }
+        UInt8 name[64], entry[16];
+        const auto size = strlen(symbol) + 1;
+        if (cursor != commandSize + 32 || !ordinal || !count || first > nsyms || count > nsyms - first
+            || size <= 1 || size > sizeof(name) || !file.contains(symoff, UInt64(nsyms) * 16)
+            || !file.contains(stroff, strsize))
+        {
+            return false;
+        }
+        const auto compare = [&](UInt32 index, int& result)
+        {
+            if (!input.read(link.address + (symoff - file.address) + UInt64(index) * 16, entry, sizeof(entry))) {
+                return false;
+            }
+            const auto offset = word(entry);
+            if (offset >= strsize) { return false; }
+            const auto length = strsize - offset < size ? strsize - offset : UInt32(size);
+            if (!input.read(link.address + (stroff - file.address) + offset, name, length)) { return false; }
+            if (length < size && !memchr(name, 0, length)) { return false; }
+            result = strncmp(reinterpret_cast<const char*>(name), symbol, length);
+            return true;
+        };
+        // 外部定义按名称排序，取下界并排除重名、未定义和非本节条目。
+        UInt32 low = first, high = first + count;
+        int    order;
+        while (low < high) {
+            const auto mid = low + (high - low) / 2;
+            if (!compare(mid, order)) { return false; }
+            if (order < 0) { low = mid + 1; }
+            else { high = mid; }
+        }
+        if (low == first + count || !compare(low, order) || order != 0 || entry[4] != 0x0F || entry[5] != ordinal
+            || wide(entry + 8) >= UserLimit - slide)
+        {
+            return false;
+        }
+        address = wide(entry + 8) + slide;
+        return low + 1 == first + count || (compare(low + 1, order) && order > 0);
+    }
+
     inline bool sectionTarget(Input& input, const ImageBounds& image, const UserCacheSectionData::Target& target,
                               UInt64& address)
     {
@@ -359,6 +445,11 @@ namespace UserCacheResolver
                     {
                         return false;
                     }
+                    if (target.symbol) {
+                        return symbolTarget(input, image, target.symbol, slide, commandSize, commandCount, cursor, index,
+                                            address)
+                               && Range{start + slide, size}.contains(address, sizeof(UInt64));
+                    }
                     address = start + slide + target.offset;
                     return true;
                 }
@@ -383,14 +474,41 @@ namespace UserCacheResolver
         return false;
     }
 
+    // 同次解析只查一次符号表。每个调用点仍须独立核验 GOT 绑定。
+    struct SymbolLocations
+    {
+        static constexpr UInt32 Capacity = 8;
+        const UserCacheSectionData::Target* keys[Capacity]{};
+        UInt64 addresses[Capacity]{};
+        UInt32 count{0};
+
+        bool resolve(Input& input, const ImageBounds& image, const UserCacheSectionData::Target& entry, UInt64& address)
+        {
+            for (UInt32 i = 0; i < count; ++i) {
+                if (keys[i] == &entry) {
+                    address = addresses[i];
+                    return true;
+                }
+            }
+            if (!sectionTarget(input, image, entry, address)) { return false; }
+            if (count < Capacity) {
+                keys[count]      = &entry;
+                addresses[count] = address;
+                ++count;
+            }
+            return true;
+        }
+    };
+
     inline bool target(Input& input, const Reference& ref, const ImageBounds* images, UInt32 imageCount,
                        const ImageReference* imageRefs, const Function* functions, const UInt64* addresses,
                        UInt32 functionCount, UInt64& address, bool sectionRelative,
-                       const UserCacheSectionData::Target* scopedTargets = nullptr, UInt32 scopedTargetCount = 0)
+                       const UserCacheSectionData::Target* scopedTargets = nullptr, UInt32 scopedTargetCount = 0,
+                       SymbolLocations* symbols = nullptr)
     {
         if (ref.image >= imageCount || ref.rva >= UserLimit - images[ref.image].address) { return false; }
         address = images[ref.image].address + ref.rva;
-        // 已完整核验的目标函数也可搬迁；其他目标必须保持映像内参考 RVA。
+        // 参考 RVA 标识目标。已核验的函数、命名符号和节目标各自按当前缓存定位。
         for (UInt32 i = 0; i < functionCount; ++i) {
             if (functions[i].image == ref.image && ref.rva >= functions[i].rva
                 && ref.rva - functions[i].rva < functions[i].size)
@@ -403,6 +521,7 @@ namespace UserCacheResolver
             for (UInt32 i = 0; i < scopedTargetCount; ++i) {
                 const auto& entry = scopedTargets[i];
                 if (entry.rva == ref.rva && strcmp(entry.path, imageRefs[ref.image].path) == 0) {
+                    if (entry.symbol && symbols) { return symbols->resolve(input, images[ref.image], entry, address); }
                     return sectionTarget(input, images[ref.image], entry, address);
                 }
             }
@@ -502,6 +621,7 @@ namespace UserCacheResolver
         if (scopedTargetCount > 128 || (scopedTargets == nullptr) != (scopedTargetCount == 0)) { return false; }
         UInt64 addresses[FunctionCount]{};
         bool   variants[FunctionCount]{};
+        SymbolLocations symbols{};
         for (UInt32 i = 0; i < FunctionCount; ++i) {
             if (functions[i].image >= ImageCount) { return false; }
             const auto dataTargetsMatch = [&](UInt64 candidate, bool variant)
@@ -536,7 +656,7 @@ namespace UserCacheResolver
                         || !input.read(candidate + refs[r].offset, field, sizeof(field))
                         || !relativeTarget(candidate + refs[r].offset, 0, field, actual)
                         || !target(input, refs[r], images, ImageCount, imageRefs, functions, addresses, i, destination,
-                                   sectionRelative, scopedTargets, scopedTargetCount)
+                                   sectionRelative, scopedTargets, scopedTargetCount, &symbols)
                         || (refs[r].indirect ? !binding(input, actual, refs[r].indirect, destination) :
                                                actual != destination))
                     {
@@ -585,7 +705,7 @@ namespace UserCacheResolver
                     || !input.read(addresses[i] + refs[r].offset, field, 4)
                     || !relativeTarget(addresses[i] + refs[r].offset, 0, field, actual)
                     || !target(input, refs[r], images, ImageCount, imageRefs, functions, addresses, FunctionCount,
-                               destination, sectionRelative, scopedTargets, scopedTargetCount)
+                               destination, sectionRelative, scopedTargets, scopedTargetCount, &symbols)
                     || (refs[r].indirect ? !binding(input, actual, refs[r].indirect, destination) :
                                            actual != destination))
                 {
@@ -617,7 +737,8 @@ namespace UserCacheResolver
                                 !observedTarget(input, refs, r, loc.function, functions, addresses, variants,
                                                 destination) :
                                 !target(input, refs[r], images, ImageCount, imageRefs, functions, addresses,
-                                        FunctionCount, destination, sectionRelative, scopedTargets, scopedTargetCount))
+                                        FunctionCount, destination, sectionRelative, scopedTargets, scopedTargetCount,
+                                        &symbols))
                         || !setRelative(variant ? replacement : original, refs[r].offset - loc.offset, address,
                                         destination))
                     {

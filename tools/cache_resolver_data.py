@@ -140,28 +140,47 @@ class ResolverData:
         return i
 
     def section_header(self):
+        from audit_video_driver import symbols
         from build_cache_section_targets import sections
         targets = {}
+        constants = None
         for _, _, _, original_refs, patched_refs in self.functions:
-            for _, image, rva, _ in original_refs + patched_refs:
+            for _, image, rva, indirect in original_refs + patched_refs:
                 path, base = self.images[image]
                 matches = [entry for entry in sections(self.cache, base)
                            if entry[2] <= base + rva and base + rva + 4 <= entry[2] + entry[3]]
                 if len(matches) != 1:
                     raise ValueError('外部目标不属于唯一完整节')
                 segment, section, start, _, command, index = matches[0]
-                if segment == '__TEXT':
+                symbol = None
+                if indirect == 1 and path == '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation':
+                    if constants is None:
+                        names, _ = symbols(self.cache.read, base)
+                        constants = {}
+                        for name, address in names.items():
+                            if re.fullmatch(r'_kCF\w+', name):
+                                constants.setdefault(address, []).append(name)
+                    candidates = constants.get(base + rva, [])
+                    if len(candidates) != 1 or section != '__const':
+                        raise ValueError(f'CoreFoundation 常量身份不唯一：{rva:#x}')
+                    symbol = candidates[0]
+                elif segment == '__TEXT':
                     continue
-                value = (segment, section, base + rva - start, command, index)
+                value = (segment, section, 0 if symbol else base + rva - start, command, index, symbol)
                 key = path, rva
                 if key in targets and targets[key] != value:
                     raise ValueError('参考目标的节内身份冲突')
                 targets[key] = value
+        return self.render_targets(targets)
+
+    @staticmethod
+    def render_targets(targets):
         if not targets or len(targets) > 128:
             raise ValueError('节目标数量超出预算')
         out = 'inline constexpr UserCacheSectionData::Target SectionTargets[] = {\n'
-        for (path, rva), (segment, section, offset, command, index) in sorted(targets.items()):
-            out += f'    {{"{path}", 0x{rva:X}ULL, "{segment}", "{section}", 0x{offset:X}ULL, {command}, {index}}},\n'
+        for (path, rva), (segment, section, offset, command, index, symbol) in sorted(targets.items()):
+            name = f', "{symbol}"' if symbol else ''
+            out += f'    {{"{path}", 0x{rva:X}ULL, "{segment}", "{section}", 0x{offset:X}ULL, {command}, {index}{name}}},\n'
         return out + '};\n'
 
     def header(self, locations):

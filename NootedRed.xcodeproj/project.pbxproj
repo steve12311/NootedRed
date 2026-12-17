@@ -13,6 +13,8 @@
 		EF0500010000000000000001 /* UMA.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0500020000000000000001 /* UMA.cpp */; };
 		EF0400010000000000000005 /* UserVideoDecode.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000005 /* UserVideoDecode.cpp */; };
 		EF0400010000000000000002 /* VCN.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000002 /* VCN.cpp */; };
+		EF0400010000000000000030 /* VCNRecovery.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000030 /* VCNRecovery.cpp */; };
+		EF0400010000000000000034 /* DisplayAudio.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000034 /* DisplayAudio.cpp */; };
 		EF0400010000000000000001 /* UserSurfaceSync.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000001 /* UserSurfaceSync.cpp */; };
 		EF0400010000000000000020 /* UserPatchCoordinator.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000020 /* UserPatchCoordinator.cpp */; };
 		EF0400010000000000000022 /* UserProcessFilter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EF0400020000000000000022 /* UserProcessFilter.cpp */; };
@@ -134,7 +136,14 @@
 		EF0400020000000000000005 /* UserVideoDecode.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = UserVideoDecode.cpp; sourceTree = "<group>"; };
 		EF0400020000000000000004 /* VCNKernelData.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCNKernelData.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000003 /* VCN.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCN.hpp; sourceTree = "<group>"; };
+		EF0400020000000000000031 /* VCNRecovery.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCNRecovery.hpp; sourceTree = "<group>"; };
+		EF0400020000000000000035 /* DisplayAudio.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = DisplayAudio.hpp; sourceTree = "<group>"; };
+		EF0400020000000000000036 /* AudioController.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = AudioController.hpp; sourceTree = "<group>"; };
+		EF0400020000000000000032 /* MMHub.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = MMHub.hpp; sourceTree = "<group>"; };
+		EF0400020000000000000033 /* RadeonImage.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = RadeonImage.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000002 /* VCN.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = VCN.cpp; sourceTree = "<group>"; };
+		EF0400020000000000000030 /* VCNRecovery.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = VCNRecovery.cpp; sourceTree = "<group>"; };
+		EF0400020000000000000034 /* DisplayAudio.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = DisplayAudio.cpp; sourceTree = "<group>"; };
 		EF0400020000000000000001 /* UserSurfaceSync.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = UserSurfaceSync.cpp; sourceTree = "<group>"; };
 		EF0400020000000000000020 /* UserPatchCoordinator.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = UserPatchCoordinator.cpp; sourceTree = "<group>"; };
 		EF0400030000000000000020 /* UserPatchCoordinator.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = UserPatchCoordinator.hpp; sourceTree = "<group>"; };
@@ -360,7 +369,14 @@
 				EF0400020000000000000005 /* UserVideoDecode.cpp */,
 				EF0400020000000000000004 /* VCNKernelData.hpp */,
 				EF0400020000000000000003 /* VCN.hpp */,
+				EF0400020000000000000031 /* VCNRecovery.hpp */,
+				EF0400020000000000000035 /* DisplayAudio.hpp */,
+				EF0400020000000000000036 /* AudioController.hpp */,
+				EF0400020000000000000032 /* MMHub.hpp */,
+				EF0400020000000000000033 /* RadeonImage.hpp */,
 				EF0400020000000000000002 /* VCN.cpp */,
+				EF0400020000000000000030 /* VCNRecovery.cpp */,
+				EF0400020000000000000034 /* DisplayAudio.cpp */,
 				EF0400030000000000000001 /* UserSurfaceSync.hpp */,
 				EF0400040000000000000001 /* UserSurfaceSyncData.hpp */,
 				405460882CDBDF58007865E5 /* AGDP.hpp */,
@@ -813,6 +829,8 @@
 				EF0400010000000000000010 /* UserOpenGL.cpp in Sources */,
 				EF0400010000000000000005 /* UserVideoDecode.cpp in Sources */,
 				EF0400010000000000000002 /* VCN.cpp in Sources */,
+				EF0400010000000000000030 /* VCNRecovery.cpp in Sources */,
+				EF0400010000000000000034 /* DisplayAudio.cpp in Sources */,
 				EF0500010000000000000001 /* UMA.cpp in Sources */,
 				4068898B2A229BF600028D22 /* PatcherPlus.cpp in Sources */,
 				40A02CF82EAE40BD00ECB6DA /* KernelVersion.cpp in Sources */,

@@ -6,6 +6,8 @@ static std::vector<uint64_t> imageAddresses,functionAddresses;
 static std::vector<std::string> imagePaths;
 struct MockSection { std::string segment,name; uint64_t address,size; };
 static std::vector<std::vector<MockSection>> imageSections;
+struct MockSymbol {uint64_t address,entry,reference;std::vector<uint64_t> slots;};
+static std::map<std::string,MockSymbol> mockSymbols;
 static bool sectionRebased=false;
 static std::vector<UserCacheSectionData::Target> activeSectionTargets;
 static constexpr uint64_t base=0x7ff800200000ULL,unslid=base-0x200000;
@@ -33,15 +35,21 @@ static uint64_t destination(const UserCacheResolver::Reference& ref,const UserCa
  for(unsigned f=0;f<count;f++)if(functions[f].image==ref.image&&ref.rva>=functions[f].rva&&ref.rva-functions[f].rva<functions[f].size)
   return functionAddresses[f]+ref.rva-functions[f].rva;
  if(sectionRebased)for(auto& target:activeSectionTargets)
-  if(target.rva==ref.rva && imagePaths[ref.image]==target.path)
+  if(target.rva==ref.rva && imagePaths[ref.image]==target.path){
+   if(target.symbol)return mockSymbols.at(target.symbol).address;
    for(auto& section:imageSections[ref.image])if(section.segment==target.segment&&section.name==target.section)
     return section.address+target.offset;
+  }
  return imageAddresses[ref.image]+ref.rva;
 }
 static void sectionCommands(uint64_t a,const char* path,unsigned image){
  std::map<std::pair<std::string,std::string>,uint64_t> sizes;
- for(auto& t:activeSectionTargets)if(strcmp(t.path,path)==0)
-  sizes[{t.segment,t.section}]=std::max(sizes[{t.segment,t.section}],t.offset+4);
+ std::map<std::string,const UserCacheSectionData::Target*> symbols;
+ for(auto& t:activeSectionTargets)if(strcmp(t.path,path)==0){
+  if(t.symbol)symbols.emplace(t.symbol,&t);
+  if(t.symbol&&strcmp(t.segment,"__TEXT")==0)continue;
+  sizes[{t.segment,t.section}]=std::max(sizes[{t.segment,t.section}],t.symbol?0x1000ULL:t.offset+4);
+ }
  auto& sections=imageSections[image];
  sections.push_back({"__TEXT","__text",a+0x1000,0x6f000});
  sections.push_back({"__TEXT","__const",a+0x71000,0x1000});
@@ -65,12 +73,39 @@ static void sectionCommands(uint64_t a,const char* path,unsigned image){
   }
   cursor+=length;
  }
+ if(!symbols.empty()){
+  // 文件偏移、映射地址和常量在节内的位置分别重排。
+  const auto link=a+0x79000;
+  const unsigned file=0x4000;
+  auto c=a+cursor;
+  word32(a+16,segments.size()+3);
+  word32(c,0x19);word32(c+4,72);put(c+8,"__LINKEDIT",11);
+  word64(c+24,link-(base-unslid));word64(c+32,0x1000);word64(c+40,file);word64(c+48,0x1000);
+  word32(c+56,1);word32(c+60,1);c+=72;
+  word32(c,2);word32(c+4,24);word32(c+8,file);word32(c+12,symbols.size()+1);
+  word32(c+16,file+0x400);word32(c+20,0x400);c+=24;
+  word32(c,0xb);word32(c+4,80);word32(c+16,1);word32(c+20,symbols.size());
+  cursor+=72+24+80;
+  unsigned n=1,str=1;
+  for(auto& [name,t]:symbols){
+   unsigned ordinal=0;
+   for(auto& segment:segments)for(auto& section:sections)if(section.segment==segment){
+    ++ordinal;
+    if(section.name!=t->section||section.segment!=t->segment)continue;
+    const auto entry=link+16*n,address=section.address+0x280+0x40*n;
+    word32(entry,str);word32(entry+4,0xf|(ordinal<<8));word64(entry+8,address-(base-unslid));
+    put(link+0x400+str,name.c_str(),name.size()+1);str+=name.size()+1;
+    mockSymbols[name]={address,entry,a+t->rva,{}};
+   }
+   ++n;
+  }
+ }
  word32(a+20,cursor-32);
 }
 template<size_t I,size_t F>static void cache(const UserCacheResolver::ImageReference(&images)[I],const UserCacheResolver::Function(&functions)[F],bool rebase=false,const UserCacheSectionData::Target* scoped=nullptr,unsigned scopedCount=0){
  blocks.clear();protections.clear();properties.clear();failedProtectCalls.clear();imageAddresses.clear();functionAddresses.clear();
  writes=protects=failWrite=failedProtect=0;failedRead=0;
- activeSectionTargets.clear();if(scopedCount)activeSectionTargets.assign(scoped,scoped+scopedCount);
+ mockSymbols.clear();activeSectionTargets.clear();if(scopedCount)activeSectionTargets.assign(scoped,scoped+scopedCount);
  activeSectionTargets.insert(activeSectionTargets.end(),std::begin(UserCacheSectionData::Targets),std::end(UserCacheSectionData::Targets));
  sectionRebased=rebase;imagePaths.clear();imageSections.clear();imageSections.resize(I);
  blocks[base].resize(0x20000);put(base,"dyld_v1 x86_64h",16);memset(blocks[base].data()+88,0xa7,16);
@@ -101,7 +136,10 @@ template<size_t I,size_t F>static void cache(const UserCacheResolver::ImageRefer
   if(ref.indirect){
    auto slot=base+0x7000000+binding++*32;blocks[slot].resize(32);
    if(ref.indirect==2){uint8_t stub[6]={0xff,0x25};put(slot,stub,6);rel(slot,2,slot+8);word64(slot+8,target);}
-   else word64(slot,target);
+   else {
+    word64(slot,target);
+    for(auto& [name,symbol]:mockSymbols)if(symbol.address==target)symbol.slots.push_back(slot);
+   }
    target=slot;
   }
   rel(functionAddresses[f],ref.offset,target);
