@@ -32,13 +32,18 @@ namespace
     Reset stopRing{nullptr};
     Interrupt enableInterrupt{nullptr};
     bool (*restartQueue)(void*, UInt32){nullptr};
+    bool (*releaseQueueOriginal)(void*, UInt32){nullptr};
+    bool (*suspendResumeOriginal)(void*, bool){nullptr};
     Commit decode{nullptr}, encode{nullptr};
     EngineLayout layout{};
     bool resetting{false};
+    bool decDeferred{false};
+    bool suspending{false};
     bool replayFlagVerified{false};
     UInt64 groupReplayUntilNs{0};
     UInt32 resets{}, groups{}, failures{}, irqFailures{}, faults{}, cleared{}, replays{}, replayFailures{};
     UInt32 replaysDec{}, replaysEnc{}, groupReplaySkipped{};
+    UInt32 decDeferredCount{}, decReusedCount{}, decFlushedCount{};
 
     UInt64 nowNs()
     {
@@ -102,16 +107,94 @@ namespace
         return (dec ? 1U : 0U) | (enc ? 6U : 0U);
     }
 
+    bool initHardwareHook(void* engine, UInt32 channel)
+    {
+        // Enc/EncLLQ 仍在运行时解码队列被延后停止；再次打开解码时直接复用活环，避免重复 hw_init_ring。
+        if (engine == __atomic_load_n(&groupEngine, __ATOMIC_ACQUIRE)
+            && channel == VCNQueueLayout::DecodeChannel
+            && !__atomic_load_n(&suspending, __ATOMIC_ACQUIRE)
+            && field<UInt8>(engine, layout.stop.enabled) == 1
+            && __atomic_exchange_n(&decDeferred, false, __ATOMIC_ACQ_REL))
+        {
+            count("NRedVCNDecStartReused", decReusedCount);
+            return true;
+        }
+        return restartQueue(engine, channel);
+    }
+
+    bool releaseHardwareHook(void* engine, UInt32 channel)
+    {
+        if (engine != __atomic_load_n(&groupEngine, __ATOMIC_ACQUIRE)) {
+            return releaseQueueOriginal(engine, channel);
+        }
+        if (channel == VCNQueueLayout::DecodeChannel) {
+            // Enc/EncLLQ 活跃时 VCN 核心不会关核；原生的 _queue_decode_2_0_hw_reset_ring 在 DPG 暂停态只清零
+            // fw_shared[0x34] 而不清 fw_shared[0x30]，导致固件回绕重放旧 VMID IB 触发 0x1C/0x1D 页错误。
+            // 推迟到编码队列也停止（整核下电）或休眠时再一并释放，彻底消除运行中单独复位解码环。
+            if (!__atomic_load_n(&suspending, __ATOMIC_ACQUIRE)
+                && field<UInt8>(engine, layout.stop.enabled) == 1
+                && field<UInt32>(engine, layout.stop.users[0]) == 0
+                && field<UInt32>(engine, layout.stop.users[1]) > 0)
+            {
+                __atomic_store_n(&decDeferred, true, __ATOMIC_RELEASE);
+                count("NRedVCNDecStopDeferred", decDeferredCount);
+                return true;
+            }
+            __atomic_store_n(&decDeferred, false, __ATOMIC_RELEASE);
+            return releaseQueueOriginal(engine, channel);
+        }
+        if (channel == VCNQueueLayout::EncodeChannel + 1) {
+            const bool ok = releaseQueueOriginal(engine, channel);
+            const bool flushNow = __atomic_load_n(&suspending, __ATOMIC_ACQUIRE)
+                || (field<UInt32>(engine, layout.stop.users[0]) == 0
+                    && field<UInt32>(engine, layout.stop.users[1]) == 0);
+            if (flushNow && __atomic_exchange_n(&decDeferred, false, __ATOMIC_ACQ_REL)) {
+                const bool flushed = releaseQueueOriginal(engine, VCNQueueLayout::DecodeChannel);
+                count("NRedVCNDecStopFlushed", decFlushedCount);
+                return ok && flushed;
+            }
+            return ok;
+        }
+        return releaseQueueOriginal(engine, channel);
+    }
+
+    bool suspendResumeHook(void* engine, bool resume)
+    {
+        if (engine != __atomic_load_n(&groupEngine, __ATOMIC_ACQUIRE)) {
+            return suspendResumeOriginal(engine, resume);
+        }
+        if (!resume) {
+            __atomic_store_n(&suspending, true, __ATOMIC_RELEASE);
+            if (field<UInt32>(engine, layout.stop.users[1]) == 0
+                && __atomic_exchange_n(&decDeferred, false, __ATOMIC_ACQ_REL))
+            {
+                releaseQueueOriginal(engine, VCNQueueLayout::DecodeChannel);
+                count("NRedVCNDecStopFlushed", decFlushedCount);
+            }
+            const bool ok = suspendResumeOriginal(engine, false);
+            if (__atomic_exchange_n(&decDeferred, false, __ATOMIC_ACQ_REL)) {
+                releaseQueueOriginal(engine, VCNQueueLayout::DecodeChannel);
+                count("NRedVCNDecStopFlushed", decFlushedCount);
+            }
+            __atomic_store_n(&suspending, false, __ATOMIC_RELEASE);
+            return ok;
+        }
+        __atomic_store_n(&decDeferred, false, __ATOMIC_RELEASE);
+        return suspendResumeOriginal(engine, true);
+    }
+
     bool recover(void* engine, UInt32 primary, UInt32& mask)
     {
         const auto active = activeQueues(engine);
+        const bool hadDeferred = __atomic_load_n(&decDeferred, __ATOMIC_ACQUIRE);
+        const auto stopMask = active | (hadDeferred ? 1U : 0U);
         UInt32 queues[Channels]{}, seen = 0;
         for (UInt32 ring = 0; ring < Channels; ++ring) {
             const auto queue = field<UInt32>(engine, layout.queues + ring * sizeof(Address));
             if (queue >= Channels || (seen & (1U << queue))) { return false; }
             seen |= 1U << queue;
             queues[ring] = queue;
-            if ((active & (1U << queue)) && (!field<void*>(engine, layout.rings + ring * sizeof(void*))
+            if ((stopMask & (1U << queue)) && (!field<void*>(engine, layout.rings + ring * sizeof(void*))
                 || !field<void*>(engine, layout.channels + ring * sizeof(void*)))) { return false; }
         }
         if (!(active & (1U << queues[primary]))) { return false; }
@@ -123,7 +206,7 @@ namespace
         for (UInt32 i = 0; i < Channels; ++i) {
             const auto ring = (primary + i) % Channels;
             const auto bit = 1U << queues[ring];
-            if (!(active & bit)) { continue; }
+            if (!(stopMask & bit)) { continue; }
             UInt32 affected = 0;
             const bool result = stopRing(engine, ring, &affected);
             // 原生 reset 在最后的 ring 重置前写入掩码。即使这一步失败，也要恢复已停的队列。
@@ -134,7 +217,8 @@ namespace
             }
             combined |= affected;
         }
-        ok = ok && stopped == active && activeQueues(engine) == active;
+        if (hadDeferred && (stopped & 1U)) { __atomic_store_n(&decDeferred, false, __ATOMIC_RELEASE); }
+        ok = ok && stopped == stopMask && activeQueues(engine) == active;
         if (ok && vmm) {
             Fault current{};
             if (readFault(vmm, MMHubID, &current) && current.address == before.address
@@ -144,10 +228,10 @@ namespace
             }
         }
 
-        // 失败时仅对已停止的队列调用原生 initHardware。
+        // 失败时仅对已停止且仍有用户的活跃队列调用原生 initHardware。
         bool restarted = false;
         for (UInt32 q = 0; q < Channels; ++q) {
-            if (!(stopped & (1U << q))) { continue; }
+            if (!(stopped & (1U << q)) || !(active & (1U << q))) { continue; }
             if (restartQueue(engine, VCNQueueLayout::DecodeChannel + q)) { restarted = true; }
             else { ok = false; }
         }
@@ -224,27 +308,47 @@ namespace
         const auto irq = resolver.method("__ZN29AMDRadeonX6000_AMDVCNHWEngine24enableTimestampInterruptEv");
         const auto stop = resolver.method("__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel");
         const auto init = resolver.symbol("__ZN30AMDRadeonX6000_AMDVCN2HWEngine12initHardwareE21eAMDAccelVideoChannel");
+        const auto release = resolver.symbol("__ZN30AMDRadeonX6000_AMDVCN2HWEngine15releaseHardwareE21eAMDAccelVideoChannel");
+        const auto suspend = resolver.symbol("__ZN29AMDRadeonX6000_AMDVCNHWEngine21setSuspendResumeStateEb");
         constexpr char guard[] = "\x83\xC6\xF8\x83\xFE\x02\x77\x27";
+        constexpr char releaseGuard[] = "\x83\xC6\xF8\x83\xFE\x02\x77";
         if (!reset.data || !irq.data || !resolver.image.contains(init, sizeof(guard))
-            || !matches(reinterpret_cast<const UInt8*>(init), guard)) { return false; }
+            || !matches(reinterpret_cast<const UInt8*>(init), guard)
+            || !resolver.image.contains(release, sizeof(releaseGuard))
+            || !matches(reinterpret_cast<const UInt8*>(release), releaseGuard)
+            || !suspend) { return false; }
         const auto action = resolver.image.method(init + sizeof(guard) - 1);
+        const auto releaseAction = resolver.image.method(release + sizeof(releaseGuard));
         const auto original = reinterpret_cast<Address>(reset.data);
         auto* slot = resolver.image.slot(table, original);
+        auto* initSlot = resolver.image.slot(table, init);
+        auto* releaseSlot = resolver.image.slot(table, release);
+        auto* suspendSlot = resolver.image.slot(table, suspend);
         EngineLayout checked{};
         return resolver.install([&] {
             EngineLayout next{};
             if (!resetABI(reset, irq, action, stop, next) || (checked.hardware && checked != next)) { return false; }
             checked = next;
-            return slot && resolver.image.slot(table, original) == slot
-                && resolver.image.slot(table, init)
+            return slot && initSlot && releaseSlot && suspendSlot
+                && resolver.image.slot(table, original) == slot
+                && resolver.image.slot(table, init) == initSlot
+                && resolver.image.slot(table, release) == releaseSlot
+                && resolver.image.slot(table, suspend) == suspendSlot
                 && resolver.image.slot(table, reinterpret_cast<Address>(irq.data))
-                && matches(reinterpret_cast<const UInt8*>(init), guard);
+                && matches(reinterpret_cast<const UInt8*>(init), guard)
+                && matches(reinterpret_cast<const UInt8*>(release), releaseGuard)
+                && releaseAction.find("\x41\xFF\x90\x18\x01\0\0\x85\xC0\x0F\x94\xC0");
         }, [&] {
             layout = checked;
             stopRing = reinterpret_cast<Reset>(reset.data);
             enableInterrupt = reinterpret_cast<Interrupt>(irq.data);
             restartQueue = reinterpret_cast<decltype(restartQueue)>(init);
+            releaseQueueOriginal = reinterpret_cast<decltype(releaseQueueOriginal)>(release);
+            suspendResumeOriginal = reinterpret_cast<decltype(suspendResumeOriginal)>(suspend);
             *slot = reinterpret_cast<Address>(resetEngine);
+            *initSlot = reinterpret_cast<Address>(initHardwareHook);
+            *releaseSlot = reinterpret_cast<Address>(releaseHardwareHook);
+            *suspendSlot = reinterpret_cast<Address>(suspendResumeHook);
         });
     }
 
@@ -529,6 +633,7 @@ void VCNRecovery::install(const RadeonImage::Resolver& resolver, Address table)
         replay = known && installReplay(resolver) ? 1 : Rejected;
     }
     red.setProp32("NRedVCNResetFix", reset);
+    red.setProp32("NRedVCNDecKeepAlive", reset == 1 ? 1U : 0U);
     red.setProp32("NRedVCNFenceReplayFix", replay);
 }
 
@@ -555,6 +660,8 @@ void VCNRecovery::unbind(void* engine)
     }
     if (__atomic_compare_exchange_n(&groupEngine, &engine, nullptr, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
         __atomic_store_n(&groupReplayUntilNs, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&decDeferred, false, __ATOMIC_RELEASE);
+        __atomic_store_n(&suspending, false, __ATOMIC_RELEASE);
         NRed::singleton().setProp32("NRedVCNResetGroupReady", 0);
     }
 }

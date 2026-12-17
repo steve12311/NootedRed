@@ -42,11 +42,13 @@ def fixture(major, root):
                       'AMDAccelChannel13replayBuffers', 'AMDAccelChannel16waitForTimestamp'],
          {'32AMDRadeonX5000_AMDVega10Hardware': {0x2E8: None}}),
         (sources[1], ['AMDHWEngine5resetE18', 'AMDVCNHWEngine24enableTimestamp', 'AMDVCNHWEngine9stopQueue',
+                      'AMDVCNHWEngine21setSuspendResumeState',
                       'VCN2HWEngine12initHardware', 'VCN2HWEngine15releaseHardware', 'VCN2HWEngine4freeEv',
                       'AMDAccelChannel16waitForTimestamp',
                       'AMDHWChannel4initEiP30', *[f'VCN2{c}Channel{m}' for c in ('Dec', 'Enc') for m in
                       ('27commitIndirect', '36initializeIndirect', '12generateNOPs')]],
          {'30AMDRadeonX6000_AMDVCN2HWEngine': {0x90: 'VCN2HWEngine4freeEv', 0x1E8: 'AMDHWEngine5resetE18',
+                                                   0x280: 'AMDVCNHWEngine21setSuspendResumeState',
                                                    0x2A8: 'AMDVCNHWEngine24enableTimestamp',
                                                    0x2D0: 'VCN2HWEngine12initHardware', 0x2D8: 'VCN2HWEngine15releaseHardware'},
           '32AMDRadeonX6000_AMDVCN2DecChannel': {0x2F8: 'VCN2DecChannel27commitIndirect'},

@@ -188,7 +188,8 @@ void native(UInt32 major) {
 
     const auto engineTable = r.table("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine");
     auto* init = slot("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine", 0x2D0);
-    const auto nativeInit = init[0], nativeRelease = init[1];
+    auto* suspend = slot("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine", 0x280);
+    const auto nativeInit = init[0], nativeRelease = init[1], nativeSuspend = *suspend;
     *init = 1;
     assert(!installReset(r, engineTable));
     *init = nativeInit;
@@ -205,15 +206,22 @@ void native(UInt32 major) {
     put(body, shift + 0x48, 0x1ACU);
     noReset = true;
     VCNRecovery::install(r, engineTable);
-    assert(*reset == originalReset && *dec != d && *enc != e && *llq == *enc);
+    assert(*reset == originalReset && init[0] == nativeInit && init[1] == nativeRelease && *suspend == nativeSuspend);
+    assert(*dec != d && *enc != e && *llq == *enc);
     assert(NRed::singleton().props["NRedVCNResetFix"] == 0);
+    assert(NRed::singleton().props["NRedVCNDecKeepAlive"] == 0);
     assert(NRed::singleton().props["NRedVCNFenceReplayFix"] == 1);
     noReset = false;
     noReplay = true;
     VCNRecovery::install(r, engineTable);
     assert(*reset != originalReset && layout.queues == 0x1A8);
     assert(reinterpret_cast<Address>(restartQueue) == nativeInit);
-    assert(init[0] == nativeInit && init[1] == nativeRelease);
+    assert(reinterpret_cast<Address>(releaseQueueOriginal) == nativeRelease);
+    assert(reinterpret_cast<Address>(suspendResumeOriginal) == nativeSuspend);
+    assert(init[0] == reinterpret_cast<Address>(initHardwareHook));
+    assert(init[1] == reinterpret_cast<Address>(releaseHardwareHook));
+    assert(*suspend == reinterpret_cast<Address>(suspendResumeHook));
+    assert(NRed::singleton().props["NRedVCNDecKeepAlive"] == 1);
     assert(!memcmp(stop.data, originalStop.data(), stop.size));
     noReplay = false;
     assert(NRed::singleton().props["NRedVCNResetFix"] == 1);
@@ -438,6 +446,108 @@ void fence() {
     puts("PASS VCN Dec/Enc/LLQ fence frames, group companion replay window, all IPI failures, normal IB and foreign engine");
 }
 
+void decKeepAlive() {
+    static std::vector<std::pair<char, UInt32>> log;
+    log.clear();
+    layout = {{{0x2B8, 0x2BC}, 0x10}, 0x18, 0x20, 0x40, 0x60};
+    decDeferred = false;
+    suspending = false;
+    decDeferredCount = decReusedCount = decFlushedCount = 0;
+    restartQueue = [](void*, UInt32 ch) { log.push_back({'I', ch}); return true; };
+    releaseQueueOriginal = [](void*, UInt32 ch) { log.push_back({'R', ch}); return true; };
+    suspendResumeOriginal = [](void* eng, bool resume) {
+        log.push_back({resume ? 'W' : 'S', 0});
+        if (!resume) {
+            if (field<UInt32>(eng, layout.stop.users[0]) > 0) { releaseHardwareHook(eng, 8); }
+            if (field<UInt32>(eng, layout.stop.users[1]) > 0) {
+                releaseHardwareHook(eng, 9);
+                releaseHardwareHook(eng, 10);
+            }
+            put(eng, layout.stop.enabled, UInt8{0});
+        } else {
+            put(eng, layout.stop.enabled, UInt8{1});
+        }
+        return true;
+    };
+    stopRing = [](void*, UInt32 ring, UInt32* mask) {
+        log.push_back({'T', ring});
+        *mask = 1U << ring;
+        return true;
+    };
+    enableInterrupt = [](void*) { return true; };
+
+    UInt8 eng[0x300]{};
+    for (UInt32 i = 0; i < 3; ++i) {
+        put(eng, layout.rings + i * sizeof(void*), static_cast<void*>(eng));
+        put(eng, layout.channels + i * sizeof(void*), static_cast<void*>(eng));
+        put(eng, layout.queues + i * sizeof(Address), i);
+    }
+    VCNRecovery::bind(eng, sizeof(eng));
+
+    // 1. Decode-only: stopQueue(8) releases immediately (no defer).
+    put(eng, layout.stop.enabled, UInt8{1});
+    put(eng, layout.stop.users[0], 0U);
+    put(eng, layout.stop.users[1], 0U);
+    assert(releaseHardwareHook(eng, 8));
+    assert(!decDeferred && log.size() == 1 && log[0] == std::pair('R', 8U));
+    log.clear();
+
+    // 2. Concurrent EncLLQ active: Dec stop deferred, Dec restart reused, Enc stop flushes Dec AFTER EncLLQ.
+    put(eng, layout.stop.users[1], 1U);
+    assert(initHardwareHook(eng, 8));
+    assert(log.size() == 1 && log[0] == std::pair('I', 8U));
+    log.clear();
+    put(eng, layout.stop.users[0], 0U);
+    assert(releaseHardwareHook(eng, 8));
+    assert(decDeferred && log.empty() && decDeferredCount == 1);
+    assert(initHardwareHook(eng, 8));
+    assert(!decDeferred && log.empty() && decReusedCount == 1);
+    put(eng, layout.stop.users[0], 0U);
+    assert(releaseHardwareHook(eng, 8));
+    assert(decDeferred && log.empty() && decDeferredCount == 2);
+    // Enc closes: users[1] -> 0, releaseHardware(9), releaseHardware(10) -> flushes 8 AFTER 10.
+    put(eng, layout.stop.users[1], 0U);
+    assert(releaseHardwareHook(eng, 9));
+    assert(releaseHardwareHook(eng, 10));
+    assert(!decDeferred && decFlushedCount == 1);
+    assert(log.size() == 3 && log[0] == std::pair('R', 9U) && log[1] == std::pair('R', 10U) && log[2] == std::pair('R', 8U));
+    log.clear();
+
+    // 3. System suspend while decDeferred == true & Enc active -> flushes Dec during suspend.
+    put(eng, layout.stop.users[1], 1U);
+    assert(releaseHardwareHook(eng, 8));
+    assert(decDeferred);
+    assert(suspendResumeHook(eng, false));
+    assert(!decDeferred && !suspending && decFlushedCount == 2);
+    assert(log.size() == 4 && log[0] == std::pair('S', 0U) && log[1] == std::pair('R', 9U)
+           && log[2] == std::pair('R', 10U) && log[3] == std::pair('R', 8U));
+    log.clear();
+
+    // 4. Resume + suspend while BOTH Dec & Enc active -> Dec NOT deferred during suspend.
+    assert(suspendResumeHook(eng, true));
+    put(eng, layout.stop.users[0], 1U);
+    put(eng, layout.stop.users[1], 1U);
+    assert(suspendResumeHook(eng, false));
+    assert(!decDeferred && log.size() == 5 && log[2] == std::pair('R', 8U));
+    log.clear();
+
+    // 5. TDR grouped reset while decDeferred == true & Enc active -> stops Dec+Enc+LLQ, restarts only Enc+LLQ, clears decDeferred.
+    put(eng, layout.stop.enabled, UInt8{1});
+    put(eng, layout.stop.users[0], 0U);
+    put(eng, layout.stop.users[1], 1U);
+    assert(releaseHardwareHook(eng, 8));
+    assert(decDeferred);
+    UInt32 mask = 0;
+    assert(resetEngine(eng, 2, &mask) && mask == 7U && !decDeferred);
+    assert(log.size() == 5 && log[0] == std::pair('T', 2U) && log[1] == std::pair('T', 0U)
+           && log[2] == std::pair('T', 1U) && log[3] == std::pair('I', 9U) && log[4] == std::pair('I', 10U));
+    log.clear();
+
+    VCNRecovery::unbind(eng);
+    assert(!decDeferred && !suspending);
+    puts("PASS VCN concurrent Dec keep-alive defer, reuse, flush, suspend/resume and TDR reset");
+}
+
 int main() {
     const RadeonImage overflow{UINTPTR_MAX - 1, 3};
     assert(!overflow.contains(UINTPTR_MAX, 1));
@@ -446,4 +556,5 @@ int main() {
     readback();
     recovery();
     fence();
+    decKeepAlive();
 }
