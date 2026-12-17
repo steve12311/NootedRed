@@ -4,6 +4,7 @@
 #include <VCNKernelData.hpp>
 #include <VCNQueueLayout.hpp>
 #include <VCNRecovery.hpp>
+#include <kern/clock.h>
 #include <libkern/c++/OSMetaClass.h>
 
 namespace
@@ -15,6 +16,9 @@ namespace
     constexpr UInt32 Channels = 3;
     constexpr UInt32 Rejected = ~UInt32{0};
     constexpr UInt32 MMHubID = 1;
+    constexpr UInt32 SubmitFlagSkipIB = 0x2;
+    constexpr UInt32 SubmitFlagReplay = 0x20;
+    constexpr UInt64 GroupReplayWindowNs = 5000000000ULL;
     struct EngineLayout
     {
         VCNQueueLayout::Layout stop;
@@ -31,7 +35,17 @@ namespace
     Commit decode{nullptr}, encode{nullptr};
     EngineLayout layout{};
     bool resetting{false};
+    bool replayFlagVerified{false};
+    UInt64 groupReplayUntilNs{0};
     UInt32 resets{}, groups{}, failures{}, irqFailures{}, faults{}, cleared{}, replays{}, replayFailures{};
+    UInt32 replaysDec{}, replaysEnc{}, groupReplaySkipped{};
+
+    UInt64 nowNs()
+    {
+        UInt64 ns{0};
+        absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+        return ns;
+    }
 
     template<typename T>
     T field(const void* object, size_t offset)
@@ -141,8 +155,17 @@ namespace
             count("NRedVCNResetIrqFailed", irqFailures);
             ok = false;
         }
-        if (!ok || activeQueues(engine) != active) { return false; }
-        if (active & (active - 1)) { count("NRedVCNResetGroupCount", groups); }
+        if (!ok || activeQueues(engine) != active) {
+            __atomic_store_n(&groupReplayUntilNs, 0, __ATOMIC_RELEASE);
+            return false;
+        }
+        if (active & (active - 1)) {
+            count("NRedVCNResetGroupCount", groups);
+            __atomic_store_n(&groupReplayUntilNs, nowNs() + GroupReplayWindowNs, __ATOMIC_RELEASE);
+        }
+        else {
+            __atomic_store_n(&groupReplayUntilNs, 0, __ATOMIC_RELEASE);
+        }
         mask = combined;
         return true;
     }
@@ -288,16 +311,31 @@ namespace
             && ipi.submit(service, queue, instance, frame) == 0;
     }
 
+    bool recordFenceSubmit(bool decodeChannel, bool groupReplay, const IPI& ipi, void* service, UInt32 queue,
+                           UInt32 instance, const Frame& spec, const void* source, UInt32 nopDwords, UInt32 stamp)
+    {
+        if (!submitFence(ipi, service, queue, instance, spec, source, nopDwords, stamp)) { return false; }
+        count("NRedVCNFenceReplayCount", replays);
+        if (decodeChannel) { count("NRedVCNFenceReplayDec", replaysDec); }
+        else { count("NRedVCNFenceReplayEnc", replaysEnc); }
+        if (groupReplay) { count("NRedVCNGroupReplaySkipped", groupReplaySkipped); }
+        return true;
+    }
+
     template<bool Decode>
     UInt32 commit(void* channel, void* info)
     {
         const auto original = Decode ? decode : encode;
-        constexpr UInt32 SkipIB = 2;
         auto* engine = __atomic_load_n(&replayEngine, __ATOMIC_ACQUIRE);
-        if (!engine || !channel || !info || field<void*>(channel, channelLayout.owner) != engine
-            || (!(field<UInt32>(info, 0) & SkipIB) && field<UInt32>(info, channelLayout.length))) {
+        if (!engine || !channel || !info || field<void*>(channel, channelLayout.owner) != engine) {
             return original(channel, info);
         }
+        const auto flags = field<UInt32>(info, 0);
+        const bool skipIB = (flags & SubmitFlagSkipIB) != 0 || field<UInt32>(info, channelLayout.length) == 0;
+        const auto until = __atomic_load_n(&groupReplayUntilNs, __ATOMIC_ACQUIRE);
+        const bool groupReplay = !skipIB && (flags & SubmitFlagReplay) != 0
+            && __atomic_load_n(&replayFlagVerified, __ATOMIC_ACQUIRE) && until != 0 && nowNs() <= until;
+        if (!skipIB && !groupReplay) { return original(channel, info); }
 
         const auto& spec = Decode ? DecodeFrame : EncodeFrame;
         const auto queue = field<UInt32>(channel, channelLayout.queue);
@@ -308,13 +346,13 @@ namespace
         IPI ipi{};
         if (service && source && instance == 0 && (Decode ? queue == 0 : queue == 1 || queue == 2)
             && field<UInt32>(channel, channelLayout.dwords) == spec.size / sizeof(UInt32) && ipi.resolve(service)
-            && submitFence(ipi, service, queue, instance, spec, source, field<UInt32>(channel, channelLayout.nop), stamp)) {
-            count("NRedVCNFenceReplayCount", replays);
+            && recordFenceSubmit(Decode, groupReplay, ipi, service, queue, instance, spec, source,
+                                 field<UInt32>(channel, channelLayout.nop), stamp)) {
             return stamp;
         }
-        // 原生空请求返回 0。提交失败不能再走会跳过 fence 却返回原时间戳的分支。
+        // 原生空请求返回 0。提交失败不能再走会跳过 fence 却返回原时间戳的分支；伴随重放失败则回退原路径。
         count("NRedVCNFenceReplayFail", replayFailures);
-        return 0;
+        return groupReplay ? original(channel, info) : 0;
     }
 
     bool frameABI(RadeonImage::Window code, RadeonImage::Window init, RadeonImage::Window nop,
@@ -457,12 +495,25 @@ void VCNRecovery::prepareFaultAccess(const RadeonImage::Resolver& resolver)
     });
     const auto read = resolver.method("__ZN25AMDRadeonX5000_AMDGFX9VMM14getVMFaultInfoE16eAMD_VM_HUB_TYPEPN23AMDRadeonX5000_AMDHWVMM13VM_FAULT_INFOE");
     const auto clear = resolver.method("__ZN25AMDRadeonX5000_AMDGFX9VMM12clearVMFaultE16eAMD_VM_HUB_TYPE");
-    if (!getter || !read.find("\x48\x8B\x55\xD0\x4C\x89\x22\x44\x89\x72\x14\x44\x89\xF1\xC1\xE9\x14\x83\xE1\x0F\x89\x4A\x08"
-                                 "\x44\x89\xF1\xC1\xE9\x12\x80\xE1\x01\x88\x4A\x0C\x41\xC1\xEE\x09\x41\x81\xE6\xFF\x01\0\0\x44\x89\x72\x10")
-        || !clear.find("\x89\xF0\xC6\x84\x07\x20\x12\0\0\x01")) { return; }
-    getVMM = reinterpret_cast<decltype(getVMM)>(*getter);
-    readFault = reinterpret_cast<decltype(readFault)>(read.data);
-    clearFault = reinterpret_cast<decltype(clearFault)>(clear.data);
+    if (getter && read.find("\x48\x8B\x55\xD0\x4C\x89\x22\x44\x89\x72\x14\x44\x89\xF1\xC1\xE9\x14\x83\xE1\x0F\x89\x4A\x08"
+                            "\x44\x89\xF1\xC1\xE9\x12\x80\xE1\x01\x88\x4A\x0C\x41\xC1\xEE\x09\x41\x81\xE6\xFF\x01\0\0\x44\x89\x72\x10")
+        && clear.find("\x89\xF0\xC6\x84\x07\x20\x12\0\0\x01")) {
+        getVMM = reinterpret_cast<decltype(getVMM)>(*getter);
+        readFault = reinterpret_cast<decltype(readFault)>(read.data);
+        clearFault = reinterpret_cast<decltype(clearFault)>(clear.data);
+    }
+
+    // 动态核验 AMDAccelChannel::replayBuffers 的 SubmitFlagReplay (0x20) 与 SubmitFlagSkipIB (0x02) 标志位写入同一 flags 字段，
+    // 供多队列联合复位后 5s 窗口内安全拦截伴随通道的重放 IB，打破双 PID 乒乓复位死循环。
+    const auto replay = resolver.method("__ZN30AMDRadeonX5000_AMDAccelChannel13replayBuffersEP11IOAccelTask", 0x400);
+    auto* flag20 = RadeonImage::match(replay, "\xFF\x90\x80\x01\0\0\x80\x8D????\x20");
+    auto* flag02 = RadeonImage::match(replay, "\x80\x8D????\x02\xC7\x85????\0\0\0\0");
+    const bool verified = flag20 && flag02 && flag20 < flag02
+        && field<SInt32>(flag02, 2) < -4
+        && field<SInt32>(flag20, 8) == field<SInt32>(flag02, 2)
+        && field<SInt32>(flag02, 9) == field<SInt32>(flag02, 2) + 4;
+    __atomic_store_n(&replayFlagVerified, verified, __ATOMIC_RELEASE);
+    NRed::singleton().setProp32("NRedVCNReplayFlagVerified", verified ? 1U : 0U);
 }
 
 void VCNRecovery::install(const RadeonImage::Resolver& resolver, Address table)
@@ -499,9 +550,11 @@ void VCNRecovery::unbind(void* engine)
 {
     void* expected = engine;
     if (__atomic_compare_exchange_n(&replayEngine, &expected, nullptr, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&groupReplayUntilNs, 0, __ATOMIC_RELEASE);
         NRed::singleton().setProp32("NRedVCNFenceReplayReady", 0);
     }
     if (__atomic_compare_exchange_n(&groupEngine, &engine, nullptr, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&groupReplayUntilNs, 0, __ATOMIC_RELEASE);
         NRed::singleton().setProp32("NRedVCNResetGroupReady", 0);
     }
 }

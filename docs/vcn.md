@@ -146,6 +146,9 @@ Apple TV 在线观看的密钥请求及系统网络／音频 panic 需要独立�
 | `NRedVCNResetFailed`、`NRedVCNResetIrqFailed` | 恢复失败次数、其中时间戳中断恢复失败的次数 |
 | `NRedVCNFaultCount`、`NRedVCNFaultCleared` | 复位时观测到的 MMHUB 故障次数、调用清除接口的次数 |
 | `NRedVCNFenceReplayCount`、`NRedVCNFenceReplayFail` | 仅 Fence 提交的成功与失败次数 |
+| `NRedVCNFenceReplayDec`、`NRedVCNFenceReplayEnc` | 按解码/编码通道拆分的仅 Fence 提交成功次数 |
+| `NRedVCNReplayFlagVerified`、`NRedVCNGroupReplaySkipped` | `replayBuffers` 的 `0x20`/`0x02` 标志位核验状态（1 表示通过）、联合复位 5 秒窗口内拦截伴随重放的次数 |
+| `NRedVCNWaitBridge`、`NRedVCNWaitBridgeCalls` | X6000 → X5000 `waitForTimestamp` 跨驱动桥接安装状态及转发调用次数 |
 
 计数在首次发生相应事件时发布。实机对照应固定码流与并发负载，每次只切换[一项参数](boot-arguments.md)，
 比较编解码并发、Metal 并发和睡眠唤醒后的故障计数增量、超时和输出内容。安装状态不能证明页错误已消失。

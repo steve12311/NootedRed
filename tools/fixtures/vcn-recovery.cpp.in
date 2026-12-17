@@ -47,6 +47,9 @@ struct OSMetaClass {
     UInt32 size;
     UInt32 getClassSize() const { return size; }
 };
+UInt64 fakeClockNs = 1000000000ULL;
+UInt64 mach_absolute_time() { return fakeClockNs; }
+void absolutetime_to_nanoseconds(UInt64 abstime, UInt64* ns) { *ns = abstime; }
 RADEON_IMAGE
 #include <MMHub.hpp>
 #include <VCNRecovery.cpp>
@@ -118,13 +121,22 @@ void native(UInt32 major) {
     assert(end + field<UInt32>(dma, end-4) == (old ? 0x499U : 0x45BU) + distance);
 
     getVMM = nullptr;
+    replayFlagVerified = false;
     auto* getter = slot(VCNKernelData::Table5000, 0x2E8);
     getter[1] = *getter;
     VCNRecovery::prepareFaultAccess(r);
-    assert(!getVMM);
+    assert(!getVMM && replayFlagVerified && NRed::singleton().props["NRedVCNReplayFlagVerified"] == 1);
     *getter = 1;
+    auto replayFn = r.method("__ZN30AMDRadeonX5000_AMDAccelChannel13replayBuffersEP11IOAccelTask", 0x400);
+    auto* flag20 = RadeonImage::match(replayFn, "\xFF\x90\x80\x01\0\0\x80\x8D????\x20");
+    assert(flag20);
+    flag20[12] ^= 1;
     VCNRecovery::prepareFaultAccess(r);
-    assert(getVMM && readFault && clearFault);
+    assert(getVMM && readFault && clearFault && !replayFlagVerified && NRed::singleton().props["NRedVCNReplayFlagVerified"] == 0);
+    flag20[12] ^= 1;
+    VCNRecovery::prepareFaultAccess(r);
+    assert(getVMM && readFault && clearFault && replayFlagVerified && NRed::singleton().props["NRedVCNReplayFlagVerified"] == 1);
+    replayFlagVerified = false;
     VCNRecovery::setHWLibs(r.image);
     auto table = patcher.symbols.at("ttl") + 16;
     channelLayout.query = 0x90;
@@ -292,15 +304,21 @@ void recovery() {
         assert(resetEngine(engine, primary, &mask) == (expected != 0));
         assert(mask == expected && trace == steps);
     };
+    fakeClockNs = 5000000000ULL;
     run(1, 0, 0, 99, 0x100, {0,7,8,20});
+    assert(groupReplayUntilNs == 0);
     run(0, 3, 2, 99, 0x600, {2,1,7,9,10,20});
+    assert(groupReplayUntilNs == fakeClockNs + GroupReplayWindowNs);
     run(1, 4, 1, 99, 0x700, {1,2,0,7,8,9,10,20});
+    assert(groupReplayUntilNs == fakeClockNs + GroupReplayWindowNs);
     run(1, 1, 0, 10, 0, {0});
+    assert(groupReplayUntilNs == 0);
     run(1, 1, 0, 11, 0, {0,1,8,20});
     run(1, 1, 0, 1, 0, {0,1,8,9,20});
     run(1, 1, 0, 9, 0, {0,1,2,7,8,9,10,20});
     run(1, 1, 0, 20, 0, {0,1,2,7,8,9,10,20});
     run(1, 0, 0, 30, 0x100, {0,8,20});
+    assert(groupReplayUntilNs == 0);
     run(1, 0, 0, 50, 0x100, {0,7,8,20});
     assert(groups == 2 && irqFailures == 1 && failures == 5);
     put(engine, 0x1B0, 1U);
@@ -376,9 +394,48 @@ void fence() {
     put(info, 0, 0U);
     put(info, 0x4C, 0U);
     assert(commit<false>(channel, info) == 0 && replayFailures == 2 && !replays);
+    // Group-reset companion SubmitFlagReplay (0x20) with non-zero IB:
+    // 1) Inside 5s window & verified, missing IPI falls back cleanly to original (42) and counts failure.
+    put(info, 0, SubmitFlagReplay);
+    put(info, 0x4C, 0x40U);
+    replayFlagVerified = true;
+    fakeClockNs = 20000000000ULL;
+    groupReplayUntilNs = fakeClockNs + GroupReplayWindowNs;
+    assert(commit<true>(channel, info) == 42 && replayFailures == 3);
+    // 2) Normal submit (flags = 0, ibSize > 0) inside window is never intercepted.
+    put(info, 0, 0U);
+    assert(commit<true>(channel, info) == 42 && replayFailures == 3);
+    // 3) Expired window or unverified flag passes through without triggering fence path.
+    put(info, 0, SubmitFlagReplay);
+    fakeClockNs = groupReplayUntilNs + 1;
+    assert(commit<true>(channel, info) == 42 && replayFailures == 3);
+    fakeClockNs = groupReplayUntilNs - 1;
+    replayFlagVerified = false;
+    assert(commit<true>(channel, info) == 42 && replayFailures == 3);
+    // 4) Positive per-channel & groupReplay counter accounting via recordFenceSubmit.
+    failAt = 0;
+    step = 0;
+    queue = 0;
+    assert(recordFenceSubmit(true, false, ipi, nullptr, 0, 0, DecodeFrame, source, 2, 77));
+    assert(NRed::singleton().props["NRedVCNFenceReplayCount"] == 1);
+    assert(NRed::singleton().props["NRedVCNFenceReplayDec"] == 1);
+    assert(NRed::singleton().props.count("NRedVCNGroupReplaySkipped") == 0);
+    step = 0;
+    queue = 0;
+    assert(recordFenceSubmit(true, true, ipi, nullptr, 0, 0, DecodeFrame, source, 2, 77));
+    assert(NRed::singleton().props["NRedVCNFenceReplayCount"] == 2);
+    assert(NRed::singleton().props["NRedVCNFenceReplayDec"] == 2);
+    assert(NRed::singleton().props["NRedVCNGroupReplaySkipped"] == 1);
+    step = 0;
+    queue = 2;
+    assert(recordFenceSubmit(false, true, ipi, nullptr, 2, 0, EncodeFrame, source, 1, 77));
+    assert(NRed::singleton().props["NRedVCNFenceReplayCount"] == 3);
+    assert(NRed::singleton().props["NRedVCNFenceReplayEnc"] == 1);
+    assert(NRed::singleton().props["NRedVCNGroupReplaySkipped"] == 2);
     VCNRecovery::unbind(memory);
+    assert(groupReplayUntilNs == 0);
     assert(commit<true>(channel, info) == 42);
-    puts("PASS VCN Dec/Enc/LLQ fence frames, all IPI failures, normal IB and foreign engine");
+    puts("PASS VCN Dec/Enc/LLQ fence frames, group companion replay window, all IPI failures, normal IB and foreign engine");
 }
 
 int main() {

@@ -34,6 +34,8 @@ namespace
     mach_vm_address_t       clientStart5000{0}, clientStop5000{0}, clientStart6000{0}, clientStop6000{0};
     mach_vm_address_t       copy5000{0}, copy6000{0}, sml5000{0}, sml6000{0};
     mach_vm_address_t       signalOriginal{0};
+    mach_vm_address_t       wait5000{0}, wait6000Original{0};
+    UInt32                  waitBridgeCalls{0};
     void                    (*notifyAccess)(void*){nullptr};
     OSMetaClass*            engineClass{nullptr};
     OSMetaClass*            sharedClass{nullptr};
@@ -224,6 +226,36 @@ namespace
         else {
             reinterpret_cast<void (*)(void*)>(signalOriginal)(hardware);
         }
+    }
+
+    // X6000 的 setSuspendResumeState 与 submitCPMsg 会直接调用 X6000::AMDAccelChannel::waitForTimestamp，
+    // 该函数存在 6 处相对 X5000 AMDGFX9Hardware 错位的虚表调用（如 +0x3B0 误调 getASICHangState 导致空指针崩溃，
+    // +0x2A0 误调 invalidateDevice）。将桥接的 X5000 通道转发回原生 X5000 实现，其余保持原路径。
+    bool waitForTimestampBridge(void* self, UInt32 stamp)
+    {
+        if (VCN::allocated() && wait5000 && self && safeCastOriginal && pairs[2].oldClass) {
+            const auto cast = reinterpret_cast<OSMetaClassBase* (*)(const OSMetaClassBase*, const OSMetaClass*)>(
+                safeCastOriginal);
+            if (cast(static_cast<const OSMetaClassBase*>(self), pairs[2].oldClass)) {
+                const auto calls = __atomic_add_fetch(&waitBridgeCalls, 1U, __ATOMIC_RELAXED);
+                if (calls <= 64U) { NRed::singleton().setProp32("NRedVCNWaitBridgeCalls", calls); }
+                return reinterpret_cast<bool (*)(void*, UInt32)>(wait5000)(self, stamp);
+            }
+        }
+        return reinterpret_cast<bool (*)(void*, UInt32)>(wait6000Original)(self, stamp);
+    }
+
+    bool installWaitForTimestampBridge(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
+    {
+        if (!wait5000) { return false; }
+        KernelPatcher::RouteRequest route{
+            "__ZN30AMDRadeonX6000_AMDAccelChannel16waitForTimestampEj",
+            waitForTimestampBridge,
+            wait6000Original,
+        };
+        const auto installed = patcher.routeMultiple(id, &route, 1, slide, size);
+        patcher.clearError();
+        return installed;
     }
 
     void bindEngine(void* engine)
@@ -471,7 +503,12 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
             patcher.clearError();
             has5000 = ok;
         }
-        if (ok) { VCNRecovery::prepareFaultAccess({patcher, id, {slide, size}}); }
+        if (ok) {
+            const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
+            const auto waitMethod = resolver.method("__ZN30AMDRadeonX5000_AMDAccelChannel16waitForTimestampEj");
+            wait5000 = reinterpret_cast<mach_vm_address_t>(waitMethod.data);
+            VCNRecovery::prepareFaultAccess(resolver);
+        }
     }
     else {
         ok &= resolve(patcher, id, "__ZN30AMDRadeonX6000_AMDVCN2HWEngine10gMetaClassE", engineClass, slide, size);
@@ -489,6 +526,9 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
         }
         has6000 = hooks = ok;
         NRed::singleton().setProp32("NRedVCNIdleGfxOffFix", ok);
+        const auto waitBridged = ok && installWaitForTimestampBridge(patcher, id, slide, size);
+        NRed::singleton().setProp32("NRedVCNWaitBridge", waitBridged ? 1U : 0U);
+        if (waitBridged) { NRed::singleton().setProp32("NRedVCNWaitBridgeCalls", 0); }
     }
     NRed::singleton().setProp32(old ? "NRedVCNX5000Prepared" : "NRedVCNX6000Prepared", ok);
     SYSLOG("VCN", "%s prepared=%u ready=%u", old ? "X5000" : "X6000", ok, ready());
