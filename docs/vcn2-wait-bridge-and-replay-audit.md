@@ -1,8 +1,13 @@
 # 2026-12-15 VCN2 意外重启根因排查与跨驱动全面审计报告
 
-> 适用分支：`v1.0.0-pre-release.3-vcn2`（基于上游 `steve12311/NootedRed` `v1.0.0-pre-release.3` / `0194d72`）  
-> 适用环境：Lenovo Yoga 14s ACH 2021 / AMD Ryzen 7 5800H（Cezanne APU，VCN 2.0，PCI `1002:1638`）/ macOS 26.7.3（Build `25G342`）  
-> 证据来源：`/Library/Logs/DiagnosticReports/` 实机崩溃日志 + `/System/Library/KernelCollections/SystemKernelExtensions.kc` 本机内核镜像实时反汇编（`AMDRadeonX5000`、`AMDRadeonX6000`、`AMDRadeonX5000HWLibs`）  
+本文记录 [PR #25](https://github.com/steve12311/NootedRed/pull/25) 分支的实现和审计。合入版的队列排空和重放保护见 [VCN 说明](vcn.md#诊断与回退)。
+
+> 适用分支：`v1.0.0-pre-release.3-vcn2`（基于上游 `steve12311/NootedRed` `v1.0.0-pre-release.3` / `0194d72`）
+>
+> 适用环境：Lenovo Yoga 14s ACH 2021 / AMD Ryzen 7 5800H（Cezanne APU，VCN 2.0，PCI `1002:1638`）/ macOS 26.7.3（Build `25G342`）
+>
+> 证据来源：`/Library/Logs/DiagnosticReports/` 实机崩溃日志 + `/System/Library/KernelCollections/SystemKernelExtensions.kc` 本机内核镜像实时反汇编（`AMDRadeonX5000`、`AMDRadeonX6000`、`AMDRadeonX5000HWLibs`）
+>
 > 原则：**所有结论均以日志原始字段或实时反汇编指令/偏移为直接依据，不做猜测；尚未闭环的边界问题明确标注。**
 
 ---

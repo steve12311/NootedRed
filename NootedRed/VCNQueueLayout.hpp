@@ -12,6 +12,7 @@ namespace VCNQueueLayout
     {
         UInt32 users[2];
         UInt32 enabled;
+        UInt32 releaseSlot;
         bool operator==(const Layout&) const = default;
     };
 
@@ -93,6 +94,133 @@ namespace VCNQueueLayout
         layout.users[0] = users;
         layout.users[1] = users + sizeof(UInt32);
         layout.enabled = flag;
+        layout.releaseSlot = releaseSlot;
         return true;
+    }
+
+    struct DrainLayout
+    {
+        Layout stop;
+        UInt32 accelerator, channels[3], submitted;
+    };
+
+    inline bool calls(const UInt8* instruction, const UInt8* target)
+    {
+        return instruction[0] == 0xE8
+            && reinterpret_cast<uintptr_t>(instruction + 5)
+                + static_cast<uintptr_t>(static_cast<SInt32>(read32(instruction + 1)))
+                == reinterpret_cast<uintptr_t>(target);
+    }
+
+    // 用原生休眠路径核对硬件队列、加速通道和最后提交时间戳的布局。
+    inline bool readSuspend(const UInt8* code, size_t size, const UInt8* wait, DrainLayout& layout)
+    {
+        constexpr UInt8 loadChannel[] = {0x48, 0x8B, 0xBB};
+        constexpr UInt8 lookup[] = {0x48, 0x85, 0xFF, 0x74, 0x2E, 0x4C, 0x8B, 0x73};
+        constexpr UInt8 getIndex[] = {0x48, 0x8B, 0x07, 0xFF, 0x90};
+        constexpr UInt8 getChannel[] = {0x49, 0x8B, 0x0E, 0x4C, 0x89, 0xF7, 0x89, 0xC6, 0xFF, 0x91};
+        constexpr UInt8 loadStamp[] = {0x48, 0x85, 0xC0, 0x74, 0x0E, 0x8B, 0xB0};
+        constexpr UInt8 callWait[] = {0x48, 0x89, 0xC7, 0xE8};
+        constexpr UInt8 release[] = {0x48, 0x8B, 0x03, 0x48, 0x89, 0xDF, 0xBE};
+        constexpr UInt8 releaseCall[] = {0xFF, 0x90};
+        size_t matches = 0;
+        for (size_t i = 0; i + 75 <= size; ++i) {
+            const auto* block = code + i;
+            if (memcmp(block, loadChannel, sizeof(loadChannel))
+                || memcmp(block + 7, lookup, sizeof(lookup))
+                || memcmp(block + 16, getIndex, sizeof(getIndex))
+                || memcmp(block + 25, getChannel, sizeof(getChannel))
+                || memcmp(block + 39, loadStamp, sizeof(loadStamp))
+                || memcmp(block + 50, callWait, sizeof(callWait))
+                || memcmp(block + 58, release, sizeof(release))
+                || memcmp(block + 69, releaseCall, sizeof(releaseCall)) || read32(block + 71) != layout.stop.releaseSlot) { continue; }
+            const auto channel = read32(block + 65);
+            if (channel < DecodeChannel || channel > EncodeChannel + 1 || !calls(block + 53, wait)) { continue; }
+            const auto index = channel - DecodeChannel;
+            const auto field = read32(block + 3);
+            const auto getIndexSlot = read32(block + 21);
+            const auto getChannelSlot = read32(block + 35);
+            const auto stamp = read32(block + 46);
+            if ((matches & (1U << index)) || !field || field > 0xFFF8 || field % sizeof(void*)
+                || block[15] < sizeof(void*) || block[15] >= 0x80 || block[15] % sizeof(void*)
+                || getIndexSlot != 0x120 || getChannelSlot != 0x1A0
+                || !stamp || stamp > 0xFFFC || stamp % alignof(UInt32)
+                || (matches && (layout.accelerator != block[15] || layout.submitted != stamp))) { return false; }
+            layout.accelerator = block[15];
+            layout.channels[index] = field;
+            layout.submitted = stamp;
+            matches |= 1U << index;
+        }
+        return matches == 7 && layout.channels[1] == layout.channels[0] + sizeof(void*)
+            && layout.channels[2] == layout.channels[1] + sizeof(void*);
+    }
+
+    struct AccelChannels
+    {
+        UInt32 array, count, submitted;
+        bool operator==(const AccelChannels&) const = default;
+
+        static constexpr UInt32 Capacity = 128;
+    };
+
+    // 复位后的原生等待先核对通道索引，再从加速器的通道数组读最后提交时间戳。
+    inline bool readAccelChannels(const UInt8* code, size_t size, const UInt8* wait, AccelChannels& out)
+    {
+        constexpr UInt8 LoadCount[] = {0x48, 0x8B, 0x43, 0x18, 0x8B, 0x88};
+        constexpr UInt8 BoundedIndex[] = {0x49, 0x39, 0xCE, 0x73, 0x0A, 0x4A, 0x8B, 0xBC, 0xF0};
+        constexpr UInt8 LoadSubmitted[] = {0xEB, 0x02, 0x31, 0xFF, 0x8B, 0xB7};
+        constexpr UInt8 NextChannel[] = {0x49, 0xFF, 0xC6, 0x4D, 0x39, 0xF7};
+        bool found = false;
+        AccelChannels layout{};
+        for (size_t i = 0; i + 44 <= size; ++i) {
+            const auto* block = code + i;
+            if (memcmp(block, LoadCount, sizeof(LoadCount))
+                || memcmp(block + 10, BoundedIndex, sizeof(BoundedIndex))
+                || memcmp(block + 23, LoadSubmitted, sizeof(LoadSubmitted))
+                || !calls(block + 33, wait) || memcmp(block + 38, NextChannel, sizeof(NextChannel))) { continue; }
+            if (found) { return false; }
+            layout = {read32(block + 19), read32(block + 6), read32(block + 29)};
+            if (layout.array < sizeof(void*) || layout.array % sizeof(void*) || layout.count > 0xFFFC
+                || layout.count != layout.array + AccelChannels::Capacity * sizeof(void*)
+                || layout.submitted < sizeof(void*) || layout.submitted > 0xFFFC
+                || layout.submitted % alignof(UInt32)) { return false; }
+            found = true;
+        }
+        if (found) { out = layout; }
+        return found;
+    }
+
+    constexpr UInt32 ChannelIndexSlot = 0x120;
+    constexpr UInt8 ChannelIndexGetter[] = {0x55, 0x48, 0x89, 0xE5, 0x8B, 0x47, 0x0C, 0x5D, 0xC3};
+    constexpr UInt8 SuspendLookup[] = {0x48, 0x8B, 0x07, 0xFF, 0x90, 0x20, 0x01, 0, 0,
+                                       0x49, 0x8B, 0x0E, 0x4C, 0x89, 0xF7, 0x89, 0xC6,
+                                       0xFF, 0x91, 0xA0, 0x01, 0, 0};
+    constexpr size_t SuspendLookups = 8;
+
+    inline bool findSuspendLookups(const UInt8* code, size_t size, UInt32 accelerator,
+                                   size_t (&offsets)[SuspendLookups])
+    {
+        constexpr UInt8 LoadAccelerator[] = {0x4C, 0x8B, 0x73};
+        size_t found = 0;
+        size_t checked[SuspendLookups]{};
+        for (size_t i = 0; i + sizeof(SuspendLookup) <= size; ++i) {
+            if (memcmp(code + i, SuspendLookup, sizeof(SuspendLookup))) { continue; }
+            if (found == SuspendLookups || i < 4 || memcmp(code + i - 4, LoadAccelerator, sizeof(LoadAccelerator))
+                || code[i - 1] != accelerator) { return false; }
+            checked[found++] = i;
+        }
+        if (found != SuspendLookups) { return false; }
+        memcpy(offsets, checked, sizeof(checked));
+        return true;
+    }
+
+    inline void replaceSuspendLookup(UInt8* site, uintptr_t lookup)
+    {
+        // rdi 指向硬件通道，r14 指向加速器。保留 rax 返回值和调用后的原生判空。
+        constexpr UInt8 Call[] = {0x4C, 0x89, 0xF6, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0};
+        static_assert(sizeof(uintptr_t) == 8 && sizeof(Call) <= sizeof(SuspendLookup));
+        memcpy(site, Call, sizeof(Call));
+        memcpy(site + 5, &lookup, sizeof(lookup));
+        memset(site + sizeof(Call), 0x90, sizeof(SuspendLookup) - sizeof(Call));
     }
 }

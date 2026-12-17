@@ -3,6 +3,7 @@
 #include <Headers/kern_iokit.hpp>
 #include <Headers/kern_util.hpp>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOWorkLoop.h>
 #include <IOKit/pci/IOPCIDevice.h>
 #include <Kexts.hpp>
 #include <NRed.hpp>
@@ -11,6 +12,7 @@
 #include <VCNCapabilities.hpp>
 #include <VCNKernelData.hpp>
 #include <VCNKernelProfiles.hpp>
+#include <VCNQueueLayout.hpp>
 #include <VCNRecovery.hpp>
 #include <VP9Probe.hpp>
 #include <libkern/OSKextLib.h>
@@ -26,6 +28,9 @@ namespace
     static const char*      path = "/System/Library/Extensions/AMDRadeonX6000.kext/Contents/MacOS/AMDRadeonX6000";
     KernelPatcher::KextInfo x6000{"com.apple.kext.AMDRadeonX6000",  &path, 1, {true}, {},
                                   KernelPatcher::KextInfo::Unloaded};
+    const char* ioAccelPath = "/System/Library/Extensions/IOAcceleratorFamily2.kext/Contents/MacOS/IOAcceleratorFamily2";
+    KernelPatcher::KextInfo ioAccel{"com.apple.iokit.IOAcceleratorFamily2", &ioAccelPath, 1, {true}, {},
+                                    KernelPatcher::KextInfo::Unloaded};
     bool                    requested{false}, has5000{false}, has6000{false}, hooks{false}, engineAllocated{false};
     bool                    loadAttempted{false}, loadCompleted{false};
     mach_vm_address_t       acceleratorStartOriginal{0};
@@ -34,8 +39,6 @@ namespace
     mach_vm_address_t       clientStart5000{0}, clientStop5000{0}, clientStart6000{0}, clientStop6000{0};
     mach_vm_address_t       copy5000{0}, copy6000{0}, sml5000{0}, sml6000{0};
     mach_vm_address_t       signalOriginal{0};
-    mach_vm_address_t       wait5000{0}, wait6000Original{0};
-    UInt32                  waitBridgeCalls{0};
     void                    (*notifyAccess)(void*){nullptr};
     OSMetaClass*            engineClass{nullptr};
     OSMetaClass*            sharedClass{nullptr};
@@ -59,6 +62,24 @@ namespace
     {
         return requested && VCNCapabilities::rejection(NRed::singleton().getDeviceID(), currentKernelVersion()) == 0;
     }
+
+    using WaitForTimestamp = bool (*)(void*, UInt32);
+    WaitForTimestamp wait5000{nullptr};
+    mach_vm_address_t wait6000Original{0};
+    UInt32 waitBridgeCalls{0};
+    constexpr char Wait5000[] = "__ZN30AMDRadeonX5000_AMDAccelChannel16waitForTimestampEj";
+    constexpr char Wait6000[] = "__ZN30AMDRadeonX6000_AMDAccelChannel16waitForTimestampEj";
+
+    constexpr char StopQueue[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine9stopQueueE21eAMDAccelVideoChannel";
+    constexpr char SuspendResume[] = "__ZN29AMDRadeonX6000_AMDVCNHWEngine21setSuspendResumeStateEb";
+    constexpr char ResetAndReplay5000[] = "__ZN30AMDRadeonX5000_AMDAccelChannel22resetHardwareAndReplayEv";
+    constexpr char ResetAndReplay6000[] = "__ZN30AMDRadeonX6000_AMDAccelChannel22resetHardwareAndReplayEv";
+    RadeonImage x5000Image{}, x6000Image{};
+    VCNQueueLayout::AccelChannels channels5000{}, channels6000{};
+    VCNQueueLayout::DrainLayout drainLayout{};
+    mach_vm_address_t stopQueueOriginal{0};
+    UInt32 workLoopOwner{0};
+    IOWorkLoop* (*hardwareWorkLoop)(const IOService*){nullptr};
 
     // 在加速器上发布已就绪的 VP9 解码能力。
     struct VP9ServiceSink
@@ -150,6 +171,233 @@ namespace
         return nullptr;
     }
 
+    OSMetaClassBase* nativeCast(const OSMetaClassBase* object, const OSMetaClass* target)
+    {
+        using Cast = OSMetaClassBase* (*)(const OSMetaClassBase*, const OSMetaClass*);
+        return reinterpret_cast<Cast>(safeCastOriginal)(object, target);
+    }
+
+    bool waitForTimestampBridge(void* channel, UInt32 timestamp)
+    {
+        if (channel && VCN::allocated() && nativeCast(static_cast<OSMetaClassBase*>(channel), pairs[2].oldClass)) {
+            const auto calls = __atomic_add_fetch(&waitBridgeCalls, 1U, __ATOMIC_RELAXED);
+            if (calls <= 64) { NRed::singleton().setProp32("NRedVCNWaitBridgeCalls", calls); }
+            return wait5000(channel, timestamp);
+        }
+        return reinterpret_cast<WaitForTimestamp>(wait6000Original)(channel, timestamp);
+    }
+
+    bool installWaitBridge(const RadeonImage::Resolver& resolver)
+    {
+        if (!wait5000 || !resolver.method(Wait6000).data) { return false; }
+        KernelPatcher::RouteRequest route{Wait6000, waitForTimestampBridge, wait6000Original};
+        const bool installed = resolver.patcher.routeMultiple(resolver.id, &route, 1, resolver.image.start,
+                                                               resolver.image.size);
+        resolver.patcher.clearError();
+        return installed;
+    }
+
+    struct QueueWorkLoop : IOWorkLoop
+    {
+        static bool tryEnter(IOWorkLoop* loop) { return (loop->*&QueueWorkLoop::tryCloseGate)(); }
+        static void leave(IOWorkLoop* loop) { (loop->*&QueueWorkLoop::openGate)(); }
+    };
+
+    struct QueueGate
+    {
+        IOWorkLoop* loop;
+        bool entered{false};
+
+        bool enter() { return loop->inGate() || (entered = QueueWorkLoop::tryEnter(loop)); }
+        void leave()
+        {
+            if (entered) { QueueWorkLoop::leave(loop); }
+            entered = false;
+        }
+    };
+
+    mach_vm_address_t queueSlot(const void* object, size_t slot)
+    {
+        return RadeonImage::read<mach_vm_address_t>(RadeonImage::read<const void*>(object, 0), slot);
+    }
+
+    LIBKERN_RETURNS_NOT_RETAINED OSMetaClassBase* getChannelForHardware(
+        const void* hardware, const OSMetaClassBase* accelerator, const VCNQueueLayout::AccelChannels& layout, bool old)
+    {
+        if (!hardware || !accelerator || !layout.array) { return nullptr; }
+        const auto getter = queueSlot(hardware, VCNQueueLayout::ChannelIndexSlot);
+        const auto* acceleratorClass = old ? pairs[0].oldClass : pairs[0].newClass;
+        if ((!x5000Image.contains(getter, sizeof(VCNQueueLayout::ChannelIndexGetter))
+             && !x6000Image.contains(getter, sizeof(VCNQueueLayout::ChannelIndexGetter)))
+            || memcmp(reinterpret_cast<const void*>(getter), VCNQueueLayout::ChannelIndexGetter,
+                      sizeof(VCNQueueLayout::ChannelIndexGetter))
+            || layout.count + sizeof(UInt32) > acceleratorClass->getClassSize()) { return nullptr; }
+        const auto number = RadeonImage::read<UInt32>(hardware, VCNQueueLayout::ChannelIndexGetter[6]);
+        const auto count = RadeonImage::read<UInt32>(accelerator, layout.count);
+        if (number >= count || count > VCNQueueLayout::AccelChannels::Capacity) { return nullptr; }
+        const auto* channel = RadeonImage::read<OSMetaClassBase*>(accelerator, layout.array + number * sizeof(void*));
+        return channel ? nativeCast(channel, old ? pairs[2].oldClass : pairs[2].newClass) : nullptr;
+    }
+
+    LIBKERN_RETURNS_NOT_RETAINED OSMetaClassBase* suspendChannel(const void* hardware, const OSMetaClassBase* accelerator)
+    {
+        if (!accelerator) { return nullptr; }
+        if (nativeCast(accelerator, pairs[0].oldClass)) {
+            return getChannelForHardware(hardware, accelerator, channels5000, true);
+        }
+        if (nativeCast(accelerator, pairs[0].newClass)) {
+            return getChannelForHardware(hardware, accelerator, channels6000, false);
+        }
+        return nullptr;
+    }
+
+    LIBKERN_RETURNS_NOT_RETAINED OSMetaClassBase* getDrainChannel(void* engine, IOService* accelerator, UInt32 queue)
+    {
+        auto* hardware = RadeonImage::read<void*>(engine, drainLayout.channels[queue]);
+        return getChannelForHardware(hardware, accelerator, channels5000, true);
+    }
+
+    enum class QueueDrainResult { Skipped, Completed, TimestampChanged };
+
+    QueueDrainResult waitForQueue(void* engine, IOService* accelerator, UInt32 first, QueueGate& gate)
+    {
+        const auto usersOffset = drainLayout.stop.users[first == 0 ? 0 : 1];
+        if (RadeonImage::read<UInt8>(engine, drainLayout.stop.enabled) != 1
+            || !RadeonImage::read<UInt32>(engine, usersOffset)) { return QueueDrainResult::Skipped; }
+
+        const auto end = first == 0 ? 1U : 3U;
+        OSMetaClassBase* channels[3]{};
+        UInt32 submitted[3]{};
+        for (auto i = first; i < end; ++i) {
+            channels[i] = getDrainChannel(engine, accelerator, i);
+            if (!channels[i]) { return QueueDrainResult::Skipped; }
+            submitted[i] = RadeonImage::read<UInt32>(channels[i], drainLayout.submitted);
+        }
+        for (auto i = first; i < end; ++i) { static_cast<OSObject*>(channels[i])->retain(); }
+
+        // 等待完成事件时释放本钩子取得的 gate，调用方持有的 gate 由调用方管理。
+        gate.leave();
+        auto result = QueueDrainResult::Skipped;
+        bool completed = true;
+        for (auto i = first; i < end && completed; ++i) { completed = wait5000(channels[i], submitted[i]); }
+        if (completed && gate.enter() && engine == __atomic_load_n(&bridgedEngine, __ATOMIC_ACQUIRE)
+            && RadeonImage::read<IOService*>(engine, drainLayout.accelerator) == accelerator
+            && RadeonImage::read<void*>(accelerator, workLoopOwner) && hardwareWorkLoop(accelerator) == gate.loop
+            && RadeonImage::read<UInt8>(engine, drainLayout.stop.enabled) == 1) {
+            const auto users = RadeonImage::read<UInt32>(engine, usersOffset);
+            if (users) {
+                result = QueueDrainResult::Completed;
+                for (auto i = first; i < end; ++i) {
+                    if (getDrainChannel(engine, accelerator, i) != channels[i]) {
+                        result = QueueDrainResult::Skipped;
+                        break;
+                    }
+                    if (users == 1 && RadeonImage::read<UInt32>(channels[i], drainLayout.submitted) != submitted[i]) {
+                        result = QueueDrainResult::TimestampChanged;
+                    }
+                }
+            }
+        }
+        for (auto i = first; i < end; ++i) { static_cast<OSObject*>(channels[i])->release(); }
+        return result;
+    }
+
+    bool drainLayoutFits()
+    {
+        const auto engineSize = engineClass->getClassSize();
+        return drainLayout.accelerator + sizeof(void*) <= engineSize
+            && drainLayout.channels[2] + sizeof(void*) <= engineSize
+            && drainLayout.stop.users[1] + sizeof(UInt32) <= engineSize
+            && workLoopOwner + sizeof(void*) <= pairs[0].oldClass->getClassSize()
+            && drainLayout.submitted + sizeof(UInt32) <= pairs[2].oldClass->getClassSize();
+    }
+
+    bool stopQueue(void* engine, UInt32 channel)
+    {
+        const auto original = reinterpret_cast<bool (*)(void*, UInt32)>(stopQueueOriginal);
+        if (channel < VCNQueueLayout::DecodeChannel || channel > VCNQueueLayout::EncodeChannel + 1
+            || !engine || engine != __atomic_load_n(&bridgedEngine, __ATOMIC_ACQUIRE) || !drainLayoutFits()) {
+            return original(engine, channel);
+        }
+
+        auto* accelerator = RadeonImage::read<IOService*>(engine, drainLayout.accelerator);
+        if (!accelerator || !nativeCast(accelerator, pairs[0].oldClass)
+            || !RadeonImage::read<void*>(accelerator, workLoopOwner)) {
+            return original(engine, channel);
+        }
+        auto* loop = hardwareWorkLoop(accelerator);
+        if (!loop) { return original(engine, channel); }
+        accelerator->retain();
+        loop->retain();
+        QueueGate gate{loop};
+        const auto first = channel == VCNQueueLayout::DecodeChannel ? 0U : 1U;
+        auto result = gate.enter() ? waitForQueue(engine, accelerator, first, gate) : QueueDrainResult::Skipped;
+        for (unsigned retries = 0; result == QueueDrainResult::TimestampChanged && retries < 3; ++retries) {
+            result = waitForQueue(engine, accelerator, first, gate);
+        }
+        if (result != QueueDrainResult::Completed) { gate.leave(); }
+        const bool stopped = original(engine, channel);
+        gate.leave();
+        loop->release();
+        accelerator->release();
+        return stopped;
+    }
+
+    void prepareDrainWorkLoop(const RadeonImage::Resolver& resolver)
+    {
+        const auto getter = resolver.method("__ZNK22IOGraphicsAccelerator219getHardwareWorkLoopEv");
+        constexpr char LoadOwner[] = "\x55\x48\x89\xE5\x48\x8B\x87";
+        constexpr char LoadLoop[] = "\x48\x8B\x40\x58\x5D\xC3";
+        constexpr size_t OwnerOffset = sizeof(LoadOwner) - 1;
+        constexpr size_t LoopOffset = OwnerOffset + sizeof(UInt32);
+        if (getter.size < LoopOffset + sizeof(LoadLoop) - 1 || memcmp(getter.data, LoadOwner, OwnerOffset)
+            || memcmp(getter.data + LoopOffset, LoadLoop, sizeof(LoadLoop) - 1)) { return; }
+        const auto owner = RadeonImage::read<UInt32>(getter.data, OwnerOffset);
+        if (owner < sizeof(void*) || owner > 0xFFF8 || owner % sizeof(void*)) { return; }
+        workLoopOwner = owner;
+        hardwareWorkLoop = reinterpret_cast<decltype(hardwareWorkLoop)>(getter.data);
+    }
+
+    bool installSuspendLookup(const RadeonImage::Resolver& resolver)
+    {
+        const auto stop = resolver.method(StopQueue);
+        const auto suspend = resolver.method(SuspendResume, 0x500);
+        const auto replay = resolver.method(ResetAndReplay6000);
+        const auto wait = resolver.symbol(Wait6000);
+        VCNQueueLayout::AccelChannels channels{};
+        VCNQueueLayout::DrainLayout checked{};
+        if (!channels5000.array || !stop.data || !suspend.data || !replay.data || !wait
+            || !VCNQueueLayout::readAccelChannels(replay.data, replay.size, reinterpret_cast<const UInt8*>(wait),
+                                                  channels)
+            || !VCNQueueLayout::readStop(stop.data, stop.size, checked.stop)
+            || !VCNQueueLayout::readSuspend(suspend.data, suspend.size, reinterpret_cast<const UInt8*>(wait), checked)
+            || checked.submitted != channels.submitted || checked.submitted != channels5000.submitted) {
+            return false;
+        }
+
+        size_t offsets[VCNQueueLayout::SuspendLookups]{};
+        return resolver.install([&] {
+            return VCNQueueLayout::findSuspendLookups(suspend.data, suspend.size, checked.accelerator, offsets);
+        }, [&] {
+            x6000Image = resolver.image;
+            channels6000 = channels;
+            drainLayout = checked;
+            for (const auto offset : offsets) {
+                VCNQueueLayout::replaceSuspendLookup(suspend.data + offset, reinterpret_cast<uintptr_t>(suspendChannel));
+            }
+        });
+    }
+
+    bool installQueueDrain(const RadeonImage::Resolver& resolver)
+    {
+        if (!hardwareWorkLoop || !drainLayout.submitted) { return false; }
+        KernelPatcher::RouteRequest route{StopQueue, stopQueue, stopQueueOriginal};
+        const bool installed = resolver.patcher.routeMultiple(resolver.id, &route, 1, resolver.image.start,
+                                                               resolver.image.size);
+        resolver.patcher.clearError();
+        return installed;
+    }
+
     bool verifyKernelABI(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size, bool old)
     {
         if (size < 16 || slide > ~mach_vm_address_t{0} - size) { return false; }
@@ -226,36 +474,6 @@ namespace
         else {
             reinterpret_cast<void (*)(void*)>(signalOriginal)(hardware);
         }
-    }
-
-    // X6000 的 setSuspendResumeState 与 submitCPMsg 会直接调用 X6000::AMDAccelChannel::waitForTimestamp，
-    // 该函数存在 6 处相对 X5000 AMDGFX9Hardware 错位的虚表调用（如 +0x3B0 误调 getASICHangState 导致空指针崩溃，
-    // +0x2A0 误调 invalidateDevice）。将桥接的 X5000 通道转发回原生 X5000 实现，其余保持原路径。
-    bool waitForTimestampBridge(void* self, UInt32 stamp)
-    {
-        if (VCN::allocated() && wait5000 && self && safeCastOriginal && pairs[2].oldClass) {
-            const auto cast = reinterpret_cast<OSMetaClassBase* (*)(const OSMetaClassBase*, const OSMetaClass*)>(
-                safeCastOriginal);
-            if (cast(static_cast<const OSMetaClassBase*>(self), pairs[2].oldClass)) {
-                const auto calls = __atomic_add_fetch(&waitBridgeCalls, 1U, __ATOMIC_RELAXED);
-                if (calls <= 64U) { NRed::singleton().setProp32("NRedVCNWaitBridgeCalls", calls); }
-                return reinterpret_cast<bool (*)(void*, UInt32)>(wait5000)(self, stamp);
-            }
-        }
-        return reinterpret_cast<bool (*)(void*, UInt32)>(wait6000Original)(self, stamp);
-    }
-
-    bool installWaitForTimestampBridge(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
-    {
-        if (!wait5000) { return false; }
-        KernelPatcher::RouteRequest route{
-            "__ZN30AMDRadeonX6000_AMDAccelChannel16waitForTimestampEj",
-            waitForTimestampBridge,
-            wait6000Original,
-        };
-        const auto installed = patcher.routeMultiple(id, &route, 1, slide, size);
-        patcher.clearError();
-        return installed;
     }
 
     void bindEngine(void* engine)
@@ -424,7 +642,10 @@ void VCN::setVP9Ready(const bool available)
 void VCN::init()
 {
     requested = checkKernelArgument("-NRedVideoFix");
-    if (requested) { lilu.onKextLoadForce(&x6000); }
+    if (requested) {
+        lilu.onKextLoadForce(&x6000);
+        lilu.onKextLoadForce(&ioAccel);
+    }
 }
 bool VCN::ready()
 {
@@ -450,6 +671,10 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
     if (!supported()) { return; }
     if (id == kextRadeonX5000HWLibs.loadIndex) {
         VCNRecovery::setHWLibs({slide, size});
+        return;
+    }
+    if (id == ioAccel.loadIndex) {
+        prepareDrainWorkLoop({patcher, id, {slide, size}});
         return;
     }
     const auto old = id == kextRadeonX5000.loadIndex;
@@ -505,9 +730,14 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
         }
         if (ok) {
             const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
-            const auto waitMethod = resolver.method("__ZN30AMDRadeonX5000_AMDAccelChannel16waitForTimestampEj");
-            wait5000 = reinterpret_cast<mach_vm_address_t>(waitMethod.data);
+            wait5000 = reinterpret_cast<WaitForTimestamp>(resolver.method(Wait5000).data);
+            const auto replay = resolver.method(ResetAndReplay5000);
+            if (wait5000 && replay.data && VCNQueueLayout::readAccelChannels(
+                    replay.data, replay.size, reinterpret_cast<const UInt8*>(wait5000), channels5000)) {
+                x5000Image = resolver.image;
+            }
             VCNRecovery::prepareFaultAccess(resolver);
+            VCNRecovery::prepareReplayFlags(resolver);
         }
     }
     else {
@@ -518,17 +748,19 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
         ok &= resolve(patcher, id, "__ZN42AMDRadeonX6000_AMDGFX10GraphicsAccelerator15newVideoContextEv", newVideo6000,
                       slide, size);
         ok &= resolve(patcher, id, "__ZN31AMDRadeonX6000_IAMDSMLInterface18createSMLInterfaceEj", sml6000, slide, size);
-        if (ok) { ok = install(patcher, id, slide, size); }
+        const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
+        const bool waitBridge = ok && installWaitBridge(resolver);
+        NRed::singleton().setProp32("NRedVCNWaitBridge", waitBridge);
+        const bool suspendLookup = waitBridge && installSuspendLookup(resolver);
+        NRed::singleton().setProp32("NRedVCNSuspendLookup", suspendLookup);
+        ok = suspendLookup && install(patcher, id, slide, size);
         if (ok) {
-            const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
             installEngineFree(resolver);
             VCNRecovery::install(resolver, engineVtable);
+            NRed::singleton().setProp32("NRedVCNQueueDrain", installQueueDrain(resolver));
         }
         has6000 = hooks = ok;
         NRed::singleton().setProp32("NRedVCNIdleGfxOffFix", ok);
-        const auto waitBridged = ok && installWaitForTimestampBridge(patcher, id, slide, size);
-        NRed::singleton().setProp32("NRedVCNWaitBridge", waitBridged ? 1U : 0U);
-        if (waitBridged) { NRed::singleton().setProp32("NRedVCNWaitBridgeCalls", 0); }
     }
     NRed::singleton().setProp32(old ? "NRedVCNX5000Prepared" : "NRedVCNX6000Prepared", ok);
     SYSLOG("VCN", "%s prepared=%u ready=%u", old ? "X5000" : "X6000", ok, ready());

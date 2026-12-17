@@ -18,7 +18,8 @@ def main():
     vcn = (ROOT / 'NootedRed/VCN.cpp').read_text()
     functions = '\n'.join(function(vcn, prefix) for prefix in [
         'bool supported()', 'bool VCN::ready()', 'bool  VCN::allocated()', 'void* VCN::allocateEngine()',
-        'OSMetaClassBase* safeCast(', 'void* createSML(', 'void signalWork(', 'bool waitForTimestampBridge('])
+        'OSMetaClassBase* safeCast(', 'void* createSML(', 'void signalWork(', 'OSMetaClassBase* nativeCast(',
+        'bool waitForTimestampBridge('])
     allocation = function((ROOT / 'NootedRed/X5000.cpp').read_text(), 'bool X5000::allocateHWEngines(')
     fixture = r'''
 #include <array>
@@ -55,7 +56,9 @@ Pair pairs[4]{};
 OSMetaClass engine;OSMetaClass* engineClass=&engine;
 static void* boundEngine;
 static void bindEngine(void* object){boundEngine=object;}
-mach_vm_address_t safeCastOriginal=0,sml5000=0,sml6000=0,signalOriginal=0,wait5000=0,wait6000Original=0;
+using WaitForTimestamp = bool (*)(void*, UInt32);
+WaitForTimestamp wait5000=nullptr;
+mach_vm_address_t safeCastOriginal=0,sml5000=0,sml6000=0,signalOriginal=0,wait6000Original=0;
 UInt32 waitBridgeCalls=0;
 void (*notifyAccess)(void*)=nullptr;
 namespace VCN {bool ready();bool allocated();void* allocateEngine();}
@@ -83,7 +86,7 @@ int main(){
     safeCastOriginal=reinterpret_cast<uintptr_t>(stockCast);
     sml5000=reinterpret_cast<uintptr_t>(stockSML);sml6000=reinterpret_cast<uintptr_t>(nativeSML);
     signalOriginal=reinterpret_cast<uintptr_t>(nativeSignal);notifyAccess=notify;
-    wait5000=reinterpret_cast<uintptr_t>(mockWait5000);wait6000Original=reinterpret_cast<uintptr_t>(mockWait6000);
+    wait5000=mockWait5000;wait6000Original=reinterpret_cast<uintptr_t>(mockWait6000);
     Object engineObject,pm4Object,sdmaObject;
     auto& x=X5000::singleton();x.pm4.object=&pm4Object;x.sdma.object=&sdmaObject;
     for(unsigned minor:{0U,1U,6U,7U,99U})for(unsigned id:{0x15E7U,0x1636U,0x1638U,0x164CU}){

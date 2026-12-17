@@ -132,6 +132,14 @@ Hackintool 检查曾触发 VCN0Dec 未完成与 WindowServer 看门狗，仍需�
 Apple TV 在线观看的密钥请求及系统网络／音频 panic 需要独立验收，renderer 选择修正
 尚不能证明这些故障已解决。
 
+## 并发编解码时的解码环
+
+在使用 VCN2 桥接引擎的设备上，`VCNDecKeepAlive` 在编码仍有用户时延后复位最后一个解码会话的硬件环。再次打开解码会复用该环。最后一个编码会话关闭或系统进入休眠时补发原生释放。联合复位先停止活跃的编码环，再停止已延后释放的解码环，仅重启仍有用户的队列。
+
+挂钩安装前核对引擎的 `initHardware`、`releaseHardware` 和 `setSuspendResumeState`。安装条件不满足时保留原有联合复位。`-NRedNoVCNResetFix` 同时关闭联合复位和解码环延后释放。
+
+合入版已核对 Darwin 23（`23J631`）、24（`24H241`）和 25（`25G429`）的原生驱动样本。实际休眠唤醒和并发负载待用合入版验证。两份上游报告记录原 PR 的实现和实测结果。[并发解码停止分析](vcn2-concurrent-dec-stop-mmhub-fault-rca.md) · [时间戳桥接与重放审计](vcn2-wait-bridge-and-replay-audit.md)
+
 ## 诊断与回退
 
 用 `ioreg -l -w0 -r -n IGPU | rg 'NRed(MMHub|VCN)'` 读取诊断。
@@ -146,9 +154,13 @@ Apple TV 在线观看的密钥请求及系统网络／音频 panic 需要独立�
 | `NRedVCNResetFailed`、`NRedVCNResetIrqFailed` | 恢复失败次数、其中时间戳中断恢复失败的次数 |
 | `NRedVCNFaultCount`、`NRedVCNFaultCleared` | 复位时观测到的 MMHUB 故障次数、调用清除接口的次数 |
 | `NRedVCNFenceReplayCount`、`NRedVCNFenceReplayFail` | 仅 Fence 提交的成功与失败次数 |
-| `NRedVCNFenceReplayDec`、`NRedVCNFenceReplayEnc` | 按解码/编码通道拆分的仅 Fence 提交成功次数 |
-| `NRedVCNReplayFlagVerified`、`NRedVCNGroupReplaySkipped` | `replayBuffers` 的 `0x20`/`0x02` 标志位核验状态（1 表示通过）、联合复位 5 秒窗口内拦截伴随重放的次数 |
-| `NRedVCNWaitBridge`、`NRedVCNWaitBridgeCalls` | X6000 → X5000 `waitForTimestamp` 跨驱动桥接安装状态及转发调用次数 |
+| `NRedVCNFenceReplayDec`、`NRedVCNFenceReplayEnc` | 解码队列的仅 Fence 提交成功次数、普通与低延迟编码队列的成功次数之和 |
+| `NRedVCNReplayFlagVerified`、`NRedVCNGroupReplaySkipped` | 原生重放标志和分支校验状态。伴随缓冲区在其队列成功完成联合复位后的 5 秒内仅提交 Fence，成功时递增计数 |
+| `NRedVCNWaitBridge`、`NRedVCNWaitBridgeCalls` | X6000 向 X5000 的时间戳桥接安装状态，转发计数最多发布到 64 |
+| `NRedVCNSuspendLookup`、`NRedVCNQueueDrain` | 休眠通道查找与关闭会话时等候队列完成的安装状态 |
+| `NRedVCNDecKeepAlive` | 1 表示解码环延后释放的三个挂钩均已安装 |
+| `NRedVCNDecStopDeferred`、`NRedVCNDecStartReused` | 延后释放、复用解码环的次数 |
+| `NRedVCNDecStopFlushed`、`NRedVCNDecStopFlushFailed` | 补发原生解码环释放的成功与失败次数 |
 
 计数在首次发生相应事件时发布。实机对照应固定码流与并发负载，每次只切换[一项参数](boot-arguments.md)，
 比较编解码并发、Metal 并发和睡眠唤醒后的故障计数增量、超时和输出内容。安装状态不能证明页错误已消失。

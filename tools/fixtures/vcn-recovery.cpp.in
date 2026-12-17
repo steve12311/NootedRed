@@ -36,6 +36,11 @@ struct NRed {
 };
 struct Version { UInt32 value; UInt32 major() const { return value; } } version;
 Version currentKernelVersion() { return version; }
+UInt64 ticks = 10;
+UInt64 mach_absolute_time() { return ticks; }
+void clock_interval_to_deadline(UInt32 interval, UInt32 scale, UInt64* result) {
+    *result = ticks + UInt64{interval} * scale;
+}
 bool noReset, noReplay;
 bool checkKernelArgument(const char* key) {
     if (!strcmp(key, "-NRedNoVCNResetFix")) { return noReset; }
@@ -47,9 +52,6 @@ struct OSMetaClass {
     UInt32 size;
     UInt32 getClassSize() const { return size; }
 };
-UInt64 fakeClockNs = 1000000000ULL;
-UInt64 mach_absolute_time() { return fakeClockNs; }
-void absolutetime_to_nanoseconds(UInt64 abstime, UInt64* ns) { *ns = abstime; }
 RADEON_IMAGE
 #include <MMHub.hpp>
 #include <VCNRecovery.cpp>
@@ -121,22 +123,31 @@ void native(UInt32 major) {
     assert(end + field<UInt32>(dma, end-4) == (old ? 0x499U : 0x45BU) + distance);
 
     getVMM = nullptr;
-    replayFlagVerified = false;
     auto* getter = slot(VCNKernelData::Table5000, 0x2E8);
     getter[1] = *getter;
     VCNRecovery::prepareFaultAccess(r);
-    assert(!getVMM && replayFlagVerified && NRed::singleton().props["NRedVCNReplayFlagVerified"] == 1);
+    assert(!getVMM);
     *getter = 1;
-    auto replayFn = r.method("__ZN30AMDRadeonX5000_AMDAccelChannel13replayBuffersEP11IOAccelTask", 0x400);
-    auto* flag20 = RadeonImage::match(replayFn, "\xFF\x90\x80\x01\0\0\x80\x8D????\x20");
-    assert(flag20);
-    flag20[12] ^= 1;
     VCNRecovery::prepareFaultAccess(r);
-    assert(getVMM && readFault && clearFault && !replayFlagVerified && NRed::singleton().props["NRedVCNReplayFlagVerified"] == 0);
-    flag20[12] ^= 1;
-    VCNRecovery::prepareFaultAccess(r);
-    assert(getVMM && readFault && clearFault && replayFlagVerified && NRed::singleton().props["NRedVCNReplayFlagVerified"] == 1);
-    replayFlagVerified = false;
+    assert(getVMM && readFault && clearFault);
+    const auto replay = r.method("__ZN30AMDRadeonX5000_AMDAccelChannel13replayBuffersEP11IOAccelTask");
+    for (const auto* flag : {replay.find("\x80\x8D\xB8\xFE\xFF\xFF\x20"),
+                             replay.find("\x80\x8D\xB8\xFE\xFF\xFF\x02")}) {
+        assert(flag);
+        auto* byte = const_cast<UInt8*>(flag) + 6;
+        *byte ^= 1;
+        VCNRecovery::prepareReplayFlags(r);
+        assert(!replayFlagsVerified);
+        *byte ^= 1;
+    }
+    auto* culprit = replay.find("\x0F\xBA\x65\xD4\x08\x72\x06\x4C\x3B\x75\xB8\x75\x2C");
+    assert(culprit);
+    culprit[12] ^= 1;
+    VCNRecovery::prepareReplayFlags(r);
+    assert(!replayFlagsVerified);
+    culprit[12] ^= 1;
+    VCNRecovery::prepareReplayFlags(r);
+    assert(replayFlagsVerified && NRed::singleton().props["NRedVCNReplayFlagVerified"] == 1);
     VCNRecovery::setHWLibs(r.image);
     auto table = patcher.symbols.at("ttl") + 16;
     channelLayout.query = 0x90;
@@ -190,19 +201,20 @@ void native(UInt32 major) {
     auto* init = slot("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine", 0x2D0);
     auto* suspend = slot("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine", 0x280);
     const auto nativeInit = init[0], nativeRelease = init[1], nativeSuspend = *suspend;
+    bool keepAlive = false;
     *init = 1;
-    assert(!installReset(r, engineTable));
+    assert(!installReset(r, engineTable, keepAlive));
     *init = nativeInit;
     auto* reset = slot("__ZTV30AMDRadeonX6000_AMDVCN2HWEngine", 0x1E8);
     const auto originalReset = *reset;
     reset[1] = *reset;
-    assert(!installReset(r, engineTable));
+    assert(!installReset(r, engineTable, keepAlive));
     *reset++ = 1;
     auto* body = reinterpret_cast<UInt8*>(originalReset);
     memmove(body + 4 + shift, body + 4, 0x1B0);
     memset(body + 4, 0x90, shift);
     put(body, shift + 0x1E, 0x1A8U);
-    assert(!installReset(r, engineTable));
+    assert(!installReset(r, engineTable, keepAlive));
     put(body, shift + 0x48, 0x1ACU);
     noReset = true;
     VCNRecovery::install(r, engineTable);
@@ -213,11 +225,32 @@ void native(UInt32 major) {
     assert(NRed::singleton().props["NRedVCNFenceReplayFix"] == 1);
     noReset = false;
     noReplay = true;
+    auto* mode = reinterpret_cast<UInt8*>(nativeRelease) + 32;
+    assert(*mode == 1);
+    mutate = mode;
+    VCNRecovery::install(r, engineTable);
+    assert(*reset != originalReset && init[0] == nativeInit && init[1] == nativeRelease && *suspend == nativeSuspend);
+    assert(NRed::singleton().props["NRedVCNDecKeepAlive"] == 0);
+    *mode ^= 1;
+    mutate = nullptr;
+    *reset = originalReset;
+    auto* wrongSlot = suspend + 1;
+    *wrongSlot = nativeSuspend;
+    assert(installReset(r, engineTable, keepAlive) && !keepAlive);
+    assert(init[0] == nativeInit && init[1] == nativeRelease && *suspend == nativeSuspend);
+    *wrongSlot = 1;
+    *reset = originalReset;
+    auto* suspendBody = reinterpret_cast<UInt8*>(nativeSuspend);
+    size_t lookups[VCNQueueLayout::SuspendLookups]{};
+    assert(VCNQueueLayout::findSuspendLookups(suspendBody, 0x500, 0x20, lookups));
+    for (auto offset : lookups) {
+        VCNQueueLayout::replaceSuspendLookup(suspendBody + offset, 0x0123456789ABCDEFULL);
+    }
     VCNRecovery::install(r, engineTable);
     assert(*reset != originalReset && layout.queues == 0x1A8);
     assert(reinterpret_cast<Address>(restartQueue) == nativeInit);
-    assert(reinterpret_cast<Address>(releaseQueueOriginal) == nativeRelease);
-    assert(reinterpret_cast<Address>(suspendResumeOriginal) == nativeSuspend);
+    assert(reinterpret_cast<Address>(releaseQueue) == nativeRelease);
+    assert(reinterpret_cast<Address>(suspendResume) == nativeSuspend);
     assert(init[0] == reinterpret_cast<Address>(initHardwareHook));
     assert(init[1] == reinterpret_cast<Address>(releaseHardwareHook));
     assert(*suspend == reinterpret_cast<Address>(suspendResumeHook));
@@ -227,7 +260,7 @@ void native(UInt32 major) {
     assert(NRed::singleton().props["NRedVCNResetFix"] == 1);
     assert(NRed::singleton().props["NRedVCNFenceReplayFix"] == 0);
     assert(*dec != d && *enc != e && *llq == *enc && !writing);
-    printf("PASS Darwin %u MMIO/SDMA, fault ABI, reset, three replay slots and HWLibs\n", major);
+    printf("PASS Darwin %u MMIO/SDMA, fault ABI, reset, decode keep-alive, three replay slots and HWLibs\n", major);
     cursor = 0;
     patcher.symbols.clear();
     memset(memory, 0, sizeof(memory));
@@ -302,6 +335,8 @@ void recovery() {
     assert(!groupEngine);
     VCNRecovery::unbind(engine);
     VCNRecovery::bind(engine, sizeof(engine));
+    replayFlagsVerified = true;
+    replayEngine = engine;
     auto run = [&](UInt32 dec, UInt32 enc, UInt32 primary, UInt32 failure, UInt32 expected,
                    std::vector<UInt32> steps) {
         put(engine, layout.stop.users[0], dec);
@@ -312,23 +347,27 @@ void recovery() {
         assert(resetEngine(engine, primary, &mask) == (expected != 0));
         assert(mask == expected && trace == steps);
     };
-    fakeClockNs = 5000000000ULL;
     run(1, 0, 0, 99, 0x100, {0,7,8,20});
-    assert(groupReplayUntilNs == 0);
+    assert(!groupReplayDeadline[0] && !groupReplayDeadline[1] && !groupReplayDeadline[2]);
+    replayFlagsVerified = false;
     run(0, 3, 2, 99, 0x600, {2,1,7,9,10,20});
-    assert(groupReplayUntilNs == fakeClockNs + GroupReplayWindowNs);
+    assert(!groupReplayDeadline[0] && !groupReplayDeadline[1] && !groupReplayDeadline[2]);
+    replayFlagsVerified = true;
     run(1, 4, 1, 99, 0x700, {1,2,0,7,8,9,10,20});
-    assert(groupReplayUntilNs == fakeClockNs + GroupReplayWindowNs);
+    assert(groupReplayDeadline[0] == ticks + 5000000000ULL
+        && groupReplayDeadline[1] == groupReplayDeadline[0] && groupReplayDeadline[2] == groupReplayDeadline[0]);
     run(1, 1, 0, 10, 0, {0});
-    assert(groupReplayUntilNs == 0);
+    assert(!groupReplayDeadline[0] && !groupReplayDeadline[1] && !groupReplayDeadline[2]);
+    run(0, 3, 2, 99, 0x600, {2,1,7,9,10,20});
+    assert(!groupReplayDeadline[0] && groupReplayDeadline[1] == ticks + 5000000000ULL
+        && groupReplayDeadline[2] == groupReplayDeadline[1]);
     run(1, 1, 0, 11, 0, {0,1,8,20});
     run(1, 1, 0, 1, 0, {0,1,8,9,20});
     run(1, 1, 0, 9, 0, {0,1,2,7,8,9,10,20});
     run(1, 1, 0, 20, 0, {0,1,2,7,8,9,10,20});
     run(1, 0, 0, 30, 0x100, {0,8,20});
-    assert(groupReplayUntilNs == 0);
     run(1, 0, 0, 50, 0x100, {0,7,8,20});
-    assert(groups == 2 && irqFailures == 1 && failures == 5);
+    assert(groups == 3 && irqFailures == 1 && failures == 5);
     put(engine, 0x1B0, 1U);
     run(1, 1, 0, 99, 0, {});
     put(engine, 0x1B0, 2U);
@@ -397,155 +436,119 @@ void fence() {
     put(info, 0x4C, 2U);
     VCNRecovery::bind(memory, 0x300);
     assert(commit<true>(channel, info) == 42);
+    put(info, 0, Replay);
+    assert(commit<true>(channel, info) == 42);
+    groupReplayDeadline[1] = ticks;
+    assert(commit<true>(channel, info) == 42);
+    groupReplayDeadline[0] = ticks;
+    replayFlagsVerified = false;
+    assert(commit<true>(channel, info) == 42);
+    replayFlagsVerified = true;
+    assert(commit<true>(channel, info) == 0 && replayFailures == 1);
+    ++ticks;
+    assert(commit<true>(channel, info) == 42);
+    groupReplayDeadline[0] = ticks + 1;
+    put(info, 0, 0U);
+    assert(commit<true>(channel, info) == 42);
     put(info, 0, 2U);
     assert(commit<true>(channel, info) == 0);
     put(info, 0, 0U);
     put(info, 0x4C, 0U);
-    assert(commit<false>(channel, info) == 0 && replayFailures == 2 && !replays);
-    // Group-reset companion SubmitFlagReplay (0x20) with non-zero IB:
-    // 1) Inside 5s window & verified, missing IPI falls back cleanly to original (42) and counts failure.
-    put(info, 0, SubmitFlagReplay);
-    put(info, 0x4C, 0x40U);
-    replayFlagVerified = true;
-    fakeClockNs = 20000000000ULL;
-    groupReplayUntilNs = fakeClockNs + GroupReplayWindowNs;
-    assert(commit<true>(channel, info) == 42 && replayFailures == 3);
-    // 2) Normal submit (flags = 0, ibSize > 0) inside window is never intercepted.
-    put(info, 0, 0U);
-    assert(commit<true>(channel, info) == 42 && replayFailures == 3);
-    // 3) Expired window or unverified flag passes through without triggering fence path.
-    put(info, 0, SubmitFlagReplay);
-    fakeClockNs = groupReplayUntilNs + 1;
-    assert(commit<true>(channel, info) == 42 && replayFailures == 3);
-    fakeClockNs = groupReplayUntilNs - 1;
-    replayFlagVerified = false;
-    assert(commit<true>(channel, info) == 42 && replayFailures == 3);
-    // 4) Positive per-channel & groupReplay counter accounting via recordFenceSubmit.
-    failAt = 0;
-    step = 0;
-    queue = 0;
-    assert(recordFenceSubmit(true, false, ipi, nullptr, 0, 0, DecodeFrame, source, 2, 77));
-    assert(NRed::singleton().props["NRedVCNFenceReplayCount"] == 1);
-    assert(NRed::singleton().props["NRedVCNFenceReplayDec"] == 1);
-    assert(NRed::singleton().props.count("NRedVCNGroupReplaySkipped") == 0);
-    step = 0;
-    queue = 0;
-    assert(recordFenceSubmit(true, true, ipi, nullptr, 0, 0, DecodeFrame, source, 2, 77));
-    assert(NRed::singleton().props["NRedVCNFenceReplayCount"] == 2);
-    assert(NRed::singleton().props["NRedVCNFenceReplayDec"] == 2);
-    assert(NRed::singleton().props["NRedVCNGroupReplaySkipped"] == 1);
-    step = 0;
-    queue = 2;
-    assert(recordFenceSubmit(false, true, ipi, nullptr, 2, 0, EncodeFrame, source, 1, 77));
-    assert(NRed::singleton().props["NRedVCNFenceReplayCount"] == 3);
-    assert(NRed::singleton().props["NRedVCNFenceReplayEnc"] == 1);
-    assert(NRed::singleton().props["NRedVCNGroupReplaySkipped"] == 2);
+    assert(commit<false>(channel, info) == 0 && replayFailures == 3 && !replays);
     VCNRecovery::unbind(memory);
-    assert(groupReplayUntilNs == 0);
-    assert(commit<true>(channel, info) == 42);
-    puts("PASS VCN Dec/Enc/LLQ fence frames, group companion replay window, all IPI failures, normal IB and foreign engine");
+    assert(!groupReplayDeadline[0] && commit<true>(channel, info) == 42);
+    puts("PASS VCN Dec/Enc/LLQ fence frames, all IPI failures, normal IB and foreign engine");
 }
 
 void decKeepAlive() {
-    static std::vector<std::pair<char, UInt32>> log;
-    log.clear();
-    layout = {{{0x2B8, 0x2BC}, 0x10}, 0x18, 0x20, 0x40, 0x60};
-    decDeferred = false;
-    suspending = false;
-    decDeferredCount = decReusedCount = decFlushedCount = 0;
-    restartQueue = [](void*, UInt32 ch) { log.push_back({'I', ch}); return true; };
-    releaseQueueOriginal = [](void*, UInt32 ch) { log.push_back({'R', ch}); return true; };
-    suspendResumeOriginal = [](void* eng, bool resume) {
-        log.push_back({resume ? 'W' : 'S', 0});
+    static std::vector<UInt32> trace;
+    static UInt32 badRelease = ~0U, badReset = ~0U;
+    UInt8 engine[0x300]{}, foreign[0x300]{};
+    layout = {{{0x2B8, 0x2BC}, 0x10, 0x2D8}, 0x18, 0x20, 0x40, 0x60};
+    engine[layout.stop.enabled] = 1;
+    for (UInt32 i = 0; i < 3; ++i) {
+        put(engine, layout.rings + i * sizeof(void*), static_cast<void*>(engine));
+        put(engine, layout.channels + i * sizeof(void*), static_cast<void*>(engine));
+        put(engine, layout.queues + i * sizeof(Address), i);
+    }
+    restartQueue = [](void*, UInt32 channel) { trace.push_back(10 + channel); return true; };
+    releaseQueue = [](void*, UInt32 channel) { trace.push_back(channel); return channel != badRelease; };
+    suspendResume = [](void* object, bool resume) {
+        trace.push_back(resume ? 31 : 30);
         if (!resume) {
-            if (field<UInt32>(eng, layout.stop.users[0]) > 0) { releaseHardwareHook(eng, 8); }
-            if (field<UInt32>(eng, layout.stop.users[1]) > 0) {
-                releaseHardwareHook(eng, 9);
-                releaseHardwareHook(eng, 10);
+            if (field<UInt32>(object, layout.stop.users[0])) { releaseHardwareHook(object, 8); }
+            if (field<UInt32>(object, layout.stop.users[1])) {
+                releaseHardwareHook(object, 9);
+                releaseHardwareHook(object, 10);
             }
-            put(eng, layout.stop.enabled, UInt8{0});
-        } else {
-            put(eng, layout.stop.enabled, UInt8{1});
         }
-        return true;
+        put(object, layout.stop.enabled, static_cast<UInt8>(resume));
     };
     stopRing = [](void*, UInt32 ring, UInt32* mask) {
-        log.push_back({'T', ring});
+        trace.push_back(ring);
+        if (ring == badReset) { return false; }
         *mask = 1U << ring;
         return true;
     };
     enableInterrupt = [](void*) { return true; };
+    VCNRecovery::bind(engine, sizeof(engine));
+    const auto expect = [&](std::vector<UInt32> steps) { assert(trace == steps); trace.clear(); };
 
-    UInt8 eng[0x300]{};
-    for (UInt32 i = 0; i < 3; ++i) {
-        put(eng, layout.rings + i * sizeof(void*), static_cast<void*>(eng));
-        put(eng, layout.channels + i * sizeof(void*), static_cast<void*>(eng));
-        put(eng, layout.queues + i * sizeof(Address), i);
-    }
-    VCNRecovery::bind(eng, sizeof(eng));
+    assert(initHardwareHook(engine, 8) && releaseHardwareHook(engine, 8) && !decodeDeferred);
+    expect({18, 8});
+    put(engine, layout.stop.users[1], 2U);
+    assert(releaseHardwareHook(engine, 8) && decodeDeferred && decodeDeferrals == 1);
+    assert(releaseHardwareHook(engine, 8) && decodeDeferrals == 1);
+    assert(initHardwareHook(foreign, 8) && releaseHardwareHook(foreign, 8) && decodeDeferred);
+    expect({18, 8});
+    assert(initHardwareHook(engine, 8) && !decodeDeferred && decodeReuses == 1);
+    expect({});
+    assert(releaseHardwareHook(engine, 8) && decodeDeferred);
+    put(engine, layout.stop.users[1], 0U);
+    assert(releaseHardwareHook(engine, 9) && decodeDeferred);
+    assert(releaseHardwareHook(engine, 10) && !decodeDeferred && decodeFlushes == 1);
+    expect({9, 10, 8});
 
-    // 1. Decode-only: stopQueue(8) releases immediately (no defer).
-    put(eng, layout.stop.enabled, UInt8{1});
-    put(eng, layout.stop.users[0], 0U);
-    put(eng, layout.stop.users[1], 0U);
-    assert(releaseHardwareHook(eng, 8));
-    assert(!decDeferred && log.size() == 1 && log[0] == std::pair('R', 8U));
-    log.clear();
+    put(engine, layout.stop.users[1], 1U);
+    assert(releaseHardwareHook(engine, 8) && decodeDeferred);
+    suspendResumeHook(engine, false);
+    assert(!decodeDeferred && !suspending && decodeFlushes == 2);
+    expect({30, 9, 10, 8});
+    suspendResumeHook(engine, true);
+    put(engine, layout.stop.users[0], 1U);
+    suspendResumeHook(engine, false);
+    assert(!decodeDeferred && !suspending);
+    expect({31, 30, 8, 9, 10});
 
-    // 2. Concurrent EncLLQ active: Dec stop deferred, Dec restart reused, Enc stop flushes Dec AFTER EncLLQ.
-    put(eng, layout.stop.users[1], 1U);
-    assert(initHardwareHook(eng, 8));
-    assert(log.size() == 1 && log[0] == std::pair('I', 8U));
-    log.clear();
-    put(eng, layout.stop.users[0], 0U);
-    assert(releaseHardwareHook(eng, 8));
-    assert(decDeferred && log.empty() && decDeferredCount == 1);
-    assert(initHardwareHook(eng, 8));
-    assert(!decDeferred && log.empty() && decReusedCount == 1);
-    put(eng, layout.stop.users[0], 0U);
-    assert(releaseHardwareHook(eng, 8));
-    assert(decDeferred && log.empty() && decDeferredCount == 2);
-    // Enc closes: users[1] -> 0, releaseHardware(9), releaseHardware(10) -> flushes 8 AFTER 10.
-    put(eng, layout.stop.users[1], 0U);
-    assert(releaseHardwareHook(eng, 9));
-    assert(releaseHardwareHook(eng, 10));
-    assert(!decDeferred && decFlushedCount == 1);
-    assert(log.size() == 3 && log[0] == std::pair('R', 9U) && log[1] == std::pair('R', 10U) && log[2] == std::pair('R', 8U));
-    log.clear();
+    suspendResumeHook(engine, true);
+    expect({31});
+    put(engine, layout.stop.users[0], 0U);
+    assert(releaseHardwareHook(engine, 8) && decodeDeferred);
+    UInt32 mask;
+    badReset = 1;
+    assert(!resetEngine(engine, 2, &mask) && !mask && decodeDeferred);
+    expect({2, 1, 20});
+    badReset = ~0U;
+    assert(resetEngine(engine, 2, &mask) && mask == 7U && !decodeDeferred);
+    assert(!groupReplayDeadline[0] && groupReplayDeadline[1] && groupReplayDeadline[2]);
+    expect({2, 1, 0, 19, 20});
 
-    // 3. System suspend while decDeferred == true & Enc active -> flushes Dec during suspend.
-    put(eng, layout.stop.users[1], 1U);
-    assert(releaseHardwareHook(eng, 8));
-    assert(decDeferred);
-    assert(suspendResumeHook(eng, false));
-    assert(!decDeferred && !suspending && decFlushedCount == 2);
-    assert(log.size() == 4 && log[0] == std::pair('S', 0U) && log[1] == std::pair('R', 9U)
-           && log[2] == std::pair('R', 10U) && log[3] == std::pair('R', 8U));
-    log.clear();
-
-    // 4. Resume + suspend while BOTH Dec & Enc active -> Dec NOT deferred during suspend.
-    assert(suspendResumeHook(eng, true));
-    put(eng, layout.stop.users[0], 1U);
-    put(eng, layout.stop.users[1], 1U);
-    assert(suspendResumeHook(eng, false));
-    assert(!decDeferred && log.size() == 5 && log[2] == std::pair('R', 8U));
-    log.clear();
-
-    // 5. TDR grouped reset while decDeferred == true & Enc active -> stops Dec+Enc+LLQ, restarts only Enc+LLQ, clears decDeferred.
-    put(eng, layout.stop.enabled, UInt8{1});
-    put(eng, layout.stop.users[0], 0U);
-    put(eng, layout.stop.users[1], 1U);
-    assert(releaseHardwareHook(eng, 8));
-    assert(decDeferred);
-    UInt32 mask = 0;
-    assert(resetEngine(eng, 2, &mask) && mask == 7U && !decDeferred);
-    assert(log.size() == 5 && log[0] == std::pair('T', 2U) && log[1] == std::pair('T', 0U)
-           && log[2] == std::pair('T', 1U) && log[3] == std::pair('I', 9U) && log[4] == std::pair('I', 10U));
-    log.clear();
-
-    VCNRecovery::unbind(eng);
-    assert(!decDeferred && !suspending);
-    puts("PASS VCN concurrent Dec keep-alive defer, reuse, flush, suspend/resume and TDR reset");
+    assert(releaseHardwareHook(engine, 8) && decodeDeferred);
+    put(engine, layout.stop.users[1], 0U);
+    badRelease = 10;
+    assert(!releaseHardwareHook(engine, 10) && decodeDeferred);
+    expect({10});
+    badRelease = 8;
+    assert(!releaseHardwareHook(engine, 10) && !decodeDeferred && decodeFlushFailures == 1);
+    assert(initHardwareHook(engine, 8));
+    expect({10, 8, 18});
+    put(engine, layout.stop.users[1], 1U);
+    assert(releaseHardwareHook(engine, 8) && decodeDeferred);
+    VCNRecovery::unbind(foreign);
+    assert(decodeDeferred);
+    VCNRecovery::unbind(engine);
+    assert(!decodeDeferred && !suspending);
+    puts("PASS VCN decode defer/reuse, final encode stop, sleep, TDR ordering, failure and unbind");
 }
 
 int main() {

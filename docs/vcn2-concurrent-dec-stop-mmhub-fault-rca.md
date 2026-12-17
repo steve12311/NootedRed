@@ -1,5 +1,7 @@
 # VCN 2.0.2 并发编码期间停止解码队列触发 MMHUB 页错误（0x1C / 0x1D）根因分析与修复报告
 
+本文记录 [PR #25](https://github.com/steve12311/NootedRed/pull/25) 的原始实验和设计。合入版的复位顺序及验收状态见 [VCN 说明](vcn.md#并发编解码时的解码环)。
+
 - **日期**：2026-12-17
 - **硬件平台**：Lenovo Yoga 14s ACH 2021（AMD Ryzen 7 5800H / Cezanne，PCI ID `1002:1638`，RID `0xC5`，VCN 2.0.2 `0x20002`）
 - **系统环境**：macOS 26.7.3（Build `25G342`，Darwin 25.6.0）
@@ -130,7 +132,7 @@ AMDRadeonX6000_AMDVCNHWEngine::stopQueue(channel = 8 /* VCN0Dec */)  @ 0x0be48e0
 4. 正在运行编码任务的 VCN 固件轮询解码队列共享区时，观测到 `rptr (0x240) != wptr (0x000)`，判定环形缓冲区回绕，从 `0x240` 一路取指回绕至 `0x000`，**重新执行 Ring 中残留的进程 A 旧解码 IB**。
 5. VCN DMA 引擎（`Client 0x1C VCN` 或 `0x1D VCNU`）按旧 IB 中的 `VMID = 8` 读取已被清除 PTE 的 `0x40014c000` → 触发 **`VM Protection Fault (MM): VALID, READ, NACK`** → VCN 2.0.2 总线/引擎永久锁死。
 
-> **为什么 Linux 主线 `amdgpu` 不会触发此问题？**  
+> **为什么 Linux 主线 `amdgpu` 不会触发此问题？**
 > 在 Linux `drivers/gpu/drm/amd/amdgpu/vcn_v2_0.c` 中，VCN 2.0 在 `vcn_v2_0_start` 时一次性初始化解码与编码环，在所有引擎全部空闲并执行 `vcn_v2_0_stop`（整核断电）前，**从不在编码活跃期间单独停止、复位或重建解码环**。这是 Apple `AMDRadeonX6000` 按单队列引用计数动态启停 `VCN0Dec` 所特有的路径缺陷。
 
 ### 4.4 免重启对照实验（Test C）一锤定音

@@ -39,12 +39,11 @@ def fixture(major, root):
     for path, methods, tables in [
         (sources[0], ['VMM22programAndInvalidate', 'GFX9SDMAChannel27initializeVMInvalidate',
                       'GFX9VMM14getVMFaultInfo', 'GFX9VMM12clearVMFault',
-                      'AMDAccelChannel13replayBuffers', 'AMDAccelChannel16waitForTimestamp'],
+                      'AMDAccelChannel13replayBuffers'],
          {'32AMDRadeonX5000_AMDVega10Hardware': {0x2E8: None}}),
         (sources[1], ['AMDHWEngine5resetE18', 'AMDVCNHWEngine24enableTimestamp', 'AMDVCNHWEngine9stopQueue',
                       'AMDVCNHWEngine21setSuspendResumeState',
                       'VCN2HWEngine12initHardware', 'VCN2HWEngine15releaseHardware', 'VCN2HWEngine4freeEv',
-                      'AMDAccelChannel16waitForTimestamp',
                       'AMDHWChannel4initEiP30', *[f'VCN2{c}Channel{m}' for c in ('Dec', 'Enc') for m in
                       ('27commitIndirect', '36initializeIndirect', '12generateNOPs')]],
          {'30AMDRadeonX6000_AMDVCN2HWEngine': {0x90: 'VCN2HWEngine4freeEv', 0x1E8: 'AMDHWEngine5resetE18',
@@ -60,7 +59,10 @@ def fixture(major, root):
         for method in methods:
             name, = [n for n in names if method in n]
             selected[method] = name
-            add(name, read(names[name], 0x4C0 if 'SDMA' in name else (0x340 if 'replayBuffers' in name else 0x1B0)))
+            length = {'GFX9SDMAChannel27initializeVMInvalidate': 0x4C0,
+                      'AMDVCNHWEngine21setSuspendResumeState': 0x500,
+                      'AMDAccelChannel13replayBuffers': 0x400}.get(method, 0x1B0)
+            add(name, read(names[name], length))
         for suffix, slots in tables.items():
             table = '__ZTV' + suffix
             add(table, b'')
@@ -101,7 +103,7 @@ def main():
     args = parser.parse_args()
     stubs = WORK / 'stubs'
     for name in ['Headers/kern_patcher.hpp', 'Headers/kern_mach.hpp', 'Headers/kern_util.hpp',
-                 'IOKit/IOTypes.h', 'kern/clock.h', 'libkern/libkern.h', 'libkern/c++/OSMetaClass.h', 'NRed.hpp', 'PenguinWizardry/KernelVersion.hpp']:
+                 'IOKit/IOTypes.h', 'kern/clock.h', 'mach/mach_time.h', 'libkern/libkern.h', 'libkern/c++/OSMetaClass.h', 'NRed.hpp', 'PenguinWizardry/KernelVersion.hpp']:
         (stubs / name).parent.mkdir(parents=True, exist_ok=True)
         (stubs / name).write_text('#pragma once\n')
     tests = '\n'.join(fixture(int(major), Path(root)) for major, root in args.native)
