@@ -114,9 +114,9 @@
    - `AMDSWScheduler`（`0x40` / `0x48` / `0x58`，步长 `0x98`）
 4. **备忘观察（当前未修改）**
    - `AMDRadeonX5000_AMDGFX9VMM::programAndInvalidateVM`（`0x438cddf`）仅在 `hubType == 0`（`GFXHUB`）时调用 `disableGfxOff()`（`+0x3e8`），对 `MMHUB` 跳过该调用。当前未发现其直接引发故障的证据，留作后续排查备忘。
-5. **诚实保留的开放边界**
-   - 在 `224807.gpuRestart` 中，`Reset #1`（当时 `decUsers == 0`，只复位了 `Enc`/`EncLLQ`）恢复编码 14.2 秒后，新建的 `VCN0Dec` 首帧 `TS 0x4e60` 在 **没有任何 `VM Protection Fault`** 的情况下即挂起。该首帧卡死究竟是由编码通道残余状态触发，还是随后被缺陷 3 放大成 24 轮死循环，目前从离线日志无法 100% 单点归因。
-   - 本次修复后，即便偶发类似首帧挂起，缺陷 3 的伴随重放拦截与细粒度计数（`NRedVCNFenceReplayDec` / `NRedVCNFenceReplayEnc` / `NRedVCNGroupReplaySkipped`）可确保单次复位即可脱困，并为后续实机观测提供精确分通道证据。
+5. **开放边界与 2026-12-17 实机硬件闭环**
+   - 在 `224807.gpuRestart` 中，`Reset #1`（当时 `decUsers == 0`，只复位了 `Enc`/`EncLLQ`）恢复编码 14.2 秒后，新建的 `VCN0Dec` 首帧 `TS 0x4e60` 在 **没有任何 `VM Protection Fault`** 的情况下即挂起。
+   - **2026-12-17 实机压测与四轮硬件实验（见第 6 节）已彻底查清该现象的底层硬件边界**：Cezanne VCN 2.0.2 在发生 `VCNU (0x1D)` MMHUB VM Protection Fault 后，单 IP 级的任何 VCN 复位（含 PGFSM 全 Tile 物理断电至 `0xDEADBEEF` 与 SMU `0x0B/0x0C` 电源循环）均无法恢复 `VCN0Dec` 的取指引擎，必须依赖整卡 `MODE2` ASIC 复位。
 
 ---
 
@@ -159,3 +159,71 @@ ioreg -l | grep -E "NRedMMHub|NRedVCN|NRedAudio"
 - `NRedVCNReplayFlagVerified = 1`（新增：`replayBuffers` 的 `0x20`/`0x02` 标志位动态校验通过）
 - `NRedAudioFix = 2`、`NRedAudioNativeProfiles = 1`
 - 运行时诊断计数：`NRedVCNResets`、`NRedVCNResetGroupCount`、`NRedVCNFaultCount`、`NRedVCNFenceReplayDec`、`NRedVCNFenceReplayEnc`、`NRedVCNGroupReplaySkipped`
+
+---
+
+## 6. 2026-12-17 实机压测复现与 Cezanne VCN 2.0.2 单引擎复位硬件边界实证
+
+在部署 `cd1214c` 后，为彻底查清“`VCNU (0x1D)` 触发 MMHUB VM Protection Fault 后，为何即使执行了完整 `PSPEvent` 复位，后续 `VCN0Dec` 仍无法退休新帧”，在同台 Cezanne 实机（`1002:1638`、VCN `0x20002`、macOS 26.7.3 `Build 25G342`）构建了可复现压测工具并连续完成了四轮递进式硬件实证。
+
+### 6.1 实机复现条件与常规稳定性基线
+
+- **常规/高并发场景 0 故障**：
+  - 90 轮 4K 解码 + 5,220 帧 `2560x1600 EncLLQ` 并发压测：**0 页错误、0 TDR**；
+  - 150 轮常规解码中途退出（`--mid-kill`）：**0 页错误、0 TDR**；
+  - 29 次直接 `killall -9 VTDecoderXPCService`（走 `IOUserClient::clientClose` 正常排空）：**0 页错误、0 TDR**；
+  - 55 轮纯 4 路解码强退无编码并发：**0 页错误、0 TDR**。
+- **稳定复现路径（`--race-kill` + `EncLLQ`）**：
+  - 4–6 个并发 4K 解码客户端在帧提交中途直接调用 `_exit(0)`（保持 `VTDecoderXPCService` 进程存活，绕过正常关闭排空），同时并发 `2560x1600 EncLLQ` 编码；
+  - 约 **13–36 轮（22–40 秒）** 即可 100% 稳定触发与 12-15 完全一致的 **`MMHUB VM Protection Fault (Client 0x1D = VCNU, VMID = 3)`**。
+
+### 6.2 `AMDRadeonX5000HWLibs` / `AMDRadeonX6000` 实机反汇编关键映射（macOS 26.7.3 `Build 25G342`）
+
+本节记录从 `/System/Library/KernelCollections/SystemKernelExtensions.kc` 实时反汇编核验的全部核心符号、偏移与寄存器布局（`AMDRadeonX5000HWLibs` 映像基址 `0x4582000`），供后续排查直接复用：
+
+1. **TDR 完整调用链**：
+   - `_vcn_queue_reset`（`0x46041be`）：置位 `ctx->flags |= 0x10`（`FlagInReset`）→ 调用 `_vcn_stop_queue`（`0x4603fce`）。
+   - `_vcn_stop_queue`（`0x4603fce`）：**先**调用 `_queue_decode_2_0_hw_reset_ring`（`0x460c139`，清零 `DecRptr`/`DecWptr`/`fw[0x34]`/`Scratch9`），**再**在 `active_queue_count == 0` 时调用 `_engine_uninitialize`（`0x4603860`）→ `_engine_2_0_dpg_uninitialize`（`0x460b4a5`）。
+   - `_engine_2_0_dpg_uninitialize`（`0x460b4a5`）：`IN_RESET=1` 时跳过空闲等待，清除 `UVD_POWER_STATUS (0x04)` 的 bit 2（`UVD_PG_MODE`），然后调用 Apple 的空桩 `cgs->pmRequestPower(0)`；**不执行** UMC 仲裁停机、VCPU 停时钟或 PGFSM 断电。
+   - `_engine_2_0_dpg_secure_initialize`（`0x460b392`）：调用空桩 `cgs->pmRequestPower(1)` → 写 `fw_shared[0x38] = 1` → 清除间接寄存器 `0x900c784` bit 0 → 调用 `_engine_2_0_enable_power_gating`（`0x460a479`）→ 写 `0x04 |= 0x104`（使能 DPG）→ 写 `0x269 |= 0x10000` → 构造 DPG SRAM 并经 `_engine_vcn_submit_sram` 提交 PSP。
+   - `_engine_2_0_static_uninitialize`（`0x460a22e`）：顺序为 `0x1FD |= 0x100`（停 UMC 仲裁）→ `0x258 &= ~0x200`（停 VCPU 时钟）→ 写 `0x260`（`UVD_SOFT_RESET`，Cezanne 上被 PSP 锁定为 `0xFFFFFFFF`）→ `0x26F = 0`（清 `UVD_STATUS`）→ `_engine_2_0_enable_clock_gating`（`0x460a3dc`，写 `0x1EC`/`0x5A6`）→ `_engine_2_0_enable_power_gating`（`0x460a479`，置 `0x04` 低位为 `1`、写 `0x00 = 0x000AAAAA`、调 `_vcn_wait_on_reg_read` `0x4602584` 等待 `0x01`，超时 `0x1388 = 5000 us`）→ `cgs->pmRequestPower(0)`。
+   - **Fence 帧布局交叉核验**：反汇编 `AMDRadeonX6000_AMDVCN2DecChannel`（`0xbe4bef6`/`0xbe4be3e`/`0xbe4c3d8`）与 `AMDVCN2EncChannel`（`0xbe4af46`/`0xbe4ae8a`/`0xbe4b380`）证实，`VCNRecovery::submitFence()` 与 Apple 原生 Fence 帧格式 **100% 逐字节一致**。
+2. **关键结构体与寄存器偏移（均经实机验证）**：
+   - **VCN 引擎上下文**：`engine + 0x10 = ctx`；`ctx + 0x00 = flags`（`0x08 = PG_EN`，`0x10 = IN_RESET`）；`ctx + 0x268 = ipVersion`（Cezanne 为 `0x20002`）；`ctx + 0x35C = dpgPaused`；`ctx + 0x388 = fw_shared`（`+0x00 present`、`+0x04 pagefault_status`、`+0x30 rptr`、`+0x34 wptr`、`+0x38 reset_flags`）。
+   - **Decode 队列对象**：`queue + 0x08 = engine`；`queue + 0x28 = ringAddr`；`queue + 0x50 = swIdx`。
+   - **VCN 2.0 寄存器（`block = 1`）**：`0x00 UVD_PGFSM_CONFIG`、`0x01 UVD_PGFSM_READ_STATUS`、`0x04 UVD_POWER_STATUS`、`0x14 DPG_PAUSE`、`0x16 SCRATCH9`、`0x3B CONTEXT_BUSY`、`0x1FD UVD_LMI_CTRL2`、`0x258 UVD_VCPU_CNTL`、`0x260 UVD_SOFT_RESET`、`0x264/0x265 DecRptr/DecWptr`、`0x269 DecCntl`（DPG 模式下 `0x11010110` 含 `RB_NO_FETCH=1` 属正常，与 Linux `vcn_v2_0.c` 一致）、`0x26F UVD_STATUS`、`0x5E4/0x5E5 EncLlqRptr/Wptr`、`0x628/0x629 DecBarHi/Lo`。
+   - **PowerPlay / SMU 接口**：`_internal_cgs_read_register`（`0x46023cf`）、`_internal_cgs_write_register`（`0x46023aa`）、`_PECI_LockPowerPlayOnly`（`0x4652135`）、`_PECI_UnlockPowerPlayOnly`（`0x4652144`）、`_PHM_PowerGateVCN`（`0x46431d6`）、`_PhwRenoir_PowerGateVCN`（`0x478425b`）、`_PHM_SetDPGModeVCN`（`0x4649ccc`）；`hwmgr + 0x00 = peci`、`+0xA0 = backendData`、`+0x1328 = powerGateBackend`、`backendData + 0x3CC = dpg_mode`、`+0x3D0 = gated`。
+
+### 6.3 四轮硬件实验与实测寄存器证据
+
+| 轮次 | 实验假设与实现 | 实机采集到的关键硬件寄存器 / 状态 | 结论 |
+| :--- | :--- | :--- | :--- |
+| **实验 1（基线只读抓拍）** | 挂载只读寄存器抓取钩子，观测 Apple 原生 `_engine_2_0_dpg_uninitialize` / `_engine_2_0_pause_dpg` 前后状态 | `1stPrePgfsm = 0xAAAAAF`、`1stPreSoftReset = 0xFFFFFFFF`（**`UVD_SOFT_RESET 0x260` 被 PSP 锁定不可写**）、`fw_shared[0x30] = 0`；Apple 的 `cgs->pmRequestPower` 为空桩 | 证伪“写 `UVD_SOFT_RESET`”和“`fw_shared[0x30]` 残留”假设；暴露 macOS TDR 从未向 SMU 下发 VCN 断电消息 |
+| **实验 2（SMU `0x0B/0x0C` `param=1` + 重置前环指针抓拍）** | 在 `PECI_LockPowerPlayOnly` 保护下，于 TDR 期间调用 `PHM_PowerGateVCN` 发送 SMU `PowerDownVcn(0x0B)` → `PowerUpVcn(0x0C)`（`dpg_mode=1`）；并在 `_queue_decode_2_0_hw_reset_ring` 清零寄存器**之前**抓拍环指针 | 17/17 次 SMU 调用返回 `OK (1)`（`Fail = 0`、无死锁）。TDR #2 复位前实测：`DecBar = 0x000000FF_BFCEF000 == RingAddr`、`SwIdx = 20`、`DecWptr = 0x500`（Doorbell 已达硬件）、`FwWptr = Scratch9 = 0x80000500`、`EncLlqRptr == EncLlqWptr = 0x20`，但 **`DecRptr = 0x0`、`FwRptr = 0x0`** | 证伪“Ring 地址/Doorbell 损坏”与“SMU `param=1` 即可恢复”；证明 `VCN0Dec` 根本未从 Ring 取指 1 个 dword |
+| **实验 3（SMU `param=0` 对齐 Linux `renoir_ppt.c` + `fw_shared` 锁存检查）** | 临时将 `dpg_mode` 置 `0` 下发 SMU `PowerDownVcn(0)` → `PowerUpVcn(0)`（与 Linux `renoir_dpm_set_vcn_enable` 完全一致），并增抓 `fw_shared[0x04/0x08/0x38]` | `fw_shared[0x04]`（`pagefault_status`）、`[0x08]`、`[0x38]` 恒为 `0`；SMU `0x0B(0)/0x0C(0)` 返回 `OK (1)`，使 `VCPU_CNTL` 从 `0xFF80200` 复位至 `0xFF20200`、`1stPostUvdStatus = 2 (IDLE)`；但调用 SMU 时 PGFSM Tile 仍通电（`0xAAAAA0`、`UvdStatus = 0x66`），复位后新提交再次卡死于 `DecRptr = 0`、`UvdStatus = 0x26` | 证伪“`fw_shared` 故障标志锁存”与“仅 SMU `param=0` 即可恢复” |
+| **实验 4（方案 A：完整静态下电 + PGFSM 全 Tile 物理断电 + SMU `0x0B(0)/0x0C(0)`）** | 在 `origDpgUninit` 清除 `UVD_PG_MODE` 之后、SMU `PowerDownVcn(0)` 之前，按 `_engine_2_0_static_uninitialize`（`0x460a22e`）顺序执行：`UVD_LMI_CTRL2 (0x1FD) |= 0x100` → `UVD_VCPU_CNTL (0x258) &= ~0x200` → `UVD_STATUS (0x26F) = 0` → `_engine_2_0_enable_clock_gating` → `_engine_2_0_enable_power_gating`（`UVD_PGFSM_CONFIG = 0x000AAAAA`）→ SMU `0x0B(0)` → `0x0C(0)` → PSP DPG SRAM 重载 | 10/10 实测 SMU 下电前：**`PreSmuPgfsm = 0xAAAAAA`、`PreSmuPwr = 0x901`、`PreSmuLmi2 = 0xDEADBEEF`**（100% 证实 10 个 VCN Tile 已彻底物理断电）；SMU `0x0B(0)/0x0C(0)` 10/10 返回 `OK (1)`，重载后 `PostUvdStatus = 2 (IDLE)`、`PostPgfsm = 0xAAAAA0`；然而下一笔正常解码提交（`DecWptr = 0x3C0`、`FwWptr = Scratch9 = 0x800003C0`）仍立即锁死在 **`DecRptr = 0x0`、`FwRptr = 0x0`、`UvdStatus = 0x26`** | **决定性硬件定论**：即便把 VCN 2.0.2 全部 Tile 物理断电至 `0xDEADBEEF` 再经 SMU 完整上电和 PSP 重载，`VCNU (0x1D)` MMHUB VM Fault 后的总线/引擎锁死态仍无法被单 IP 复位清除 |
+
+**已被 100% 实机证伪、后续无需重试的假设清单**：
+1. 写 `UVD_SOFT_RESET (0x260)`（Cezanne 上被 PSP 锁定恒读 `0xFFFFFFFF`）；
+2. 清零 `fw_shared[0x30]` 或 `fw_shared[0x04]`（实测均为 `0`）；
+3. `UVD_RBC_RB_CNTL = 0x11010110`（DPG 模式下 `RB_NO_FETCH=1` 正常）或 `DecBar`/Doorbell 失配（实测 `DecBar == RingAddr` 且 `DecWptr` 已送达）；
+4. `dpg_mode` 不一致（实测始终为 `1`）；
+5. 仅补发 SMU `PowerDownVcn/PowerUpVcn`（无论 `param=1` 或 `param=0`）；
+6. 静态停 UMC/VCPU + 时钟门控 + PGFSM 全 Tile 物理断电（`0xDEADBEEF`）+ SMU `0x0B(0)/0x0C(0)` + PSP DPG SRAM 重载。
+
+### 6.4 工程调试与实机验证规范（经验沉淀）
+
+- **高频采集必须使用 `ioreg -r -d 1 -w0 -n IGPU`**：避免全树 `ioreg -l` 在 GPU TDR 期间争抢 IORegistry 全局锁导致采集卡死或误伤 `WindowServer`。
+- **Tile 断电寄存器访问防护**：`PGFSM = 0xAAAAAF` / `0xAAAAAA` 时，VCN Tile 内部寄存器（`0x1FD`/`0x258`/`0x26F`）读出为 `0xDEADBEEF`，写任何 Tile 寄存器前必须先判定 `lmiCtrl2 != 0xDEADBEEF`。
+- **新构建唯一标记核验**：每次替换 EFI kext 重启后，先在 `ioreg` 核验本次构建独有的状态键（而非仅凭时间戳），彻底杜绝跑在旧版 kext 上得出错误结论。
+
+### 6.5 当前收敛状态与唯一后续根治方向
+
+1. **已解决（保留在 `cd1214c` 生产基线，EFI 已恢复纯净版）**：
+   - 保留 4 项经过实机验证的有效修复：`MMHubReadbackFix`、X6000→X5000 `waitForTimestamp` 跨驱动桥接、多队列联合复位 `ResetGroup`、`SubmitFlagSkipIB`/`SubmitFlagReplay` Fence-Only 重放；
+   - 彻底撤回全部实验性 SMU / StaticPG / RegTrace 补丁并移除 `-NRedVCNPowerTrace`，不引入任何无效兜底或额外 `boot-args`；
+   - 常规高并发编解码与正常退出/强杀场景实测均 **0 故障**。
+2. **未解决的硬件边界**：
+   - Cezanne（`1002:1638`，VCN 2.0.2）在 `VCNU (0x1D)` 触发 MMHUB VM Protection Fault 后，单 IP 复位物理上无法恢复（与 Linux 主线 `amdgpu` 一致：Linux 对 VCN 2.0 挂起直接升级整卡 `MODE2` ASIC Reset，而 macOS 对单通道 VCN TDR 不提供 `MODE2` 复位）。
+3. **唯一尚未探索的真根治方向（事前防触发）**：
+   - 既然“事后单引擎复位”已证伪，若后续仍需彻底消除极端多路解码客户端强退（`--race-kill`）触发 `VCNU (0x1D)` 页错误，唯一方向是在**事前阻止页表/缓冲被提前释放**：即先只读反汇编 `AMDRadeonX5000_AMDAccelTask::freeAllGPUMappings`、`AMDGFX9VMM::releaseVMID` 与 `AMDRadeonX6000_AMDAccelVideoContext` / `IOAccelResource` 销毁路径，核清内核锁顺序后，仅对持有在途 VCN 帧的任务做有界超时同步，再用本节的 20 秒必现压测验证能否将 `VCNU (0x1D)` 页错误降至 `0`。
