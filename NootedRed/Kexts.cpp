@@ -11,6 +11,10 @@ static const char* pathRadeonX6000Framebuffer =
 static const char* pathRadeonX5000HWLibs = "/System/Library/Extensions/AMDRadeonX5000HWServices.kext/Contents/PlugIns/"
                                            "AMDRadeonX5000HWLibs.kext/Contents/MacOS/AMDRadeonX5000HWLibs";
 static const char* pathRadeonX5000 = "/System/Library/Extensions/AMDRadeonX5000.kext/Contents/MacOS/AMDRadeonX5000";
+static const char* pathsIOGraphicsFamily[] = {
+    "/System/Library/Extensions/IOGraphicsFamily.kext/IOGraphicsFamily",
+    "/System/Library/Extensions/IOGraphicsFamily.kext/Contents/MacOS/IOGraphicsFamily",
+};
 static const char* pathBacklight   = "/System/Library/Extensions/AppleBacklight.kext/Contents/MacOS/AppleBacklight";
 static const char* pathBacklightExpert =
     "/System/Library/Extensions/AppleBacklightExpert.kext/Contents/MacOS/AppleBacklightExpert";
@@ -30,6 +34,11 @@ KernelPatcher::KextInfo kextRadeonX5000HWLibs{
 
 KernelPatcher::KextInfo kextRadeonX5000{
     "com.apple.kext.AMDRadeonX5000", &pathRadeonX5000, 1, {true}, {}, KernelPatcher::KextInfo::Unloaded,
+};
+
+KernelPatcher::KextInfo kextIOGraphicsFamily{
+    "com.apple.iokit.IOGraphicsFamily", pathsIOGraphicsFamily, arrsize(pathsIOGraphicsFamily), {true}, {},
+    KernelPatcher::KextInfo::Unloaded,
 };
 
 KernelPatcher::KextInfo kextAppleBacklight{

@@ -14,11 +14,14 @@ def main():
     binary = args.kext / 'Contents/MacOS' / info['CFBundleExecutable']
     symbols = subprocess.check_output(['nm', '-arch', 'x86_64', '-m', str(binary)], text=True, timeout=30)
     imports = set(re.findall(r'\(undefined\)\s+(?:weak\s+)?external\s+(\S+)', symbols))
+    libraries = info.get('OSBundleLibraries_x86_64', info.get('OSBundleLibraries', {}))
     if '__ZN20IOACPIPlatformDevice9metaClassE' in imports:
-        libraries = info.get('OSBundleLibraries_x86_64', info.get('OSBundleLibraries', {}))
         assert 'com.apple.iokit.IOACPIFamily' in libraries, (
             'IOACPIPlatformDevice::metaClass 由 IOACPIFamily 导出；'
             'OpenCore 普通符号解析只查直接依赖，不能通过 AppleACPIPlatform 间接引用')
+    graphics = sorted(symbol for symbol in imports if '13IOFramebuffer' in symbol or '16IODisplayConnect' in symbol)
+    assert not graphics, 'OpenCore 预链接时无法解析 IOGraphicsFamily 符号：' + ', '.join(graphics)
+    assert 'com.apple.iokit.IOGraphicsFamily' not in libraries, '启动内核集合不包含 IOGraphicsFamily'
     exported = set()
     for line in symbols.splitlines():
         match = re.match(r'^\S+\s+\((?!undefined)[^)]*\)\s+external\s+(\S+)$', line)
@@ -38,7 +41,7 @@ def main():
         missing.extend(s for s in required if s not in exported)
     assert not missing, 'IOKit 类元数据未公开或已被裁剪：\n' + '\n'.join(missing)
     print('PASS: exported class/metaclass vtables and metadata:', ', '.join(classes))
-    print('PASS: imported ACPI metaclass has a direct provider dependency')
+    print('PASS: ACPI dependency checked, no boot-time IOGraphicsFamily dependency')
 
 
 if __name__ == '__main__':

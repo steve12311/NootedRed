@@ -29,14 +29,16 @@ def main():
     source = source.replace('SERVICE_SOURCE', without_includes((ROOT / 'NootedRed/ECBacklight.cpp').read_text()))
     common = ('bool Backlight::enabled(', 'UInt32 Backlight::savedLevel(', 'UInt64 Backlight::currentRequest(',
               'UInt32 Backlight::scale(', 'bool Backlight::setDisplayReady(', 'static IOService* getInternalFramebuffer(')
-    source = source.replace('COMMON_CALLBACKS', '\n'.join(extract(backlight, name) for name in common))
+    binding = backlight[backlight.index('struct PanelBinding'):
+                        backlight.index('bool Backlight::OnAppleBacklightDisplayLoad(')]
+    source = source.replace('COMMON_CALLBACKS', binding + '\n' + '\n'.join(extract(backlight, name) for name in common))
     source = source.replace('SET_CALLBACK', extract(backlight, 'IOReturn Backlight::wrapSetAttributeForConnection('))
     source = source.replace('GET_CALLBACK', extract(backlight, 'IOReturn Backlight::wrapGetAttributeForConnection('))
     source = source.replace('DISPLAY_CALLBACK', extract(backlight, 'bool Backlight::OnAppleBacklightDisplayLoad('))
     panel_data = extract(backlight, 'struct ApplePanelData') + ';\n'
     panel_data += extract(backlight, 'static ApplePanelData appleBacklightData') + ';'
     source = source.replace('PANEL_DATA', panel_data)
-    source = source.replace('MCCS_CALLBACK', backlight[backlight.index('struct PanelBinding'):
+    source = source.replace('MCCS_CALLBACK', backlight[backlight.index('IOReturn Backlight::wrapGetAttribute('):
                                                        backlight.index('static OSCollection* copyApplePanelsWithCurve(')])
     panel_callback = extract(backlight, 'static OSCollection* copyApplePanelsWithCurve(') + '\n'
     panel_callback += extract(backlight, 'bool Backlight::wrapApplePanelSetDisplay(')
@@ -54,7 +56,10 @@ def main():
         sanitizer = 'thread' if '--thread-sanitizer' in sys.argv else 'address,undefined'
         subprocess.run(['xcrun', 'clang++', '-std=c++23', '-Wall', '-Wextra', '-Werror',
                         f'-fsanitize={sanitizer}', str(cpp), '-o', str(exe)], check=True, timeout=60)
-        for mode in ('--auto-ec', '--manual-amd', '--no-guid', '--native-source', '--zero-range'):
+        for darwin in range(19, 26):
+            subprocess.run([str(exe), '--hotkey', str(darwin)], check=True, timeout=60)
+        for mode in ('--boot-range', '--failed-write', '--auto-ec', '--manual-amd',
+                     '--boe-curve', '--no-guid', '--native-source', '--zero-range'):
             subprocess.run([str(exe), mode], check=True, timeout=60)
         subprocess.run([str(exe)], check=True, timeout=60)
         subprocess.run([str(exe), '--mccs-panel'], check=True, timeout=60)

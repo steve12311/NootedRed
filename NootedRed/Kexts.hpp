@@ -9,6 +9,7 @@
 extern KernelPatcher::KextInfo kextRadeonX6000Framebuffer;
 extern KernelPatcher::KextInfo kextRadeonX5000HWLibs;
 extern KernelPatcher::KextInfo kextRadeonX5000;
+extern KernelPatcher::KextInfo kextIOGraphicsFamily;
 extern KernelPatcher::KextInfo kextAppleBacklight;
 extern KernelPatcher::KextInfo kextAppleBacklightExpert;
 extern KernelPatcher::KextInfo kextAppleMCCSControl;

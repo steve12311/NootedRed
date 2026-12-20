@@ -4,6 +4,7 @@
 #include <Backlight.hpp>
 #include <ECBacklight.hpp>
 #include <Headers/kern_util.hpp>
+#include <IOKit/IOLocks.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
 #include <pexpert/pexpert.h>
@@ -15,9 +16,13 @@ namespace
 
     constexpr UInt32 kReady   = 1;
     constexpr UInt32 kFaulted = 2;
-    constexpr UInt32 kPollMs  = 100;
+    constexpr UInt32 kProbeMs = 100;
     constexpr UInt8  kGuid[]  = {0x13, 0x96, 0x3E, 0x60, 0x25, 0xEF, 0x38, 0x43,
                                  0xA3, 0xD0, 0xC4, 0x61, 0x77, 0x51, 0x6D, 0xB7};
+
+    // 锁随模块保留，只保护事件源的发布、通知和撤销。WMI 始终在锁外执行。
+    IOSimpleLock*           updateLock   = nullptr;
+    IOInterruptEventSource* updateSource = nullptr;
 
     struct GuidBlock
     {
@@ -65,7 +70,7 @@ bool NRedECBacklight::start(IOService* provider)
         if (this->timer != nullptr && this->loop->addEventSource(this->timer) == kIOReturnSuccess) {
             this->timerAdded = true;
             this->setProperty("State", "waiting");
-            if (this->timer->setTimeoutMS(kPollMs) == kIOReturnSuccess) { return true; }
+            if (this->timer->setTimeoutMS(kProbeMs) == kIOReturnSuccess) { return true; }
         }
     }
     this->releaseResources();
@@ -81,8 +86,14 @@ void NRedECBacklight::releaseResources()
         OSSafeReleaseNULL(this->timer);
     }
     if (this->ownsBackend) {
+        IOSimpleLockLock(updateLock);
+        auto source  = updateSource;
+        updateSource = nullptr;
         __atomic_store_n(&backendState, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&pending, 0, __ATOMIC_RELEASE);
+        IOSimpleLockUnlock(updateLock);
+        if (this->loop != nullptr && source != nullptr) { this->loop->removeEventSource(source); }
+        OSSafeReleaseNULL(source);
         __atomic_store_n(&owner, nullptr, __ATOMIC_RELEASE);
         this->ownsBackend = false;
     }
@@ -113,7 +124,15 @@ IOReturn NRedECBacklight::status()
     }
 }
 
-void NRedECBacklight::requestUpdate() { __atomic_store_n(&pending, 1, __ATOMIC_RELEASE); }
+void NRedECBacklight::requestUpdate()
+{
+    // 接管前的请求由 onTimer 消费。接管后只在新一批请求到达时唤醒工作循环。
+    if (__atomic_exchange_n(&pending, 1, __ATOMIC_SEQ_CST) != 0
+        || __atomic_load_n(&backendState, __ATOMIC_SEQ_CST) != kReady) { return; }
+    IOSimpleLockLock(updateLock);
+    if (updateSource != nullptr) { updateSource->interruptOccurred(nullptr, nullptr, 0); }
+    IOSimpleLockUnlock(updateLock);
+}
 
 bool NRedECBacklight::evaluate(const UInt32 methodId, const UInt32 mode, const UInt32 value, UInt32& result)
 {
@@ -181,18 +200,29 @@ bool NRedECBacklight::prepare()
         return false;
     }
     this->ownsBackend = true;
-    UInt32 source     = 0;
-    UInt32 result     = 0;
-    if (this->forceEc && !this->evaluate(2, 1, 2, result)) { return false; }
-    if (!this->evaluate(2, 0, 0, source) || source != 2 || !this->evaluate(1, 2, 0, this->maximum)
-        || this->maximum == 0)
-    {
+    if (updateLock == nullptr) { updateLock = IOSimpleLockAlloc(); }
+    if (updateLock == nullptr) { return false; }
+    const auto event = IOInterruptEventSource::interruptEventSource(this, onUpdate);
+    if (event == nullptr) { return false; }
+    if (this->loop->addEventSource(event) != kIOReturnSuccess) {
+        event->release();
         return false;
     }
+    UInt32 source = 0;
+    UInt32 result = 0;
+    if ((this->forceEc && !this->evaluate(2, 1, 2, result)) || !this->evaluate(2, 0, 0, source) || source != 2
+        || !this->evaluate(1, 2, 0, this->maximum) || this->maximum == 0)
+    {
+        this->loop->removeEventSource(event);
+        event->release();
+        return false;
+    }
+    IOSimpleLockLock(updateLock);
+    updateSource = event;
+    IOSimpleLockUnlock(updateLock);
     this->setProperty("Maximum", static_cast<UInt64>(this->maximum), 32);
     this->setProperty("State", "ready");
-    __atomic_store_n(&backendState, kReady, __ATOMIC_RELEASE);
-    this->initialized = true;
+    __atomic_store_n(&backendState, kReady, __ATOMIC_SEQ_CST);
     return true;
 }
 
@@ -200,8 +230,10 @@ void NRedECBacklight::fail()
 {
     this->setProperty("State", "faulted");
     if (this->ownsBackend) {
-        __atomic_store_n(&backendState, kFaulted, __ATOMIC_RELEASE);
-        __atomic_store_n(&pending, 0, __ATOMIC_RELEASE);
+        UInt32 expected = kReady;
+        if (__atomic_compare_exchange_n(&backendState, &expected, kFaulted, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&pending, 0, __ATOMIC_RELEASE);
+        }
     }
     SYSLOG("ECBacklight", "WMI failed; further writes stopped");
 }
@@ -211,34 +243,38 @@ void NRedECBacklight::onTimer(OSObject* ownerObject, IOTimerEventSource* sender)
     const auto self = OSDynamicCast(NRedECBacklight, ownerObject);
     if (self == nullptr) { return; }
     if ((Backlight::currentRequest() >> 32) == 0) {
-        if (sender->setTimeoutMS(kPollMs) != kIOReturnSuccess) { self->fail(); }
+        if (sender->setTimeoutMS(kProbeMs) != kIOReturnSuccess) { self->fail(); }
         return;
     }
-    if (!self->initialized) {
-        if (!self->prepare()) {
-            self->setProperty("State", "unavailable");
-            if (self->ownsBackend) {
-                __atomic_store_n(&owner, nullptr, __ATOMIC_RELEASE);
-                self->ownsBackend = false;
-            }
-            return;
+    if (!self->prepare()) {
+        self->setProperty("State", "unavailable");
+        if (self->ownsBackend) {
+            __atomic_store_n(&owner, nullptr, __ATOMIC_RELEASE);
+            self->ownsBackend = false;
         }
+        return;
     }
-    if (__atomic_exchange_n(&pending, 0, __ATOMIC_ACQ_REL) != 0) {
-        const auto request   = Backlight::currentRequest();
-        const auto requested = static_cast<UInt32>(request);
-        const auto range     = static_cast<UInt32>(request >> 32);
-        if (range == 0 || requested > range) {
-            self->fail();
-            return;
-        }
-        const auto level  = Backlight::scale(requested, range, self->maximum);
-        UInt32     result = 0;
-        if (!self->evaluate(1, 1, level, result)) {
-            self->fail();
-            return;
-        }
-        self->setProperty("AppliedLevel", static_cast<UInt64>(level), 32);
+    onUpdate(self, nullptr, 0);
+}
+
+void NRedECBacklight::onUpdate(OSObject* ownerObject, IOInterruptEventSource*, int)
+{
+    const auto self = OSDynamicCast(NRedECBacklight, ownerObject);
+    if (self == nullptr || status() != kIOReturnSuccess || !__atomic_exchange_n(&pending, 0, __ATOMIC_SEQ_CST)) {
+        return;
     }
-    if (sender->setTimeoutMS(kPollMs) != kIOReturnSuccess) { self->fail(); }
+    const auto request   = Backlight::currentRequest();
+    const auto requested = static_cast<UInt32>(request);
+    const auto range     = static_cast<UInt32>(request >> 32);
+    if (range == 0 || requested > range) {
+        self->fail();
+        return;
+    }
+    const auto level  = Backlight::scale(requested, range, self->maximum);
+    UInt32     result = 0;
+    if (!self->evaluate(1, 1, level, result)) {
+        self->fail();
+        return;
+    }
+    self->setProperty("AppliedLevel", static_cast<UInt64>(level), 32);
 }

@@ -1,5 +1,4 @@
 // AMD Display Backlight
-// TODO: Get rid of this absolute garbage.
 //
 // Copyright © 2024-2025 ChefKiss. Licensed under the Thou Shalt Not Profit License version 1.5.
 // See LICENSE for details.
@@ -21,6 +20,7 @@ class Backlight
 
     ObjectField<DPCDSinkExtCaps> dcLinkCapsField;
     UInt64                       brightness{0};
+    UInt64                       internalFramebufferId{0};
     UInt32                       bootBacklightLvl{0};
     // TODO: Obtain the actual max brightness for the screen
     UInt32                        maxBacklightMillinits{1000 * 512};
@@ -33,6 +33,7 @@ class Backlight
     mach_vm_address_t             orgSetAttributeForConnection{0};
     mach_vm_address_t             orgGetAttributeForConnection{0};
     mach_vm_address_t             orgGetAttribute{0};
+    mach_vm_address_t             orgSetDisplayAttributes{0};
     mach_vm_address_t             orgApplePanelSetDisplay{0};
     mach_vm_address_t             orgApplePanelASetDisplay{0};
     mach_vm_address_t             orgIsMCCSEnabledBuiltInPanel{0};
@@ -55,6 +56,8 @@ private:
     static bool   setDisplayReady(UInt32 level, UInt32 maximum, bool restore);
     static bool   OnAppleBacklightDisplayLoad(void* target, void* refCon, IOService* newService, IONotifier* notifier);
 
+    static bool     publishSmoothing(IOService* display, IOService* framebuffer);
+    static IOReturn wrapSetDisplayAttributes(IOService* framebuffer, OSObject* attributes);
     static void*    wrapLinkCreate(void* data);
     static IOReturn wrapSetAttributeForConnection(IOService* framebuffer, IOIndex connectIndex, IOSelect attribute,
                                                   uintptr_t value);

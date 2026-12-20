@@ -1,5 +1,4 @@
 // AMD Display Backlight
-// TODO: Get rid of this absolute garbage.
 //
 // Copyright © 2024-2025 ChefKiss. Licensed under the Thou Shalt Not Profit License version 1.5.
 // See LICENSE for details.
@@ -111,6 +110,8 @@ void Backlight::init()
 {
     if (!enabled()) { return; }
 
+    SYSLOG_COND(lilu.onKextLoad(&kextIOGraphicsFamily) != LiluAPI::Error::NoError, "Backlight",
+                "Failed to register IOGraphicsFamily callback");
     lilu.onKextLoadForce(&kextAppleBacklight);
     lilu.onKextLoadForce(&kextAppleBacklightExpert);
     lilu.onKextLoadForce(&kextAppleMCCSControl);
@@ -165,6 +166,12 @@ void Backlight::processKext(KernelPatcher& patcher, const size_t id, const mach_
             patcher.clearError();
         }
     }
+    else if (kextIOGraphicsFamily.loadIndex == id) {
+        PenguinWizardry::PatternRouteRequest attributes{"__ZN13IOFramebuffer20setDisplayAttributesEP8OSObject",
+                                                        wrapSetDisplayAttributes, this->orgSetDisplayAttributes};
+        SYSLOG_COND(!attributes.route(patcher, id, slide, size), "Backlight", "Failed to route display attributes");
+        patcher.clearError();
+    }
     else if (kextAppleBacklight.loadIndex == id) {
         PenguinWizardry::PatternRouteRequest request{"__ZN15AppleIntelPanel10setDisplayEP9IODisplay",
                                                      wrapApplePanelSetDisplay, this->orgApplePanelSetDisplay,
@@ -218,7 +225,7 @@ bool Backlight::setDisplayReady(const UInt32 level, const UInt32 maximum, const 
     if (maximum == 0 || level > maximum) { return false; }
     const auto initial  = (static_cast<UInt64>(maximum) << 32) | level;
     auto       previous = currentRequest();
-    while ((previous >> 32) == 0) {
+    while ((previous >> 32) != maximum) {
         if (__atomic_compare_exchange_n(&singleton().brightness, &previous, initial, false, __ATOMIC_ACQ_REL,
                                         __ATOMIC_ACQUIRE))
         {
@@ -240,9 +247,111 @@ static IOService* getInternalFramebuffer(IOService* display)
     return framebuffer;
 }
 
+// AppleBacklightExpert 只收到产品号。仅在当前线程为同一个面板执行 setDisplay 时核对显示器身份。
+struct PanelBinding
+{
+    IOService* panel;
+    IODisplay* display;
+    IOService* bootFramebuffer{nullptr};
+    UInt32     bootMaximum{0};
+};
+
+static ThreadLocal<PanelBinding, 4> activePanel;
+
+static UInt32 bootRange(IOService* framebuffer)
+{
+    const auto binding = activePanel.get();
+    if (binding != nullptr && binding->bootFramebuffer == framebuffer && binding->bootMaximum != 0) {
+        return binding->bootMaximum;
+    }
+    return 0xFFFFU;
+}
+
+static bool isBoePanel(IOService* display)
+{
+    const auto vendor  = OSDynamicCast(OSNumber, display->getProperty("DisplayVendorID"));
+    const auto product = OSDynamicCast(OSNumber, display->getProperty("DisplayProductID"));
+    return vendor != nullptr && product != nullptr && vendor->unsigned64BitValue() == 0x09E5
+        && product->unsigned64BitValue() == 0x0AE8;
+}
+
+static bool matchesPanel(IOService* framebuffer, UInt64 id)
+{
+    return !id || (framebuffer && framebuffer->getRegistryEntryID() == id);
+}
+
+static constexpr auto kSmoothingKey = "DisplayHasHardwareBrightnessSmoothing";
+
+static bool hasSmoothing(OSObject* property)
+{
+    const auto attrs = OSDynamicCast(OSDictionary, property);
+    const auto flag = attrs == nullptr ? nullptr : OSDynamicCast(OSNumber, attrs->getObject(kSmoothingKey));
+    return flag != nullptr && flag->unsigned64BitValue() == 1;
+}
+
+static OSDictionary* copyWithSmoothing(OSObject* property)
+{
+    const auto attrs = OSDynamicCast(OSDictionary, property);
+    const auto data  = OSDynamicCast(OSData, property);
+    // 旧版 IOGraphics 允许直接传入属性和值的 UInt32 数组，字典形式下仍从同名键读取原始数据。
+    if (property != nullptr && attrs == nullptr
+        && (data == nullptr || data->getLength() == 0 || data->getLength() % (2 * sizeof(UInt32)) != 0))
+    {
+        return nullptr;
+    }
+    auto copy = attrs == nullptr ? OSDictionary::withCapacity(2) : OSDictionary::withDictionary(attrs);
+    if (copy == nullptr) { return nullptr; }
+    auto flag = OSNumber::withNumber(1ULL, 32);
+    if (flag == nullptr || !copy->setObject(kSmoothingKey, flag)
+        || (data != nullptr && !copy->setObject("IODisplayAttributes", data)))
+    {
+        OSSafeReleaseNULL(copy);
+    }
+    OSSafeReleaseNULL(flag);
+    return copy;
+}
+
+// CoreBrightness 会缓存首次查询。面板绑定时先发布，显示服务就绪时再核对。
+bool Backlight::publishSmoothing(IOService* display, IOService* framebuffer)
+{
+    if (framebuffer == nullptr) { return false; }
+    __atomic_store_n(&singleton().internalFramebufferId, framebuffer->getRegistryEntryID(), __ATOMIC_RELEASE);
+    auto property = display->copyProperty("IODisplayAttributes");
+    bool installed = hasSmoothing(property);
+    if (!installed) {
+        auto copy = copyWithSmoothing(property);
+        installed = copy != nullptr && display->setProperty("IODisplayAttributes", copy);
+        OSSafeReleaseNULL(copy);
+    }
+    OSSafeReleaseNULL(property);
+    return installed;
+}
+
+// IOGraphics 更新或重连时会用 framebuffer 缓存覆盖显示节点，必须在它保存字典前合入策略。
+IOReturn Backlight::wrapSetDisplayAttributes(IOService* framebuffer, OSObject* attributes)
+{
+    const auto original = FunctionCast(wrapSetDisplayAttributes, singleton().orgSetDisplayAttributes);
+    const auto id = __atomic_load_n(&singleton().internalFramebufferId, __ATOMIC_ACQUIRE);
+    if (!id || !matchesPanel(framebuffer, id)) { return original(framebuffer, attributes); }
+    if (attributes == nullptr || hasSmoothing(attributes)) { return original(framebuffer, attributes); }
+
+    auto copy = copyWithSmoothing(attributes);
+    if (copy == nullptr) { return original(framebuffer, attributes); }
+    const auto result = original(framebuffer, copy);
+    copy->release();
+    return result;
+}
+
+// NV140WUM-N41 保留两种 PNLF 的非零端点，中间 15 段按 CIE L* 等分。
+static constexpr UInt16 kBoeF18[] = {0, 83, 143, 227, 339, 482, 661, 879, 1141, 1450, 1811, 2226, 2701,
+                                      3240, 3845, 4522, 5273};
+static constexpr UInt16 kBoeF19[] = {0, 655, 1257, 2146, 3379, 5011, 7100, 9700, 12869, 16661, 21134, 26344,
+                                      32346, 39197, 46952, 55669, 65403};
+
 bool Backlight::OnAppleBacklightDisplayLoad(void* const, void* const, IOService* const newService, IONotifier* const)
 {
-    if (getInternalFramebuffer(newService) == nullptr) { return false; }
+    const auto framebuffer = getInternalFramebuffer(newService);
+    if (framebuffer == nullptr) { return false; }
     const auto params = OSDynamicCast(OSDictionary, newService->getProperty("IODisplayParameters"));
     if (params == nullptr) { return false; }
 
@@ -255,22 +364,31 @@ bool Backlight::OnAppleBacklightDisplayLoad(void* const, void* const, IOService*
     const auto current = OSDynamicCast(OSNumber, linearBrightness->getObject("value"));
     if (current != nullptr && current->unsigned64BitValue() > UINT32_MAX) { return false; }
     const auto level = current != nullptr ? current->unsigned32BitValue() : static_cast<UInt32>(currentRequest());
-    return setDisplayReady(level, maxBrightness->unsigned32BitValue(),
-                           current != nullptr && level == singleton().bootBacklightLvl);
+    if (!setDisplayReady(level, maxBrightness->unsigned32BitValue(),
+                         current != nullptr && level == singleton().bootBacklightLvl))
+    {
+        return false;
+    }
+    publishSmoothing(newService, framebuffer);
+    return true;
 }
 
 IOReturn Backlight::wrapSetAttributeForConnection(IOService* const framebuffer, const IOIndex connectIndex,
                                                   const IOSelect attribute, const uintptr_t value)
 {
     const auto original = FunctionCast(wrapSetAttributeForConnection, singleton().orgSetAttributeForConnection);
-    if (attribute != kIOAppleBacklightAttribute) { return original(framebuffer, connectIndex, attribute, value); }
+    if (attribute != kIOAppleBacklightAttribute
+        || !matchesPanel(framebuffer, __atomic_load_n(&singleton().internalFramebufferId, __ATOMIC_ACQUIRE)))
+    {
+        return original(framebuffer, connectIndex, attribute, value);
+    }
 
     auto   previous = currentRequest();
     UInt32 maximum;
     UInt32 range;
     do {
         maximum = static_cast<UInt32>(previous >> 32);
-        range   = maximum == 0 ? 0xFFFFU : maximum;
+        range   = maximum == 0 ? bootRange(framebuffer) : maximum;
         if (value > range) { return kIOReturnBadArgument; }
         if (NRedECBacklight::status() == kIOReturnIOError) { return kIOReturnIOError; }
     }
@@ -285,7 +403,15 @@ IOReturn Backlight::wrapSetAttributeForConnection(IOService* const framebuffer, 
         if (status != kIOReturnUnsupported) { return status; }
     }
     original(framebuffer, connectIndex, attribute, value);
-    if (singleton().embeddedPanelLink == nullptr) { return kIOReturnNoDevice; }
+    const auto failed = [&](IOReturn error) {
+        auto request = (static_cast<UInt64>(maximum) << 32) | value;
+        if (NRedECBacklight::status() == kIOReturnUnsupported) {
+            __atomic_compare_exchange_n(&singleton().brightness, &request, previous, false, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_ACQUIRE);
+        }
+        return error;
+    };
+    if (singleton().embeddedPanelLink == nullptr) { return failed(kIOReturnNoDevice); }
 
     const auto level = static_cast<UInt32>(value);
     if (singleton().supportsAUX) {
@@ -301,14 +427,18 @@ IOReturn Backlight::wrapSetAttributeForConnection(IOService* const framebuffer, 
         }
     }
 
-    return kIOReturnDeviceError;
+    return failed(kIOReturnDeviceError);
 }
 
 IOReturn Backlight::wrapGetAttributeForConnection(IOService* framebuffer, IOIndex connectIndex, IOSelect attribute,
                                                   uintptr_t* value)
 {
     const auto original = FunctionCast(wrapGetAttributeForConnection, singleton().orgGetAttributeForConnection);
-    if (attribute != kIOAppleBacklightAttribute) { return original(framebuffer, connectIndex, attribute, value); }
+    if (attribute != kIOAppleBacklightAttribute
+        || !matchesPanel(framebuffer, __atomic_load_n(&singleton().internalFramebufferId, __ATOMIC_ACQUIRE)))
+    {
+        return original(framebuffer, connectIndex, attribute, value);
+    }
     if (value == nullptr) { return kIOReturnBadArgument; }
     if (NRedECBacklight::status() == kIOReturnUnsupported) { original(framebuffer, connectIndex, attribute, value); }
     *value = static_cast<UInt32>(currentRequest());
@@ -379,16 +509,6 @@ static ApplePanelData appleBacklightData[] = {
 
 size_t Backlight::returnZero() { return 0; }
 
-// AppleBacklightExpert 只收到产品号。仅在当前线程为同一个面板执行 setDisplay 时核对显示器身份。
-struct PanelBinding
-{
-    IOService* panel;
-    IODisplay* display;
-    IOService* bootFramebuffer{nullptr};
-};
-
-static ThreadLocal<PanelBinding, 4> activePanel;
-
 IOReturn Backlight::wrapGetAttribute(IOService* framebuffer, IOSelect attribute, uintptr_t* value)
 {
     const auto status = FunctionCast(wrapGetAttribute, singleton().orgGetAttribute)(framebuffer, attribute, value);
@@ -400,6 +520,11 @@ IOReturn Backlight::wrapGetAttribute(IOService* framebuffer, IOSelect attribute,
     }
     const auto binding = activePanel.get();
     if (binding == nullptr || binding->bootFramebuffer != framebuffer) { return status; }
+    if (singleton().bootBacklightLvl == 0
+        || (binding->bootMaximum != 0 && singleton().bootBacklightLvl > binding->bootMaximum))
+    {
+        return status;
+    }
     *value = singleton().bootBacklightLvl;
     return kIOReturnSuccess;
 }
@@ -407,7 +532,7 @@ IOReturn Backlight::wrapGetAttribute(IOService* framebuffer, IOSelect attribute,
 bool Backlight::wrapApplePanelASetDisplay(IOService* self, IODisplay* display)
 {
     PanelBinding binding{self, display};
-    if (singleton().bootBacklightLvl != 0 && (currentRequest() >> 32) == 0) {
+    if ((currentRequest() >> 32) == 0) {
         binding.bootFramebuffer = getInternalFramebuffer(display);
     }
     const auto slot     = activePanel.get();
@@ -445,7 +570,7 @@ bool Backlight::wrapIsMCCSEnabledBuiltInPanel(IOService* self, const UInt32 prod
     return false;
 }
 
-static OSCollection* copyApplePanelsWithCurve(IOService* panel, OSDictionary* panels, const UInt32 uid,
+static OSCollection* copyApplePanelsWithCurve(IOService* panel, OSDictionary* panels, IODisplay* display, const UInt32 uid,
                                               const UInt32 product)
 {
     for (const auto& entry : appleBacklightData) {
@@ -455,9 +580,20 @@ static OSCollection* copyApplePanelsWithCurve(IOService* panel, OSDictionary* pa
         snprintf(key, sizeof(key), "F%uT%04x", uid, product);
         if (OSDynamicCast(OSData, panels->getObject(key)) != nullptr) { return nullptr; }
 
+        const UInt8* data = entry.deviceData;
+        UInt8 encoded[sizeof(entry.deviceData)] = {0, 17};
+        if ((uid == 18 || uid == 19) && getInternalFramebuffer(display) != nullptr && isBoePanel(display)) {
+            static_assert(sizeof(kBoeF18) == sizeof(kBoeF19) && sizeof(kBoeF18) + 2 == sizeof(encoded));
+            const auto points = uid == 18 ? kBoeF18 : kBoeF19;
+            for (unsigned i = 0; i < 17; ++i) {
+                encoded[2 + i * 2] = static_cast<UInt8>(points[i] >> 8);
+                encoded[3 + i * 2] = static_cast<UInt8>(points[i]);
+            }
+            data = encoded;
+        }
         auto copy = panels->copyCollection();
         const auto dictionary = OSDynamicCast(OSDictionary, copy);
-        auto curve = OSData::withBytes(entry.deviceData, sizeof(entry.deviceData));
+        auto curve = OSData::withBytes(data, sizeof(entry.deviceData));
         const auto installed = dictionary != nullptr && curve != nullptr && dictionary->setObject(key, curve)
             && panel->setProperty("ApplePanels", dictionary);
         OSSafeReleaseNULL(curve);
@@ -474,6 +610,7 @@ static OSCollection* copyApplePanelsWithCurve(IOService* panel, OSDictionary* pa
 
 bool Backlight::wrapApplePanelSetDisplay(IOService* self, IODisplay* display)
 {
+    publishSmoothing(display, getInternalFramebuffer(display));
     static bool loggedFirstCall = false;
     const auto firstCall = !__atomic_exchange_n(&loggedFirstCall, true, __ATOMIC_RELAXED);
     auto panels = self->copyProperty("ApplePanels");
@@ -481,6 +618,7 @@ bool Backlight::wrapApplePanelSetDisplay(IOService* self, IODisplay* display)
     auto* const dictionary = OSDynamicCast(OSDictionary, panels);
     const auto* const product =
         display == nullptr ? nullptr : OSDynamicCast(OSNumber, display->getProperty("DisplayProductID"));
+    const auto productId = product != nullptr ? product->unsigned32BitValue() : 0;
     const auto hasPanelData = dictionary != nullptr && product != nullptr;
     UInt32 uid = 0;
     IOReturn uidStatus = kIOReturnNoDevice;
@@ -494,9 +632,27 @@ bool Backlight::wrapApplePanelSetDisplay(IOService* self, IODisplay* display)
                uid, static_cast<unsigned>(uidStatus), product != nullptr, dictionary != nullptr);
     }
     auto replacement = hasPanelData && uidStatus == kIOReturnSuccess
-        ? copyApplePanelsWithCurve(self, dictionary, uid, product->unsigned32BitValue())
+        ? copyApplePanelsWithCurve(self, dictionary, display, uid, productId)
         : nullptr;
     const auto result = FunctionCast(wrapApplePanelSetDisplay, singleton().orgApplePanelSetDisplay)(self, display);
+    // 子类可能在发布 IODisplayParameters 前写入 bklt。只使用这次匹配实际选中的 17 点表。
+    const auto binding = activePanel.get();
+    if (result && binding != nullptr && binding->panel == self && binding->display == display
+        && binding->bootFramebuffer != nullptr && hasPanelData && uidStatus == kIOReturnSuccess)
+    {
+        char key[24];
+        snprintf(key, sizeof(key), "F%uT%04x", uid, productId);
+        auto selected = self->copyProperty("ApplePanel");
+        const auto table = OSDynamicCast(OSDictionary, selected);
+        const auto data = table == nullptr ? nullptr : OSDynamicCast(OSData, table->getObject(key));
+        if (data != nullptr && data->getLength() == sizeof(ApplePanelData::deviceData)) {
+            const auto bytes = static_cast<const UInt8*>(data->getBytesNoCopy());
+            if (bytes[0] == 0 && bytes[1] == 17) {
+                binding->bootMaximum = (static_cast<UInt32>(bytes[34]) << 8) | bytes[35];
+            }
+        }
+        OSSafeReleaseNULL(selected);
+    }
     // Apple 在把选中的曲线存入 ApplePanel 之前会移除 ApplePanels。
     OSSafeReleaseNULL(replacement);
     OSSafeReleaseNULL(panels);

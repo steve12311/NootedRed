@@ -3,6 +3,7 @@
 
 #pragma once
 #include <Headers/kern_util.hpp>
+#include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
@@ -17,7 +18,6 @@ class EXPORT NRedECBacklight : public IOService
     IOTimerEventSource*   timer{nullptr};
     char                  methodName[5]{};
     UInt32                maximum{0};
-    bool                  initialized{false};
     bool                  ownsBackend{false};
     bool                  timerAdded{false};
     bool                  forceEc{false};
@@ -30,6 +30,7 @@ class EXPORT NRedECBacklight : public IOService
     bool        evaluate(UInt32 method, UInt32 mode, UInt32 input, UInt32& output);
     void        fail();
     void        releaseResources();
+    static void onUpdate(OSObject* owner, IOInterruptEventSource* sender, int count);
     static void onTimer(OSObject* owner, IOTimerEventSource* sender);
 
 public:

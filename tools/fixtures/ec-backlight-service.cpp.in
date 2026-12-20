@@ -1,4 +1,7 @@
+#include <atomic>
+#include <mutex>
 #include <cassert>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -59,6 +62,14 @@ bool                       PE_parse_boot_argn(const char* name, void* value, uns
     return true;
 }
 bool checkKernelArgument(const char* name) { return bootArgs.contains(name); }
+struct KernelVersion
+{
+    unsigned major;
+    bool majorMatches(KernelVersion other) const { return major == other.major; }
+};
+constexpr KernelVersion MACOS_26{25};
+unsigned hostDarwin = MACOS_26.major;
+KernelVersion currentKernelVersion() { return {hostDarwin}; }
 struct OSObject
 {
     unsigned refs = 1;
@@ -104,6 +115,8 @@ struct OSDictionary : OSObject
 {
     std::map<std::string, OSObject*> entries;
     bool failCopy = false;
+    static OSDictionary* withCapacity(unsigned) { return new OSDictionary; }
+    static OSDictionary* withDictionary(OSDictionary* attrs) { return attrs->copyCollection(); }
     ~OSDictionary() override
     {
         for (const auto& entry : entries) { entry.second->release(); }
@@ -140,6 +153,7 @@ using OSCollection = OSDictionary;
 struct IOWorkLoop;
 struct IOService : OSObject
 {
+    UInt64 getRegistryEntryID() const { return reinterpret_cast<uintptr_t>(this); }
     std::map<std::string, std::string> strings;
     std::map<std::string, UInt64>      numbers;
     virtual IOService*                 probe(IOService*, SInt32*) { return this; }
@@ -231,16 +245,68 @@ struct IOTimerEventSource : OSObject
     }
 };
 IOTimerEventSource* IOTimerEventSource::last = nullptr;
+using IOSimpleLock = std::mutex;
+bool failLock = false, failEvent = false, failEventAdd = false;
+IOSimpleLock* IOSimpleLockAlloc()
+{
+    static IOSimpleLock lock;
+    return failLock ? nullptr : &lock;
+}
+void IOSimpleLockLock(IOSimpleLock* lock) { lock->lock(); }
+void IOSimpleLockUnlock(IOSimpleLock* lock) { lock->unlock(); }
+
+struct IOInterruptEventSource : OSObject
+{
+    using Action = void (*)(OSObject*, IOInterruptEventSource*, int);
+    OSObject* owner;
+    Action action;
+    bool added = false;
+    std::atomic<int> signals{0};
+    static inline IOInterruptEventSource* last = nullptr;
+    static IOInterruptEventSource* interruptEventSource(OSObject* owner, Action action)
+    {
+        if (failEvent) { return nullptr; }
+        auto event = new IOInterruptEventSource;
+        event->owner = owner;
+        event->action = action;
+        last = event;
+        return event;
+    }
+    ~IOInterruptEventSource() override
+    {
+        assert(!added);
+        if (last == this) { last = nullptr; }
+    }
+    void interruptOccurred(void*, IOService*, int)
+    {
+        assert(added);
+        ++signals;
+    }
+    void fire()
+    {
+        int count = signals.exchange(0);
+        assert(added && !inEcLoop && count == 1);
+        inEcLoop = true;
+        action(owner, this, count);
+        inEcLoop = false;
+    }
+};
 struct IOWorkLoop : OSObject
 {
     static IOWorkLoop* workLoop() { return failLoop ? nullptr : new IOWorkLoop; }
-    int                addEventSource(IOTimerEventSource* t)
+    int addEventSource(IOInterruptEventSource* event)
+    {
+        if (failEventAdd) { return -1; }
+        event->added = true;
+        return 0;
+    }
+    int addEventSource(IOTimerEventSource* t)
     {
         if (failAdd) { return -1; }
         t->added = true;
         return 0;
     }
-    int removeEventSource(IOTimerEventSource* t)
+    template <typename T> int removeEventSource(T* t)
     {
         assert(t->added);
         t->added = false;
@@ -256,6 +322,7 @@ struct IOACPIPlatformDevice : IOService
         *value = uid;
         return kIOReturnSuccess;
     }
+    void (*duringWrite)() = nullptr;
     UInt32   source = 2, maximum = 800, lastLevel = 264, setStatus = 0;
     unsigned wdgCalls = 0, readCalls = 0, writes = 0, sourceWrites = 0;
     bool     goodGuid = true, bufferOutput = false, shortOutput = false, emptyOutput = false, methodError = false;
@@ -286,6 +353,7 @@ struct IOACPIPlatformDevice : IOService
             if (method->value == 1) {
                 ++writes;
                 lastLevel = args[1];
+                if (duringWrite) { duringWrite(); }
             }
             else {
                 assert(method->value == 2);
@@ -345,17 +413,36 @@ int originalGet(IOService*, IOIndex, IOSelect, uintptr_t* v)
     if (v) { *v = 777; }
     return -17;
 }
-bool pwm(void*, unsigned value, unsigned)
+bool nativeSuccess = true;
+unsigned lastRamp = 0;
+bool pwm(void*, unsigned value, unsigned ramp)
 {
+    lastRamp = ramp;
     lastPwm = value;
     ++pwmSets;
-    return true;
+    return nativeSuccess;
 }
-bool aux(void*, bool, unsigned value, unsigned)
+bool aux(void*, bool, unsigned value, unsigned transition)
 {
+    assert(transition == 50);
     lastAux = value;
     ++auxSets;
     return true;
+}
+// IOGraphics 先缓存整份属性，再用缓存覆盖显示节点。重连会传回同一份缓存。
+IOService* targetDisplay = nullptr;
+OSObject* cachedAttributes = nullptr;
+unsigned attributeCalls = 0;
+int originalDisplayAttributes(IOService*, OSObject* attributes)
+{
+    ++attributeCalls;
+    if (attributes && targetDisplay) {
+        attributes->retain();
+        OSSafeReleaseNULL(cachedAttributes);
+        cachedAttributes = attributes;
+        assert(targetDisplay->setProperty("IODisplayAttributes", cachedAttributes));
+    }
+    return -17;
 }
 bool originalSetDisplay(IOService* panel, IODisplay* display)
 {
@@ -388,7 +475,10 @@ bool originalPanelASetDisplay(IOService*, IODisplay*);
 class Backlight
 {
 public:
-    UInt64                 brightness = 0;
+    UInt64                 brightness = 0, internalFramebufferId = 0;
+    decltype(&originalDisplayAttributes) orgSetDisplayAttributes = originalDisplayAttributes;
+    static bool publishSmoothing(IOService*, IOService*);
+    static IOReturn wrapSetDisplayAttributes(IOService*, OSObject*);
     UInt32                 maxBacklightMillinits = 512000;
     static bool enabled();
     static UInt32 savedLevel();
@@ -434,6 +524,24 @@ bool originalPanelASetDisplay(IOService* panel, IODisplay* display)
     auto product = OSDynamicCast(OSNumber, display->getProperty("DisplayProductID"));
     if (!product || Backlight::wrapIsMCCSEnabledBuiltInPanel(panel, product->unsigned32BitValue())) { return false; }
     if (!Backlight::wrapApplePanelSetDisplay(panel, display)) { return false; }
+    if (product->unsigned32BitValue() == 0x0AE8) {
+        auto attrs = OSDynamicCast(OSDictionary, display->getProperty("IODisplayAttributes"));
+        assert(attrs && attrs->getObject("DisplayHasHardwareBrightnessSmoothing"));
+        auto fb = display->getProvider()->getProvider();
+        targetDisplay = display;
+        auto next = new OSDictionary;
+        assert(Backlight::wrapSetDisplayAttributes(fb, next) == -17 && cachedAttributes != next);
+        auto cache = OSDynamicCast(OSDictionary, cachedAttributes);
+        assert(cache && cache->getObject("DisplayHasHardwareBrightnessSmoothing"));
+        next->release();
+        OSSafeReleaseNULL(cachedAttributes);
+        targetDisplay = nullptr;
+        uintptr_t saved = 0;
+        assert(Backlight::wrapGetAttribute(fb, 'bksv', &saved) == kIOReturnUnsupported);
+        assert(Backlight::wrapSetAttributeForConnection(fb, 0, 1, 5273) == 0);
+        assert(lastPwm == 65535 && lastRamp == 0);
+        return true;
+    }
     uintptr_t initial = 24182;
     if (Backlight::singleton().bootBacklightLvl) {
         auto fb = display->getProvider()->getProvider();
@@ -600,6 +708,270 @@ void testPanelSelection()
     assert(live == before);
 }
 
+void testBoeCurve(UInt32 uid, int minimum, int maximum, int midpoint)
+{
+    IOACPIPlatformDevice pnlf;
+    pnlf.uid = uid;
+    char key[24];
+    snprintf(key, sizeof(key), "F%uT0ae8", uid);
+    IOService framebuffer, connection;
+    IODisplay display;
+    framebuffer.className = "AMDRadeonX6000_AmdRadeonFramebuffer";
+    connection.provider = &framebuffer;
+    display.provider = &connection;
+    display.className = "AppleBacklightDisplay";
+    auto product = new OSNumber(0x0AE8, 32);
+    display.setProperty("DisplayProductID", product);
+    product->release();
+    const auto select = [&](UInt32 vendor, bool native) {
+        auto id = new OSNumber(vendor, 32);
+        display.setProperty("DisplayVendorID", id);
+        id->release();
+        IOService panel;
+        panel.provider = &pnlf;
+        auto panels = new OSDictionary;
+        if (native) {
+            auto stock = OSData::withBytes("stock", 5);
+            panels->setObject(key, stock);
+            stock->release();
+        }
+        panel.setProperty("ApplePanels", panels);
+        panels->release();
+        assert(Backlight::wrapApplePanelSetDisplay(&panel, &display));
+        auto active = OSDynamicCast(OSDictionary, panel.getProperty("ApplePanel"));
+        auto selected = OSDynamicCast(OSData, active->getObject(key));
+        assert(selected);
+        return selected->bytes;
+    };
+    const auto generic = select(0x06AF, false);
+    assert(generic.size() == 36 && ((generic[18] << 8) | generic[19]) == midpoint);
+    assert(select(0x09E5, true).size() == 5);
+    const auto curve = select(0x09E5, false);
+    assert(curve.size() == 36 && curve[0] == 0 && curve[1] == 17);
+    const auto point = [&](unsigned i) { return (curve[2 + 2 * i] << 8) | curve[3 + 2 * i]; };
+    assert(point(0) == 0 && point(1) == minimum && point(16) == maximum);
+    const auto lightness = [&](unsigned i) { return 116 * std::cbrt(double(point(i)) / maximum) - 16; };
+    const auto step = (100 - lightness(1)) / 15;
+    for (unsigned i = 2; i <= 16; ++i) {
+        assert(point(i) > point(i - 1));
+        const auto target = lightness(1) + (i - 1) * step;
+        assert(point(i) == std::lround(maximum * std::pow((target + 16) / 116, 3)));
+        if (uid == 19) { assert(std::abs(lightness(i) - lightness(i - 1) - step) < 0.01); }
+    }
+    // 按 AppleBacklightExpert 的插值规则核对 #24 r5 采样，包含按键终点之间的过渡值。
+    const auto interpolate = [&](unsigned index) {
+        if (index == 0) { return point(0); }
+        if (index < 64) { return point(1); }
+        const auto i = index / 64;
+        if (i == 16) { return point(16); }
+        return point(i) + static_cast<int>(index % 64) * (point(i + 1) - point(i)) / 64;
+    };
+    for (unsigned i = 1; i <= 1024; ++i) { assert(interpolate(i - 1) <= interpolate(i)); }
+    assert(interpolate(1023) < maximum && interpolate(1024) == maximum);
+    if (uid == 18) {
+        const int samples[][2] = {{448, 879}, {499, 1087}, {512, 1141}, {525, 1203}, {576, 1450}, {608, 1630},
+                                  {640, 1811}, {621, 1703}, {576, 1450}, {563, 1387}, {518, 1169}, {512, 1141},
+                                  {448, 879}, {384, 661}, {358, 588}, {320, 482}, {256, 339}, {192, 227}};
+        for (const auto& [index, linear] : samples) { assert(interpolate(index) == linear); }
+    }
+    framebuffer.className = "OtherFramebuffer";
+    assert(select(0x09E5, false) == generic);
+}
+
+void testBrightnessPath(const std::string& mode)
+{
+    IOACPIPlatformDevice pnlf;
+    pnlf.uid = 18;
+    IOService panel, framebuffer, connection;
+    IODisplay display;
+    panel.provider = &pnlf;
+    framebuffer.className = "AMDRadeonX6000_AmdRadeonFramebuffer";
+    connection.provider = &framebuffer;
+    display.provider = &connection;
+    display.className = "AppleBacklightDisplay";
+    auto number = [](auto* dictionary, const char* key, UInt32 value) {
+        auto n = OSNumber::withNumber(value, 32);
+        assert(dictionary->setObject(key, n));
+        n->release();
+    };
+    auto vendor = OSNumber::withNumber(0x09E5, 32);
+    auto product = OSNumber::withNumber(0x0AE8, 32);
+    assert(display.setProperty("DisplayVendorID", vendor) && display.setProperty("DisplayProductID", product));
+    vendor->release();
+    product->release();
+    auto& backlight = Backlight::singleton();
+    if (mode == "--boot-range") {
+        auto panels = new OSDictionary;
+        assert(panel.setProperty("ApplePanels", panels));
+        panels->release();
+        assert(Backlight::wrapApplePanelASetDisplay(&panel, &display));
+        assert(!activePanel.get() && (Backlight::currentRequest() >> 32) == 0);
+        backlight.bootBacklightLvl = 17497;
+        assert(Backlight::wrapApplePanelASetDisplay(&panel, &display));
+        return;
+    }
+    auto params = new OSDictionary;
+    auto linear = new OSDictionary;
+    number(linear, "value", 1141);
+    number(linear, "max", 5273);
+    params->setObject("linear-brightness", linear);
+    linear->release();
+    display.setProperty("IODisplayParameters", params);
+    params->release();
+    auto load = [&] { return Backlight::OnAppleBacklightDisplayLoad(nullptr, nullptr, &display, nullptr); };
+    auto submit = [&](UInt32 level) { return Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, level); };
+    if (mode == "--failed-write") {
+        assert(load());
+        nativeSuccess = false;
+        assert(submit(5273) == kIOReturnDeviceError);
+        uintptr_t level = 0;
+        assert(Backlight::wrapGetAttributeForConnection(&framebuffer, 0, 1, &level) == 0 && level == 1141);
+        nativeSuccess = true;
+        assert(submit(5273) == 0 && lastPwm == 65535);
+        number(linear, "max", 65403);
+        number(linear, "value", 33553);
+        assert(load() && submit(65403) == 0 && lastPwm == 65535);
+        return;
+    }
+    const char* key = "DisplayHasHardwareBrightnessSmoothing";
+    auto attrs = new OSDictionary;
+    number(attrs, "existing", 7);
+    display.setProperty("IODisplayAttributes", attrs);
+    framebuffer.className = "IOFramebuffer";
+    assert(!load() && display.getProperty("IODisplayAttributes") == attrs);
+    framebuffer.className = "AMDRadeonX6000_AmdRadeonFramebuffer";
+    display.className = "IODisplay";
+    assert(!load() && display.getProperty("IODisplayAttributes") == attrs);
+    display.className = "AppleBacklightDisplay";
+    vendor->value = 0x06AF;
+    product->value = 0x5895;
+    attrs->failCopy = true;
+    assert(load() && submit(1141) == 0 && lastRamp == 0);
+    attrs->failCopy = false;
+    display.failProperty = true;
+    assert(load() && submit(1141) == 0 && lastRamp == 0);
+    display.failProperty = false;
+    number(attrs, key, 0);
+    assert(load());
+    auto merged = OSDynamicCast(OSDictionary, display.getProperty("IODisplayAttributes"));
+    assert(merged && merged != attrs && merged->getObject("existing") == attrs->getObject("existing"));
+    auto flag = OSDynamicCast(OSNumber, merged->getObject(key));
+    assert(flag && flag->unsigned32BitValue() == 1);
+    assert(OSDynamicCast(OSNumber, attrs->getObject(key))->unsigned32BitValue() == 0);
+    assert(load() && display.getProperty("IODisplayAttributes") == merged);
+    vendor->value = 0x09E5;
+    product->value = 0x0AE8;
+    for (int mode : {2, 1, 0}) {
+        bootArgs = {{"NRedECFix", mode}};
+        backlight.supportsAUX = mode != 0;
+        assert(display.setProperty("IODisplayAttributes", attrs) && load());
+        auto dict = OSDynamicCast(OSDictionary, display.getProperty("IODisplayAttributes"));
+        auto value = OSDynamicCast(OSNumber, dict->getObject(key));
+        assert(value && value->unsigned32BitValue() == 1);
+        targetDisplay = &display;
+        assert(Backlight::wrapSetDisplayAttributes(&framebuffer, attrs) == -17);
+        auto applied = OSDynamicCast(OSDictionary, cachedAttributes);
+        assert(applied && applied != attrs && applied->getObject(key));
+        OSSafeReleaseNULL(cachedAttributes);
+    }
+    targetDisplay = &display;
+    auto checkCache = [&](OSDictionary* incoming) {
+        const auto calls = attributeCalls;
+        assert(Backlight::wrapSetDisplayAttributes(&framebuffer, incoming) == -17);
+        assert(attributeCalls == calls + 1 && cachedAttributes == display.getProperty("IODisplayAttributes"));
+        auto cached = OSDynamicCast(OSDictionary, cachedAttributes);
+        assert(cached && cached->getObject("existing") == incoming->getObject("existing"));
+        auto value = OSDynamicCast(OSNumber, cached->getObject(key));
+        assert(value && value->unsigned32BitValue() == 1);
+        return cached;
+    };
+    attrs->removeObject(key);
+    auto payload = OSData::withBytes("gatv", 4);
+    attrs->setObject("IODisplayAttributes", payload);
+    payload->release();
+    auto cached = checkCache(attrs);
+    assert(cached->getObject("IODisplayAttributes") == payload);
+    assert(cached != attrs && !attrs->getObject(key));
+    assert(checkCache(cached) == cached);
+    number(attrs, key, 0);
+    assert(checkCache(attrs) != attrs && OSDynamicCast(OSNumber, attrs->getObject(key))->unsigned32BitValue() == 0);
+    IOService other;
+    assert(Backlight::wrapSetDisplayAttributes(&other, attrs) == -17 && cachedAttributes == attrs);
+    attrs->failCopy = true;
+    assert(Backlight::wrapSetDisplayAttributes(&framebuffer, attrs) == -17 && cachedAttributes == attrs);
+    attrs->failCopy = false;
+    assert(Backlight::wrapSetDisplayAttributes(&framebuffer, nullptr) == -17 && cachedAttributes == attrs);
+    auto raw = OSData::withBytes("test", 4);
+    assert(Backlight::wrapSetDisplayAttributes(&framebuffer, raw) == -17 && cachedAttributes == raw);
+    raw->release();
+    // 旧版 IOGraphics 可直接传入 UInt32 属性和值。保留原始数据，重连时不重复封装。
+    const UInt32 pair[] = {0x76746167, 0};
+    auto data = OSData::withBytes(pair, sizeof(pair));
+    assert(Backlight::wrapSetDisplayAttributes(&other, data) == -17 && cachedAttributes == data);
+    assert(Backlight::wrapSetDisplayAttributes(&framebuffer, data) == -17);
+    auto converted = OSDynamicCast(OSDictionary, cachedAttributes);
+    assert(converted && converted->getObject("IODisplayAttributes") == data);
+    assert(OSDynamicCast(OSNumber, converted->getObject(key))->unsigned32BitValue() == 1);
+    assert(Backlight::wrapSetDisplayAttributes(&framebuffer, converted) == -17 && cachedAttributes == converted);
+    assert(display.setProperty("IODisplayAttributes", data) && load());
+    auto published = OSDynamicCast(OSDictionary, display.getProperty("IODisplayAttributes"));
+    assert(published && published->getObject("IODisplayAttributes") == data && published->getObject(key));
+    data->release();
+    checkCache(attrs);
+    targetDisplay = nullptr;
+    OSSafeReleaseNULL(cachedAttributes);
+    attrs->release();
+    const UInt32 steps[] = {0, 83, 143, 227, 339, 482, 661, 879, 1141, 1450, 1811, 2226, 2701, 3240, 3845, 4522, 5273};
+    for (unsigned i = 0; i <= 32; ++i) {
+        const auto level = steps[i <= 16 ? i : 32 - i];
+        assert(submit(level) == 0 && lastPwm == UInt64(level) * 65535 / 5273);
+        assert(lastRamp == 0);
+    }
+    // 无工作循环时仍同步写入，保留同值重发。
+    assert(submit(1203) == 0 && lastPwm == 1203U * 65535 / 5273 && lastRamp == 0);
+    assert(submit(1141) == 0 && lastRamp == 0);
+    assert(submit(1141) == 0 && lastRamp == 0);
+    assert(submit(4522) == 0 && lastRamp == 0);
+    const auto writes = pwmSets;
+    for (unsigned i = 0; i < 16; ++i) {
+        const auto up = i % 2 == 0;
+        assert(submit(up ? 5273 : 4522) == 0 && lastRamp == 0);
+        assert(lastPwm == (up ? 65535U : 4522U * 65535 / 5273));
+    }
+    assert(pwmSets == writes + 16);
+    nativeSuccess = false;
+    assert(submit(1141) == kIOReturnDeviceError);
+    nativeSuccess = true;
+    assert(submit(5273) == 0 && lastPwm == 65535 && lastRamp == 0);
+    number(linear, "max", 65403);
+    number(linear, "value", 55669);
+    assert(load() && submit(65403) == 0 && lastRamp == 0 && lastPwm == 65535);
+    assert(submit(55669) == 0 && lastRamp == 0);
+    assert(submit(4522) == 0 && submit(5273) == 0 && lastRamp == 0);
+    IOService external;
+    const auto internal = Backlight::currentRequest();
+    uintptr_t externalLevel = 0;
+    assert(Backlight::wrapSetAttributeForConnection(&external, 0, 1, 1141) == -17);
+    assert(Backlight::wrapGetAttributeForConnection(&external, 0, 1, &externalLevel) == -17 && externalLevel == 777);
+    assert(Backlight::currentRequest() == internal);
+    backlight.supportsAUX = true;
+    assert(submit(65403) == 0 && lastAux == 512000);
+    bootArgs.clear();
+    IOACPIPlatformDevice wmi;
+    NRedECBacklight service;
+    SInt32 score = 0;
+    assert(service.probe(&wmi, &score) && service.start(&wmi));
+    IOTimerEventSource::last->fire();
+    assert(NRedECBacklight::status() == kIOReturnSuccess);
+    const auto before = auxSets;
+    for (auto level : {55669U, 65403U}) {
+        assert(submit(level) == 0);
+        IOInterruptEventSource::last->fire();
+        assert(wmi.lastLevel == UInt64(level) * 800 / 65403 && auxSets == before);
+    }
+    service.stop(&wmi);
+}
+
 void testMCCSPanel(bool earlyKey, bool restore)
 {
     IOACPIPlatformDevice pnlf, wmi;
@@ -707,16 +1079,17 @@ void testMCCSPanel(bool earlyKey, bool restore)
         return;
     }
     timer->fire();
+    auto event = IOInterruptEventSource::last;
+    assert(!timer->armed && event && !event->signals);
     if (restore) {
         assert(service.strings["State"] == "ready" && !wmi.sourceWrites);
         assert(wmi.writes == 1 && wmi.lastLevel == 214 && static_cast<UInt32>(Backlight::currentRequest()) == 17497);
-        timer->fire();
-        assert(wmi.writes == 1);
+        assert(!event->signals && wmi.writes == 1);
         const UInt32 steps[][2] = {{65403, 800}, {46791, 572}, {33553, 410}, {24182, 295},
                                    {33553, 410}, {46791, 572}, {65403, 800}};
         for (const auto& [level, ec] : steps) {
             assert(Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, level) == 0);
-            timer->fire();
+            event->fire();
             assert(wmi.lastLevel == ec && static_cast<UInt32>(Backlight::currentRequest()) == level);
         }
         service.stop(&wmi);
@@ -725,7 +1098,7 @@ void testMCCSPanel(bool earlyKey, bool restore)
     assert(service.strings["State"] == "ready" && !wmi.writes && !wmi.sourceWrites);
     assert(static_cast<UInt32>(Backlight::currentRequest()) == 24182 && (Backlight::currentRequest() >> 32) == 65403);
     assert(Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, 65403) == 0);
-    timer->fire();
+    event->fire();
     assert(wmi.writes == 1 && wmi.lastLevel == 800);
     service.stop(&wmi);
 }
@@ -770,14 +1143,15 @@ void testAutomatic(const std::string& mode)
             if (level && !expected) { expected = 1; }
             assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, level) == 0);
             assert(Backlight::wrapGetAttributeForConnection(nullptr, 0, 1, &current) == 0 && current == level);
-            if (ec) { timer->fire(); }
+            if (ec) { IOInterruptEventSource::last->fire(); }
             assert((ec ? wmi.lastLevel : useAux ? lastAux : lastPwm) == expected);
+            assert(lastRamp == 0);
         }
     }
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 65404) == kIOReturnBadArgument);
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1ULL << 32) == kIOReturnBadArgument);
     assert(Backlight::wrapGetAttributeForConnection(nullptr, 0, 1, &current) == 0 && current == 65403);
-    if (ec) { timer->fire(); }
+    if (ec) { assert(!timer->armed && !IOInterruptEventSource::last->signals); }
     if (ec) { assert(!nativeSets && !nativeGets && !pwmSets && !auxSets && wmi.writes == 21); }
     else { assert(!wmi.writes && nativeSets == 20 && pwmSets == 10 && auxSets == 10); }
     if (timer) { service.stop(&wmi); }
@@ -785,16 +1159,24 @@ void testAutomatic(const std::string& mode)
 
 int main(int argc, char** argv)
 {
-    if (argc == 2) {
+    if (argc == 2 || argc == 3) {
+        if (argc == 3) { hostDarwin = std::stoul(argv[2]); }
         const std::string mode = argv[1];
-        if (mode == "--restore" || mode == "--early-key" || mode == "--mccs-panel") {
+        if (mode == "--boot-range" || mode == "--failed-write" || mode == "--hotkey") {
+            testBrightnessPath(mode);
+        }
+        else if (mode == "--boe-curve") {
+            testBoeCurve(19, 655, 65403, 0x1374);
+            testBoeCurve(18, 83, 5273, 0x03AE);
+        }
+        else if (mode == "--restore" || mode == "--early-key" || mode == "--mccs-panel") {
             testMCCSPanel(mode == "--early-key", mode != "--mccs-panel");
         }
         else {
             testAutomatic(mode);
         }
         assert(live == 0);
-        printf("PASS: display selection, backend and brightness %s\n", argv[1]);
+        printf("PASS: Darwin %u display selection, backend and brightness %s\n", hostDarwin, argv[1]);
         return 0;
     }
     testPanelRoute();
@@ -821,6 +1203,21 @@ int main(int argc, char** argv)
     bootArgs = {{"NRedECFix", 1}, {"AMDBacklight", 0}};
     assert(!service.probe(&device, &score));
     bootArgs = {{"NRedECFix", 1}};
+    for (int test = 0; test < 3; ++test) {
+        failLock = test == 0;
+        failEvent = test == 1;
+        failEventAdd = test == 2;
+        IOACPIPlatformDevice unavailable;
+        NRedECBacklight candidate;
+        assert(candidate.probe(&unavailable, &score) && candidate.start(&unavailable));
+        Backlight::singleton().brightness = UInt64(1000) << 32;
+        IOTimerEventSource::last->fire();
+        assert(candidate.strings["State"] == "unavailable" && !IOInterruptEventSource::last);
+        assert(NRedECBacklight::status() == kIOReturnUnsupported);
+        candidate.stop(&unavailable);
+        Backlight::singleton().brightness = 0;
+    }
+    failLock = failEvent = failEventAdd = false;
     assert(service.probe(&device, &score) == &service);
     assert(service.start(&device));
     auto timer = IOTimerEventSource::last;
@@ -831,6 +1228,8 @@ int main(int argc, char** argv)
     timer->fire();
     assert((NRedECBacklight::status() == kIOReturnSuccess) && service.strings["State"] == "ready");
     assert(device.readCalls == 2 && device.writes == 0 && device.sourceWrites == 0);
+    auto event = IOInterruptEventSource::last;
+    assert(event && !timer->armed && !event->signals);
     // 读取或排队均不得同步进入 AMD、ACPI 或工作循环。
     uintptr_t level = 0;
     unsigned  reads = device.readCalls;
@@ -839,14 +1238,21 @@ int main(int argc, char** argv)
     assert(nativeGets == 0 && device.readCalls == reads);
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 700) == 0);
     assert(nativeSets == 0 && pwmSets == 0 && auxSets == 0 && device.writes == 0);
-    timer->fire();
+    event->fire();
     assert(device.writes == 1 && device.lastLevel == 560);
     for (unsigned v : {100U, 300U, 800U}) { assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, v) == 0); }
     assert(device.writes == 1);
-    timer->fire();
+    event->fire();
     assert(device.writes == 2 && device.lastLevel == 640);
-    timer->fire();
-    assert(device.writes == 2 && device.readCalls == reads);
+    assert(!event->signals && device.writes == 2 && device.readCalls == reads);
+    // 固件完成当前写入前又收到反向请求，下一次回调必须送达新目标。
+    device.duringWrite = [] { assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1000) == 0); };
+    assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 600) == 0);
+    event->fire();
+    assert(device.lastLevel == 480 && event->signals == 1);
+    device.duringWrite = nullptr;
+    event->fire();
+    assert(device.lastLevel == 800 && !event->signals && !timer->armed);
     std::vector<std::thread> producers;
     for (unsigned i = 0; i < 4; ++i) {
         producers.emplace_back(
@@ -861,15 +1267,15 @@ int main(int argc, char** argv)
     }
     for (auto& thread : producers) { thread.join(); }
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1000) == 0);
-    timer->fire();
+    event->fire();
     assert(device.lastLevel == 800);
     unsigned beforeRepeat = device.writes;
     // 同一亮度的新请求仍须执行，以便睡眠唤醒后恢复。
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1000) == 0);
-    timer->fire();
+    event->fire();
     assert(device.writes == beforeRepeat + 1);
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1) == 0);
-    timer->fire();
+    event->fire();
     assert(device.lastLevel == 1);
     assert(!Backlight::setDisplayReady(0, 0, false));
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 1001) == kIOReturnBadArgument);
@@ -888,7 +1294,7 @@ int main(int argc, char** argv)
     }
     device.setStatus = 1;
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 500) == 0);
-    timer->fire();
+    event->fire();
     assert(service.strings["State"] == "faulted" && !timer->armed);
     unsigned failedWrites = device.writes;
     assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, 600) == kIOReturnIOError);
@@ -937,7 +1343,7 @@ int main(int argc, char** argv)
         auto t = IOTimerEventSource::last;
         t->fire();
         assert(Backlight::wrapSetAttributeForConnection(nullptr, 0, 1, UINT32_MAX) == 0);
-        t->fire();
+        IOInterruptEventSource::last->fire();
         assert(wide.lastLevel == UINT32_MAX);
         wideService.stop(&wide);
     }
@@ -950,7 +1356,16 @@ int main(int argc, char** argv)
         IOTimerEventSource::last->fire();
         assert(forced.sourceWrites == 1 && forced.writes == 0);
         assert(NRedECBacklight::status() == kIOReturnSuccess);
+        // 撤销事件源时仍有并发提交，旧事件不得访问已释放的设备。
+        std::atomic<bool> done{false};
+        std::thread writer([&] {
+            while (!done) { NRedECBacklight::requestUpdate(); }
+        });
+        while (!IOInterruptEventSource::last->signals) { std::this_thread::yield(); }
         forcedService.stop(&forced);
+        done = true;
+        writer.join();
+        assert(!IOInterruptEventSource::last && !forced.writes);
     }
     assert(live == 2);
     puts("PASS: panel route and curve selection, EC service lifecycle, workloop isolation, atomic queue, burst coalescing, AMD bypass, WMI "
