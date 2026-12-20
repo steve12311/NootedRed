@@ -7,6 +7,7 @@
 #include <GPUDriversAMD/DC/DPCD.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <IOKit/IOService.h>
+#include <IOKit/IOTimerEventSource.h>
 #include <IOKit/graphics/IOFramebuffer.h>
 #include <IOKit/graphics/IOGraphicsTypes.h>
 #include <PenguinWizardry/ObjectField.hpp>
@@ -21,6 +22,7 @@ class Backlight
     ObjectField<DPCDSinkExtCaps> dcLinkCapsField;
     UInt64                       brightness{0};
     UInt64                       internalFramebufferId{0};
+    UInt64                       smoothFramebufferId{0};
     UInt32                       bootBacklightLvl{0};
     // TODO: Obtain the actual max brightness for the screen
     UInt32                        maxBacklightMillinits{1000 * 512};
@@ -43,6 +45,7 @@ public:
 
     static bool   enabled();
     static UInt64 currentRequest();
+    static UInt64 smoothFramebuffer();
     static UInt32 scale(UInt32 level, UInt32 maximum, UInt32 target);
 
     Backlight();
@@ -58,6 +61,8 @@ private:
 
     static bool     publishSmoothing(IOService* display, IOService* framebuffer);
     static IOReturn wrapSetDisplayAttributes(IOService* framebuffer, OSObject* attributes);
+    static bool     writeAmd(UInt32 level, UInt32 transitionMs);
+    static void     onRamp(OSObject* owner, IOTimerEventSource* timer);
     static void*    wrapLinkCreate(void* data);
     static IOReturn wrapSetAttributeForConnection(IOService* framebuffer, IOIndex connectIndex, IOSelect attribute,
                                                   uintptr_t value);

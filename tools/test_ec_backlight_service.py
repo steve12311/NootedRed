@@ -25,9 +25,14 @@ def without_includes(source):
 def main():
     fixture = (ROOT / 'tools/fixtures/ec-backlight-service.cpp.in').read_text()
     backlight = (ROOT / 'NootedRed/Backlight.cpp').read_text()
-    source = fixture.replace('SERVICE_HEADER', without_includes((ROOT / 'NootedRed/ECBacklight.hpp').read_text()))
+    headers = ('BacklightRamp.hpp', 'ECBacklight.hpp')
+    source = fixture.replace('SERVICE_HEADER', '\n'.join(without_includes((ROOT / 'NootedRed' / name).read_text())
+                                                       for name in headers))
     source = source.replace('SERVICE_SOURCE', without_includes((ROOT / 'NootedRed/ECBacklight.cpp').read_text()))
-    common = ('bool Backlight::enabled(', 'UInt32 Backlight::savedLevel(', 'UInt64 Backlight::currentRequest(',
+    link_headers = ('GPUDriversAMD/DC/DPCD.hpp', 'GPUDriversAMD/DC/SignalTypes.hpp', 'PenguinWizardry/ObjectField.hpp')
+    source = source.replace('LINK_HEADERS', '\n'.join(without_includes((ROOT / 'NootedRed' / name).read_text())
+                                                    for name in link_headers))
+    common = ('Backlight::Backlight()', 'void* Backlight::wrapLinkCreate(', 'bool Backlight::enabled(', 'UInt32 Backlight::savedLevel(', 'UInt64 Backlight::currentRequest(',
               'UInt32 Backlight::scale(', 'bool Backlight::setDisplayReady(', 'static IOService* getInternalFramebuffer(')
     binding = backlight[backlight.index('struct PanelBinding'):
                         backlight.index('bool Backlight::OnAppleBacklightDisplayLoad(')]

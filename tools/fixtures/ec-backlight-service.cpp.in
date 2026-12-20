@@ -66,8 +66,9 @@ struct KernelVersion
 {
     unsigned major;
     bool majorMatches(KernelVersion other) const { return major == other.major; }
+    bool operator<=(KernelVersion other) const { return major <= other.major; }
 };
-constexpr KernelVersion MACOS_26{25};
+constexpr KernelVersion MACOS_10_15_X{19}, MACOS_11{20}, MACOS_12{21}, MACOS_26{25};
 unsigned hostDarwin = MACOS_26.major;
 KernelVersion currentKernelVersion() { return {hostDarwin}; }
 struct OSObject
@@ -160,7 +161,11 @@ struct IOService : OSObject
     virtual bool                       start(IOService*) { return true; }
     virtual void                       stop(IOService*) { }
     virtual void                       free() { }
-    virtual IOWorkLoop*                getWorkLoop() const { return nullptr; }
+    IOWorkLoop* workLoop = nullptr;
+    bool inactive = false;
+    bool isInactive() const { return inactive; }
+    UInt32 getPowerState() const { return inactive ? 0 : 2; }
+    virtual IOWorkLoop* getWorkLoop() const { return workLoop; }
     void                               setProperty(const char* key, const char* value) { strings[key] = value; }
     void                               setProperty(const char* key, UInt64 value, unsigned) { numbers[key] = value; }
     OSDictionary* properties = nullptr;
@@ -211,12 +216,23 @@ struct ThreadLocal
     }
     void erase() { present = false; }
 };
+UInt64 nowMs = 1000;
+UInt64 mach_absolute_time() { return nowMs * 1000000; }
+void absolutetime_to_nanoseconds(UInt64 ticks, UInt64* ns) { *ns = ticks; }
 struct IOTimerEventSource : OSObject
 {
     using Action = void        (*)(OSObject*, IOTimerEventSource*);
     OSObject*                  owner;
     Action                     action;
     bool                       armed = false, added = false;
+    UInt32 delay = 0;
+    IOWorkLoop* loop = nullptr;
+    IOWorkLoop* getWorkLoop() const { return loop; }
+    ~IOTimerEventSource() override
+    {
+        assert(!added && !armed);
+        if (last == this) { last = nullptr; }
+    }
     static IOTimerEventSource* last;
     static IOTimerEventSource* timerEventSource(OSObject* o, Action a)
     {
@@ -229,7 +245,8 @@ struct IOTimerEventSource : OSObject
     }
     int setTimeoutMS(UInt32 ms)
     {
-        assert(ms == 100);
+        assert(ms == 100 || (ms > 0 && ms <= 16));
+        delay = ms;
         if (failSchedule) { return -1; }
         armed = true;
         return 0;
@@ -238,9 +255,12 @@ struct IOTimerEventSource : OSObject
     void fire()
     {
         assert(armed && added && !inEcLoop);
+        nowMs += delay;
         armed    = false;
         inEcLoop = true;
+        retain();
         action(owner, this);
+        release();
         inEcLoop = false;
     }
 };
@@ -293,6 +313,8 @@ struct IOInterruptEventSource : OSObject
 };
 struct IOWorkLoop : OSObject
 {
+    bool gated = true;
+    bool inGate() const { return gated; }
     static IOWorkLoop* workLoop() { return failLoop ? nullptr : new IOWorkLoop; }
     int addEventSource(IOInterruptEventSource* event)
     {
@@ -303,6 +325,7 @@ struct IOWorkLoop : OSObject
     int addEventSource(IOTimerEventSource* t)
     {
         if (failAdd) { return -1; }
+        t->loop = this;
         t->added = true;
         return 0;
     }
@@ -370,8 +393,8 @@ struct IOACPIPlatformDevice : IOService
                 result = source;
             }
             else {
-                assert(method->value == 1 && args[0] == 2);
-                result = maximum;
+                assert(method->value == 1 && (args[0] == 0 || args[0] == 2));
+                result = args[0] == 2 ? maximum : lastLevel;
             }
         }
         if (methodError) { return -1; }
@@ -417,14 +440,16 @@ bool nativeSuccess = true;
 unsigned lastRamp = 0;
 bool pwm(void*, unsigned value, unsigned ramp)
 {
+    if (!nativeSuccess) { return false; }
     lastRamp = ramp;
     lastPwm = value;
     ++pwmSets;
-    return nativeSuccess;
+    return true;
 }
 bool aux(void*, bool, unsigned value, unsigned transition)
 {
-    assert(transition == 50);
+    assert(transition == 50 || transition == 0);
+    if (!nativeSuccess) { return false; }
     lastAux = value;
     ++auxSets;
     return true;
@@ -472,10 +497,23 @@ int originalGetAttribute(IOService*, IOSelect, uintptr_t* value)
     return nativeBootStatus;
 }
 bool originalPanelASetDisplay(IOService*, IODisplay*);
+constexpr UInt32 getBit(unsigned bit) { return 1U << bit; }
+template<typename T> T& getMember(void* object, UInt32 offset)
+{
+    return *reinterpret_cast<T*>(static_cast<UInt8*>(object) + offset);
+}
+LINK_HEADERS
 class Backlight
 {
 public:
-    UInt64                 brightness = 0, internalFramebufferId = 0;
+    Backlight();
+    ObjectField<DPCDSinkExtCaps> dcLinkCapsField;
+    void* (*orgLinkCreate)(void*) = [](void* link) { return link; };
+    static void* wrapLinkCreate(void*);
+    UInt64                 brightness = 0, internalFramebufferId = 0, smoothFramebufferId = 0;
+    static UInt64 smoothFramebuffer();
+    static bool writeAmd(UInt32, UInt32);
+    static void onRamp(OSObject*, IOTimerEventSource*);
     decltype(&originalDisplayAttributes) orgSetDisplayAttributes = originalDisplayAttributes;
     static bool publishSmoothing(IOService*, IOService*);
     static IOReturn wrapSetDisplayAttributes(IOService*, OSObject*);
@@ -956,6 +994,85 @@ void testBrightnessPath(const std::string& mode)
     assert(Backlight::currentRequest() == internal);
     backlight.supportsAUX = true;
     assert(submit(65403) == 0 && lastAux == 512000);
+    IOWorkLoop loop;
+    framebuffer.workLoop = &loop;
+    alignas(UInt32) UInt8 link[0x300]{};
+    const UInt32 offsets[] = {0x1EA, 0x26C, 0x284, 0x28C, 0x28C, 0x28C, 0x28C};
+    assert(hostDarwin >= 19 && hostDarwin <= 25);
+    auto readTarget = [&](UInt32 expected) {
+        uintptr_t value = 0;
+        assert(Backlight::wrapGetAttributeForConnection(&framebuffer, 0, 1, &value) == 0 && value == expected);
+    };
+    constexpr struct { SignalType signal; bool aux; } links[] = {
+        {SIGNAL_TYPE_LVDS, false}, {SIGNAL_TYPE_EDP, false}, {SIGNAL_TYPE_EDP, true}};
+    for (const auto& [signal, useAux] : links) {
+        getMember<UInt32>(link, 0x38) = signal;
+        link[offsets[hostDarwin - 19]] = useAux ? 0x10 : 0;
+        backlight.embeddedPanelLink = nullptr;
+        backlight.supportsAUX = false;
+        assert(Backlight::wrapLinkCreate(link) == link && backlight.embeddedPanelLink == link);
+        assert(backlight.supportsAUX == useAux);
+        const UInt32 full = useAux ? 512000 : 65535;
+        const UInt32 low = UInt64(55669) * full / 65403;
+        auto& hardware = useAux ? lastAux : lastPwm;
+        assert(submit(65403) == 0 && hardware == full);
+        const auto calls = nativeSets;
+        assert(submit(55669) == 0 && hardware > low && hardware < full);
+        readTarget(55669);
+        auto timer = IOTimerEventSource::last;
+        assert(timer && timer->armed && timer->owner == &framebuffer);
+        auto first = hardware;
+        timer->fire();
+        assert(hardware < first);
+        auto pivot = hardware;
+        assert(submit(65403) == 0);
+        readTarget(65403);
+        unsigned ticks = 0;
+        while (IOTimerEventSource::last) {
+            assert(++ticks <= 7);
+            timer->fire();
+            assert(hardware > pivot && hardware <= full);
+            pivot = hardware;
+            readTarget(65403);
+        }
+        assert(ticks >= 5 && hardware == full && nativeSets == calls + 2);
+        assert(framebuffer.refs == 1 && loop.refs == 1);
+        assert(submit(55669) == 0);
+        nowMs += 150;
+        IOTimerEventSource::last->fire();
+        assert(hardware == low && !IOTimerEventSource::last);
+        assert(submit(65403) == 0 && submit(0) == 0 && !hardware && !IOTimerEventSource::last);
+        assert(submit(65403) == 0 && hardware == full);
+        loop.gated = false;
+        assert(submit(55669) == 0 && hardware == low && !IOTimerEventSource::last);
+        assert(submit(65403) == 0 && hardware == full);
+        loop.gated = true;
+        nativeSuccess = false;
+        assert(submit(55669) == kIOReturnDeviceError && !IOTimerEventSource::last);
+        readTarget(65403);
+        nativeSuccess = true;
+        assert(submit(55669) == 0);
+        const auto stopped = hardware;
+        framebuffer.inactive = true;
+        IOTimerEventSource::last->fire();
+        assert(hardware == stopped && !IOTimerEventSource::last && framebuffer.refs == 1);
+        framebuffer.inactive = false;
+        assert(submit(55669) == 0 && hardware == low);
+        assert(submit(65403) == 0);
+        const auto start = nowMs;
+        for (int i = 0; i < 6; ++i) {
+            assert(submit(65403) == 0);
+            IOTimerEventSource::last->fire();
+        }
+        assert(nowMs - start == 96 && hardware == full && !IOTimerEventSource::last);
+        for (auto failure : {&failTimer, &failAdd, &failSchedule}) {
+            *failure = true;
+            assert(submit(55669) == 0 && hardware == low && !IOTimerEventSource::last);
+            assert(submit(65403) == 0 && hardware == full && !IOTimerEventSource::last);
+            *failure = false;
+        }
+    }
+    framebuffer.workLoop = nullptr;
     bootArgs.clear();
     IOACPIPlatformDevice wmi;
     NRedECBacklight service;
@@ -967,9 +1084,65 @@ void testBrightnessPath(const std::string& mode)
     for (auto level : {55669U, 65403U}) {
         assert(submit(level) == 0);
         IOInterruptEventSource::last->fire();
-        assert(wmi.lastLevel == UInt64(level) * 800 / 65403 && auxSets == before);
+        readTarget(level);
+        auto timer = IOTimerEventSource::last;
+        assert(timer->armed && wmi.lastLevel != UInt64(level) * 800 / 65403);
+        unsigned ticks = 0;
+        while (timer->armed) {
+            assert(++ticks <= 7);
+            timer->fire();
+            readTarget(level);
+        }
+        assert(ticks >= 5 && wmi.lastLevel == UInt64(level) * 800 / 65403 && auxSets == before);
     }
+    auto timer = IOTimerEventSource::last;
+    auto event = IOInterruptEventSource::last;
+    assert(submit(55669) == 0);
+    event->fire();
+    auto pivot = wmi.lastLevel;
+    assert(pivot < 800 && timer->armed);
+    assert(submit(65403) == 0);
+    timer->fire();
+    assert(wmi.lastLevel == pivot && !timer->armed);
+    event->fire();
+    assert(wmi.lastLevel > pivot && timer->armed);
+    assert(submit(0) == 0);
+    event->fire();
+    assert(!wmi.lastLevel && !timer->armed);
+    assert(submit(65403) == 0);
+    event->fire();
+    assert(wmi.lastLevel == 800 && !timer->armed);
+    assert(submit(55669) == 0);
+    event->fire();
+    assert(timer->armed);
+    pivot = wmi.lastLevel;
+    assert(submit(65403) == 0);
+    event->fire();
+    assert(wmi.lastLevel == pivot && timer->armed);
+    nowMs += 100;
+    timer->fire();
+    assert(wmi.lastLevel == 800 && !timer->armed);
+    failSchedule = true;
+    assert(submit(55669) == 0);
+    event->fire();
+    assert(wmi.lastLevel == 680 && !timer->armed);
+    failSchedule = false;
+    assert(submit(65403) == 0);
+    event->fire();
+    assert(timer->armed);
+    wmi.setStatus = 1;
+    timer->fire();
+    assert(!timer->armed && NRedECBacklight::status() == kIOReturnIOError);
     service.stop(&wmi);
+    wmi.setStatus = 0;
+    NRedECBacklight replacement;
+    assert(replacement.probe(&wmi, &score) && replacement.start(&wmi));
+    IOTimerEventSource::last->fire();
+    assert(submit(33553) == 0);
+    IOInterruptEventSource::last->fire();
+    assert(IOTimerEventSource::last->armed);
+    replacement.stop(&wmi);
+    assert(!IOTimerEventSource::last && !IOInterruptEventSource::last && wmi.refs == 1);
 }
 
 void testMCCSPanel(bool earlyKey, bool restore)
@@ -1090,6 +1263,8 @@ void testMCCSPanel(bool earlyKey, bool restore)
         for (const auto& [level, ec] : steps) {
             assert(Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, level) == 0);
             event->fire();
+            assert(static_cast<UInt32>(Backlight::currentRequest()) == level && timer->armed);
+            while (timer->armed) { timer->fire(); }
             assert(wmi.lastLevel == ec && static_cast<UInt32>(Backlight::currentRequest()) == level);
         }
         service.stop(&wmi);
@@ -1099,7 +1274,9 @@ void testMCCSPanel(bool earlyKey, bool restore)
     assert(static_cast<UInt32>(Backlight::currentRequest()) == 24182 && (Backlight::currentRequest() >> 32) == 65403);
     assert(Backlight::wrapSetAttributeForConnection(&framebuffer, 0, 1, 65403) == 0);
     event->fire();
-    assert(wmi.writes == 1 && wmi.lastLevel == 800);
+    assert(wmi.writes == 1 && wmi.lastLevel > 264 && wmi.lastLevel < 800);
+    while (timer->armed) { timer->fire(); }
+    assert(wmi.lastLevel == 800);
     service.stop(&wmi);
 }
 

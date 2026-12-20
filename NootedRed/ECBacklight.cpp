@@ -83,7 +83,6 @@ void NRedECBacklight::releaseResources()
         this->timer->cancelTimeout();
         if (this->timerAdded && this->loop != nullptr) { this->loop->removeEventSource(this->timer); }
         this->timerAdded = false;
-        OSSafeReleaseNULL(this->timer);
     }
     if (this->ownsBackend) {
         IOSimpleLockLock(updateLock);
@@ -97,6 +96,7 @@ void NRedECBacklight::releaseResources()
         __atomic_store_n(&owner, nullptr, __ATOMIC_RELEASE);
         this->ownsBackend = false;
     }
+    OSSafeReleaseNULL(this->timer);
     OSSafeReleaseNULL(this->loop);
     OSSafeReleaseNULL(this->device);
 }
@@ -228,6 +228,7 @@ bool NRedECBacklight::prepare()
 
 void NRedECBacklight::fail()
 {
+    this->timer->cancelTimeout();
     this->setProperty("State", "faulted");
     if (this->ownsBackend) {
         UInt32 expected = kReady;
@@ -242,6 +243,15 @@ void NRedECBacklight::onTimer(OSObject* ownerObject, IOTimerEventSource* sender)
 {
     const auto self = OSDynamicCast(NRedECBacklight, ownerObject);
     if (self == nullptr) { return; }
+    if (self->ownsBackend) {
+        if (status() != kIOReturnSuccess) { return; }
+        // 定时器先于已排队的调档事件到达。撤销旧目标，让事件从上次写入值重新起步。
+        if (__atomic_load_n(&pending, __ATOMIC_ACQUIRE) || self->request != Backlight::currentRequest()) {
+            self->ramp.target = self->ramp.applied;
+        }
+        else { self->advance(); }
+        return;
+    }
     if ((Backlight::currentRequest() >> 32) == 0) {
         if (sender->setTimeoutMS(kProbeMs) != kIOReturnSuccess) { self->fail(); }
         return;
@@ -257,7 +267,7 @@ void NRedECBacklight::onTimer(OSObject* ownerObject, IOTimerEventSource* sender)
     onUpdate(self, nullptr, 0);
 }
 
-void NRedECBacklight::onUpdate(OSObject* ownerObject, IOInterruptEventSource*, int)
+void NRedECBacklight::onUpdate(OSObject* ownerObject, IOInterruptEventSource* sender, int)
 {
     const auto self = OSDynamicCast(NRedECBacklight, ownerObject);
     if (self == nullptr || status() != kIOReturnSuccess || !__atomic_exchange_n(&pending, 0, __ATOMIC_SEQ_CST)) {
@@ -270,11 +280,35 @@ void NRedECBacklight::onUpdate(OSObject* ownerObject, IOInterruptEventSource*, i
         self->fail();
         return;
     }
-    const auto level  = Backlight::scale(requested, range, self->maximum);
-    UInt32     result = 0;
-    if (!self->evaluate(1, 1, level, result)) {
-        self->fail();
+    self->request = request;
+    const auto target = Backlight::scale(requested, range, self->maximum);
+    // 首次手动调节从固件当前值开始。启动恢复、熄屏及无法读取起点时直接提交目标。
+    if (sender && target && Backlight::smoothFramebuffer()) {
+        if (!self->haveLevel) {
+            UInt32 current = 0;
+            if (self->evaluate(1, 0, 0, current) && current <= self->maximum) {
+                self->ramp = {current, current};
+            }
+        }
+        if (self->ramp.retarget(target)) { return; }
+    }
+    else {
+        self->ramp = {target, target};
+    }
+    self->timer->cancelTimeout();
+    self->advance();
+}
+
+void NRedECBacklight::advance()
+{
+    const auto level = this->ramp.next(this->timer);
+    if (level != this->ramp.target && this->haveLevel && level == this->ramp.applied) { return; }
+    UInt32 result = 0;
+    if (!this->evaluate(1, 1, level, result)) {
+        this->fail();
         return;
     }
-    self->setProperty("AppliedLevel", static_cast<UInt64>(level), 32);
+    this->ramp.applied = level;
+    this->haveLevel    = true;
+    this->setProperty("AppliedLevel", static_cast<UInt64>(level), 32);
 }

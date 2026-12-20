@@ -4,6 +4,7 @@
 // See LICENSE for details.
 
 #include <Backlight.hpp>
+#include <BacklightRamp.hpp>
 #include <ECBacklight.hpp>
 #include <GPUDriversAMD/DC/SignalTypes.hpp>
 #include <Headers/kern_api.hpp>
@@ -348,6 +349,83 @@ static constexpr UInt16 kBoeF18[] = {0, 83, 143, 227, 339, 482, 661, 879, 1141, 
 static constexpr UInt16 kBoeF19[] = {0, 655, 1257, 2146, 3379, 5011, 7100, 9700, 12869, 16661, 21134, 26344,
                                       32346, 39197, 46952, 55669, 65403};
 
+UInt64 Backlight::smoothFramebuffer()
+{
+    return __atomic_load_n(&singleton().smoothFramebufferId, __ATOMIC_ACQUIRE);
+}
+
+bool Backlight::writeAmd(UInt32 level, UInt32 transitionMs)
+{
+    auto& self = singleton();
+    if (self.supportsAUX) {
+        return self.orgDcLinkSetBacklightLevelNits(self.embeddedPanelLink, true, level, transitionMs);
+    }
+    return self.orgDcLinkSetBacklightLevel(self.embeddedPanelLink, level, 0);
+}
+
+// IOGraphics 在 framebuffer 的工作循环门内提交亮度。只在这个门内访问过渡状态和显示链路。
+struct AmdRamp
+{
+    IOWorkLoop*         loop{nullptr};
+    IOService*          panel{nullptr};
+    IOTimerEventSource* timer{nullptr};
+    BacklightRamp       ramp{};
+    UInt64              request{0};
+
+    bool attach(IOService* fb, UInt32 from, UInt32 target, IOTimerEventSource::Action action)
+    {
+        const auto wl = fb->getWorkLoop();
+        if (!wl || !wl->inGate() || fb->isInactive() || !fb->getPowerState()) { return false; }
+
+        IOWorkLoop* owner = nullptr;
+        if (!__atomic_compare_exchange_n(&loop, &owner, wl, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return owner == wl && panel == fb;
+        }
+        if (from && target && from != target) {
+            timer = IOTimerEventSource::timerEventSource(fb, action);
+            if (timer && wl->addEventSource(timer) == kIOReturnSuccess) {
+                panel = fb;
+                panel->retain();
+                ramp = {from, from};
+                return true;
+            }
+            OSSafeReleaseNULL(timer);
+        }
+        __atomic_store_n(&loop, nullptr, __ATOMIC_RELEASE);
+        return false;
+    }
+
+    void finish()
+    {
+        timer->cancelTimeout();
+        timer->getWorkLoop()->removeEventSource(timer);
+        OSSafeReleaseNULL(timer);
+        OSSafeReleaseNULL(panel);
+        __atomic_store_n(&loop, nullptr, __ATOMIC_RELEASE);
+    }
+};
+
+static AmdRamp amd;
+
+void Backlight::onRamp(OSObject* owner, IOTimerEventSource* timer)
+{
+    const auto fb = static_cast<IOService*>(owner);
+    if (!fb->isInactive() && fb->getPowerState() && fb->getWorkLoop() == timer->getWorkLoop()
+        && fb->getRegistryEntryID() == smoothFramebuffer() && currentRequest() == amd.request
+        && NRedECBacklight::status() == kIOReturnUnsupported)
+    {
+        const auto level = amd.ramp.next(timer);
+        if (level == amd.ramp.applied || writeAmd(level, 0)) {
+            amd.ramp.applied = level;
+            if (level != amd.ramp.target) { return; }
+        }
+        else if (level == amd.ramp.target || !writeAmd(amd.ramp.target, 0)) {
+            SYSLOG("Backlight", "AMD brightness transition failed");
+        }
+    }
+    amd.finish();
+}
+
 bool Backlight::OnAppleBacklightDisplayLoad(void* const, void* const, IOService* const newService, IONotifier* const)
 {
     const auto framebuffer = getInternalFramebuffer(newService);
@@ -369,7 +447,8 @@ bool Backlight::OnAppleBacklightDisplayLoad(void* const, void* const, IOService*
     {
         return false;
     }
-    publishSmoothing(newService, framebuffer);
+    const auto id = publishSmoothing(newService, framebuffer) ? framebuffer->getRegistryEntryID() : 0;
+    __atomic_store_n(&singleton().smoothFramebufferId, id, __ATOMIC_RELEASE);
     return true;
 }
 
@@ -396,7 +475,7 @@ IOReturn Backlight::wrapSetAttributeForConnection(IOService* const framebuffer, 
                                         (static_cast<UInt64>(maximum) << 32) | value, false, __ATOMIC_ACQ_REL,
                                         __ATOMIC_ACQUIRE));
 
-    // EC 尚未接管时由 AMD 即时调光。接管时工作循环读取最新请求，避免重放旧亮度。
+    // EC 接管时工作循环读取最新请求，避免重放旧亮度。
     if (maximum != 0) {
         NRedECBacklight::requestUpdate();
         const auto status = NRedECBacklight::status();
@@ -413,21 +492,20 @@ IOReturn Backlight::wrapSetAttributeForConnection(IOService* const framebuffer, 
     };
     if (singleton().embeddedPanelLink == nullptr) { return failed(kIOReturnNoDevice); }
 
-    const auto level = static_cast<UInt32>(value);
-    if (singleton().supportsAUX) {
-        const auto auxValue = scale(level, range, singleton().maxBacklightMillinits);
-        if (singleton().orgDcLinkSetBacklightLevelNits(singleton().embeddedPanelLink, true, auxValue, 50)) {
-            return kIOReturnSuccess;
-        }
+    const auto limit = singleton().supportsAUX ? singleton().maxBacklightMillinits : 0xFFFFU;
+    const auto level = scale(static_cast<UInt32>(value), range, limit);
+    if (maximum && framebuffer && framebuffer->getRegistryEntryID() == smoothFramebuffer()
+        && amd.attach(framebuffer, scale(static_cast<UInt32>(previous), range, limit), level, onRamp))
+    {
+        amd.request = (static_cast<UInt64>(maximum) << 32) | value;
+        if (amd.ramp.retarget(level)) { return kIOReturnSuccess; }
+        const auto next = amd.ramp.next(amd.timer);
+        const bool ok   = writeAmd(next, 0);
+        if (ok && next != level) { amd.ramp.applied = next; }
+        else { amd.finish(); }
+        return ok ? kIOReturnSuccess : failed(kIOReturnDeviceError);
     }
-    else {
-        const auto pwmValue = scale(level, range, 0xFFFF);
-        if (singleton().orgDcLinkSetBacklightLevel(singleton().embeddedPanelLink, pwmValue, 0)) {
-            return kIOReturnSuccess;
-        }
-    }
-
-    return failed(kIOReturnDeviceError);
+    return writeAmd(level, 50) ? kIOReturnSuccess : failed(kIOReturnDeviceError);
 }
 
 IOReturn Backlight::wrapGetAttributeForConnection(IOService* framebuffer, IOIndex connectIndex, IOSelect attribute,
