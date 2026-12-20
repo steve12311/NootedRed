@@ -225,7 +225,7 @@ struct IOTimerEventSource : OSObject
     OSObject*                  owner;
     Action                     action;
     bool                       armed = false, added = false;
-    UInt32 delay = 0;
+    UInt64 due = 0;
     IOWorkLoop* loop = nullptr;
     IOWorkLoop* getWorkLoop() const { return loop; }
     ~IOTimerEventSource() override
@@ -246,7 +246,7 @@ struct IOTimerEventSource : OSObject
     int setTimeoutMS(UInt32 ms)
     {
         assert(ms == 100 || (ms > 0 && ms <= 16));
-        delay = ms;
+        due = nowMs + ms;
         if (failSchedule) { return -1; }
         armed = true;
         return 0;
@@ -255,7 +255,7 @@ struct IOTimerEventSource : OSObject
     void fire()
     {
         assert(armed && added && !inEcLoop);
-        nowMs += delay;
+        if (nowMs < due) { nowMs = due; }
         armed    = false;
         inEcLoop = true;
         retain();
@@ -1003,6 +1003,95 @@ void testBrightnessPath(const std::string& mode)
         uintptr_t value = 0;
         assert(Backlight::wrapGetAttributeForConnection(&framebuffer, 0, 1, &value) == 0 && value == expected);
     };
+    auto replay = [&](UInt32& hardware, UInt32 full, IOInterruptEventSource* event) {
+        nowMs += 200;
+        const auto start = nowMs;
+        UInt32 goal = 65403;
+        auto pending = [] { return IOTimerEventSource::last && IOTimerEventSource::last->armed; };
+        auto advance = [&](unsigned ms) {
+            const auto end = start + ms;
+            assert(nowMs <= end);
+            while (pending() && IOTimerEventSource::last->due <= end) {
+                const auto before = hardware;
+                const auto target = Backlight::scale(goal, 65403, full);
+                IOTimerEventSource::last->fire();
+                if (pending()) { assert(IOTimerEventSource::last->due >= nowMs + 8); }
+                assert(before < target ? before < hardware && hardware <= target
+                                       : before > hardware && hardware >= target);
+                readTarget(goal);
+            }
+            nowMs = end;
+        };
+        auto change = [&](unsigned ms, UInt32 level) {
+            advance(ms);
+            goal = level;
+            assert(submit(goal) == 0);
+            readTarget(goal);
+            if (event) { event->fire(); }
+            readTarget(goal);
+        };
+        // 回放本机 EC 两降两升的通知间隔，另模拟第二次定时器迟到 3 ms。
+        constexpr UInt32 high = 46791, low = 33553;
+        change(0, high);
+        change(23, low);
+        nowMs = start + 35;
+        advance(66);
+        const auto pivot = hardware;
+        assert(pivot < Backlight::scale(high, 65403, full));
+        change(66, high);
+        advance(82);
+        assert(hardware > pivot && hardware < Backlight::scale(high, 65403, full));
+        advance(114);
+        assert(!pending() && hardware == Backlight::scale(high, 65403, full));
+        change(132, 65403);
+        change(199, high);
+        change(264, low);
+        change(337, high);
+        change(404, 65403);
+        advance(471);
+        assert(!pending() && hardware == full);
+        // 连续 80 ms 调档，即使上次提前结束，也要沿用输入节奏。停顿后恢复完整单档渐变。
+        change(700, high);
+        change(780, low);
+        advance(860);
+        assert(!pending() && hardware == Backlight::scale(low, 65403, full));
+        change(860, high);
+        change(940, 65403);
+        advance(1003);
+        assert(pending() && hardware < full);
+        advance(1004);
+        assert(!pending() && hardware == full);
+        change(1200, high);
+        change(1260, high);
+        advance(1295);
+        assert(pending() && hardware > Backlight::scale(high, 65403, full));
+        advance(1296);
+        assert(!pending() && hardware == Backlight::scale(high, 65403, full));
+        change(1400, 65403);
+        advance(1496);
+        assert(!pending() && hardware == full);
+        if (event) {
+            // 同值事件还在排队时定时器先到，过渡仍应按原定时间完成。
+            change(1700, high);
+            advance(1763);
+            assert(submit(high) == 0);
+            advance(1764);
+            event->fire();
+            advance(1796);
+            assert(!pending() && hardware == Backlight::scale(high, 65403, full));
+            change(1900, 65403);
+            advance(1996);
+            assert(!pending() && hardware == full);
+        }
+        // 反向请求早于首次定时器回调，不应再写旧方向的值。
+        change(2200, high);
+        const auto first = hardware;
+        change(2213, 65403);
+        advance(2216);
+        assert(hardware > first && hardware < full);
+        advance(2261);
+        assert(!pending() && hardware == full);
+    };
     constexpr struct { SignalType signal; bool aux; } links[] = {
         {SIGNAL_TYPE_LVDS, false}, {SIGNAL_TYPE_EDP, false}, {SIGNAL_TYPE_EDP, true}};
     for (const auto& [signal, useAux] : links) {
@@ -1016,6 +1105,7 @@ void testBrightnessPath(const std::string& mode)
         const UInt32 low = UInt64(55669) * full / 65403;
         auto& hardware = useAux ? lastAux : lastPwm;
         assert(submit(65403) == 0 && hardware == full);
+        replay(hardware, full, nullptr);
         const auto calls = nativeSets;
         assert(submit(55669) == 0 && hardware > low && hardware < full);
         readTarget(55669);
@@ -1027,6 +1117,7 @@ void testBrightnessPath(const std::string& mode)
         auto pivot = hardware;
         assert(submit(65403) == 0);
         readTarget(65403);
+        const auto turn = nowMs;
         unsigned ticks = 0;
         while (IOTimerEventSource::last) {
             assert(++ticks <= 7);
@@ -1035,7 +1126,7 @@ void testBrightnessPath(const std::string& mode)
             pivot = hardware;
             readTarget(65403);
         }
-        assert(ticks >= 5 && hardware == full && nativeSets == calls + 2);
+        assert(ticks == 3 && nowMs - turn == 48 && hardware == full && nativeSets == calls + 2);
         assert(framebuffer.refs == 1 && loop.refs == 1);
         assert(submit(55669) == 0);
         nowMs += 150;
@@ -1097,6 +1188,7 @@ void testBrightnessPath(const std::string& mode)
     }
     auto timer = IOTimerEventSource::last;
     auto event = IOInterruptEventSource::last;
+    replay(wmi.lastLevel, 800, event);
     assert(submit(55669) == 0);
     event->fire();
     auto pivot = wmi.lastLevel;

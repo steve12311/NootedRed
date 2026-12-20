@@ -386,7 +386,8 @@ struct AmdRamp
             if (timer && wl->addEventSource(timer) == kIOReturnSuccess) {
                 panel = fb;
                 panel->retain();
-                ramp = {from, from};
+                // 定时器随渐变释放，连续调档仍需保留上次目标的时间和方向。
+                if (ramp.applied != from || ramp.target != from) { ramp = {from, from}; }
                 return true;
             }
             OSSafeReleaseNULL(timer);

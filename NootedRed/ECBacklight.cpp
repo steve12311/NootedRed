@@ -245,8 +245,8 @@ void NRedECBacklight::onTimer(OSObject* ownerObject, IOTimerEventSource* sender)
     if (self == nullptr) { return; }
     if (self->ownsBackend) {
         if (status() != kIOReturnSuccess) { return; }
-        // 定时器先于已排队的调档事件到达。撤销旧目标，让事件从上次写入值重新起步。
-        if (__atomic_load_n(&pending, __ATOMIC_ACQUIRE) || self->request != Backlight::currentRequest()) {
+        // 定时器可能先于更新事件到达。仅撤销过期目标，同值重发仍沿用原定时序。
+        if (self->request != Backlight::currentRequest()) {
             self->ramp.target = self->ramp.applied;
         }
         else { self->advance(); }
