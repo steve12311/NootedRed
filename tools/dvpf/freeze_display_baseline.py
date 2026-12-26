@@ -48,6 +48,7 @@ TRACKED = (
     'NootedRed/UserVideoDecode.cpp',
     'NootedRed/NRed.cpp',
     'NootedRed/ASICProfile.hpp',
+    'NootedRed/GPUContext.hpp',
     'NootedRed/VCNCapabilities.hpp',
     'tools/display_devices.py',
     'NootedRed/VPF/MetalTransactionExecutor.hpp',

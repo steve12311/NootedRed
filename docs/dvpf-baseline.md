@@ -22,8 +22,9 @@
 | `NootedRed/AMDGFX9DCNDisplay.cpp` | `ba9837256a05d4c2c12bdd986c6e061fb143404a59806fccec274f97d81db149` |
 | `NootedRed/AMDGFX9DCNDisplay.hpp` | `cd3a10650c0b4e8f96e68909d0b2a7fe38a6c44a983912823dffcfaf8bac0cb7` |
 | `NootedRed/ASICCaps.hpp` | `b0db135859d894936536039dcd854748679e394fffae12137dffb9b4e66c0737` |
-| `NootedRed/ASICProfile.hpp` | `ba1562c527b6605ba741a9e5493f35a58910f07b4b6a777575da7f8166ec3466` |
+| `NootedRed/ASICProfile.hpp` | `dd822428b1c742de53835f0bb30fab0dcb52c719b0b918d420d5195de74f5d14` |
 | `NootedRed/GFX9Topology.hpp` | `b01a5a998b5b83f32820b9232a389c8e959aa30ef4db30183117ddca0bb660d3` |
+| `NootedRed/GPUContext.hpp` | `94adcf8282f9cfaf244513722268a7274aa8b8c67bd09092a16ff57903d21dd6` |
 | `NootedRed/HWLibs.cpp` | `4a42d21871827993219c55415359f2d6a4e6c69c1a08a71f8748f8f3412c89f4` |
 | `NootedRed/HWLibs.hpp` | `b17e7719789d5f9b1b99d9ad4649cc5a290c2c26060f42611b08af29322119e6` |
 | `NootedRed/KernelDisplayEvidence.cpp` | `cfb1861b6ecf5d05363910c7e5157b0c977e29c784c1d364fb35675474589cea` |
