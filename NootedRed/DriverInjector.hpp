@@ -7,6 +7,8 @@
 #include <Headers/kern_patcher.hpp>
 #include <libkern/c++/OSUnserialize.h>
 
+class GPUContext;
+
 class DriverInjector
 {
     struct Driver
@@ -38,14 +40,17 @@ class DriverInjector
 
     mach_vm_address_t orgAddDrivers{0};
     UInt8             matchedDrivers{0};
-    Driver            drivers[4];
+    Driver            vegaDrivers[4];
+    Driver            naviDrivers[3];
+    Driver*           drivers{nullptr};
+    size_t            driverCount{0};
 
 public:
     DriverInjector();
 
     static DriverInjector& singleton();
 
-    void processPatcher(KernelPatcher& patcher);
+    void processPatcher(KernelPatcher& patcher, const GPUContext* navi = nullptr);
 
 private:
     static bool wrapAddDrivers(void* self, OSArray* array, const bool doNubMatching);

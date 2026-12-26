@@ -25,9 +25,6 @@
 namespace
 {
 
-    static const char*      path = "/System/Library/Extensions/AMDRadeonX6000.kext/Contents/MacOS/AMDRadeonX6000";
-    KernelPatcher::KextInfo x6000{"com.apple.kext.AMDRadeonX6000",  &path, 1, {true}, {},
-                                  KernelPatcher::KextInfo::Unloaded};
     const char* ioAccelPath = "/System/Library/Extensions/IOAcceleratorFamily2.kext/Contents/MacOS/IOAcceleratorFamily2";
     KernelPatcher::KextInfo ioAccel{"com.apple.iokit.IOAcceleratorFamily2", &ioAccelPath, 1, {true}, {},
                                     KernelPatcher::KextInfo::Unloaded};
@@ -644,10 +641,7 @@ void VCN::setVP9Ready(const bool available)
 void VCN::init()
 {
     requested = checkKernelArgument("-NRedVideoFix");
-    if (requested) {
-        lilu.onKextLoadForce(&x6000);
-        lilu.onKextLoadForce(&ioAccel);
-    }
+    if (requested) { lilu.onKextLoadForce(&ioAccel); }
 }
 bool VCN::ready()
 {
@@ -680,7 +674,7 @@ void VCN::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide
         return;
     }
     const auto old = id == kextRadeonX5000.loadIndex;
-    if (!old && id != x6000.loadIndex) { return; }
+    if (!old && id != kextRadeonX6000.loadIndex) { return; }
     if (!verifyKernelABI(patcher, id, slide, size, old)) {
         if (old) { has5000 = false; }
         else {

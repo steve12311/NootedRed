@@ -41,6 +41,12 @@ namespace ASICProfile
         constexpr bool integrated() const { return accelerator == Accelerator::X5000; }
         constexpr Memory memory() const { return integrated() ? Memory::UMA : Memory::VRAM; }
 
+        constexpr bool allowsNavi(UInt32 darwin, bool requested) const
+        {
+            return requested && accelerator == Accelerator::X6000 && darwin <= 25
+                   && darwin >= (family == Family::Navi21 ? 20U : 21U);
+        }
+
         constexpr Revision initialRevision() const { return {graphics, enumRevision}; }
 
         constexpr Revision resolveRevision(UInt16 deviceRevision, UInt8 pciRevision) const

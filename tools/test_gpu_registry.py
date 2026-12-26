@@ -30,6 +30,7 @@ int main(){
         reg.observe(&b,0x8086,0x73DF,0,false);
         assert(reg.exclusive()==reg.find(&a) && !reg.find(&b) && a.refs==1);
         assert(reg.exclusive()->getASICProfile().memory()==Memory::UMA);
+        assert(!reg.exclusive()->getASICProfile().allowsNavi(25,true));
         reg.observe(&c,0x1002,0x73FF,0,false);
         assert(!reg.exclusive() && reg.find(&a)!=reg.find(&c));
     }
@@ -41,6 +42,8 @@ int main(){
         auto* first=reg.exclusive();
         assert(first && first->getDeviceID()==id);
         const auto& hw=first->getASICProfile();
+        assert(!hw.allowsNavi(25,false) && !hw.allowsNavi(26,true) && !hw.allowsNavi(19,true));
+        assert(hw.allowsNavi(20,true)==(id<0x73DF) && hw.allowsNavi(21,true) && hw.allowsNavi(25,true));
         assert(hw.video==VideoIP::VCN3 && hw.memory()==Memory::VRAM);
         assert(hw.family==(id<0x73DF?Family::Navi21:id==0x73DF?Family::Navi22:Family::Navi23));
         assert(hw.resolveRevision(9,0xDF).enumerated==(id<0x73DF?0x28:id==0x73DF?0x32:0x3C));

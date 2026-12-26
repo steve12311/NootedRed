@@ -25,6 +25,7 @@
 #include <KernelDisplayEvidence.hpp>
 #include <Kexts.hpp>
 #include <NRed.hpp>
+#include <Navi/Driver.hpp>
 #include <PenguinWizardry/RuntimeMC.hpp>
 #include <Regs/GC.hpp>
 #include <Regs/NBIO.hpp>
@@ -58,6 +59,10 @@ void NRed::init()
 
     Backlight::registerKexts();
     VCN::init();
+    if (checkKernelArgument("-NRedVideoFix") || checkKernelArgument("-NRedNavi")) {
+        lilu.onKextLoadForce(&kextRadeonX6000);
+    }
+    if (checkKernelArgument("-NRedNavi")) { Navi::registerKexts(); }
     UMA::init();
     UserOpenGL::registerKext();
 
@@ -71,6 +76,11 @@ void NRed::init()
         [](void* const, KernelPatcher& patcher)
         {
             singleton().processPatcher();
+            if (auto* gpu = singleton().naviTarget()) {
+                Navi::configure(*gpu);
+                DriverInjector::singleton().processPatcher(patcher, gpu);
+                return;
+            }
             if (!singleton().hasAPU()) { return; }
             Backlight::singleton().init();
             UserPatchCoordinator::configureDisplay(checkKernelArgument("-NRedDisplayFix"),
@@ -89,6 +99,10 @@ void NRed::init()
         nullptr, 0,
         [](void* const, KernelPatcher& patcher, const size_t id, const mach_vm_address_t slide, const size_t size)
         {
+            if (auto* gpu = singleton().naviTarget()) {
+                Navi::processKext(*gpu, patcher, id, slide, size);
+                return;
+            }
             if (!singleton().hasAPU()) { return; }
             UserOpenGL::processKext(patcher, id, slide, size);
             AGDP::singleton().processKext(patcher, id, slide, size);
@@ -164,7 +178,12 @@ void NRed::processPatcher()
         SYSLOG("NRed", "No exclusive AMD target, skipping shared driver patches");
         return;
     }
-    if (!gpu->getASICProfile().integrated()) { return; }
+    if (!gpu->getASICProfile().integrated()) {
+        if (gpu->getASICProfile().allowsNavi(currentKernelVersion().major(), checkKernelArgument("-NRedNavi"))) {
+            navi = gpu;
+        }
+        return;
+    }
     apu       = gpu;
     auto* pci = apu->provider();
     WIOKit::renameDevice(pci, "IGPU");

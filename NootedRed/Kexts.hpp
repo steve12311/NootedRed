@@ -15,3 +15,5 @@ extern KernelPatcher::KextInfo kextAppleBacklightExpert;
 extern KernelPatcher::KextInfo kextAppleMCCSControl;
 extern KernelPatcher::KextInfo kextAGDP;
 extern KernelPatcher::KextInfo kextAppleGFXHDA;
+
+extern KernelPatcher::KextInfo kextRadeonX6000;

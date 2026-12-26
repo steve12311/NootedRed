@@ -4,8 +4,10 @@
 // See LICENSE for details.
 
 #include <DriverInjector.hpp>
+#include <GPUContext.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <Headers/kern_util.hpp>
+#include <PenguinWizardry/KernelVersion.hpp>
 #include <libkern/OSTypes.h>
 #include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSDictionary.h>
@@ -28,19 +30,66 @@ static const char com_apple_driver_AppleGFXHDA[] = {
 #embed "Personalities/com.apple.driver.AppleGFXHDA.xml" suffix(, '\0')
 };
 
+static const char naviFramebuffer[] = {
+#embed "Personalities/Navi/com.apple.kext.AMDRadeonX6000Framebuffer.xml" suffix(, '\0')
+};
+static const char naviFramebuffer11[] = {
+#embed "Personalities/Navi/com.apple.kext.AMDRadeonX6000Framebuffer_BigSur.xml" suffix(, '\0')
+};
+static const char naviAccelerator[] = {
+#embed "Personalities/Navi/com.apple.kext.AMDRadeonX6000.xml" suffix(, '\0')
+};
+static const char naviServices[] = {
+#embed "Personalities/Navi/com.apple.kext.AMDRadeonX6000HWServices.xml" suffix(, '\0')
+};
+
 DriverInjector::DriverInjector() :
-    drivers{
+    vegaDrivers{
         Driver("com.apple.kext.AMDRadeonX6000Framebuffer", com_apple_kext_AMDRadeonX6000Framebuffer),
         Driver("com.apple.driver.AppleGFXHDA", com_apple_driver_AppleGFXHDA),
         Driver("com.apple.kext.AMDRadeonX5000", com_apple_kext_AMDRadeonX5000),
         Driver("com.apple.kext.AMDRadeonX5000HWServices", com_apple_kext_AMDRadeonX5000HWServices),
+    },
+    naviDrivers{
+        Driver("com.apple.kext.AMDRadeonX6000Framebuffer",
+               currentKernelVersion().majorMatches(MACOS_11) ? naviFramebuffer11 : naviFramebuffer,
+               currentKernelVersion().majorMatches(MACOS_11) ? sizeof(naviFramebuffer11) : sizeof(naviFramebuffer)),
+        Driver("com.apple.kext.AMDRadeonX6000", naviAccelerator),
+        Driver("com.apple.kext.AMDRadeonX6000HWServices", naviServices),
     }
 { }
 
 DriverInjector& DriverInjector::singleton() { return moduleInstance; }
 
-void DriverInjector::processPatcher(KernelPatcher& patcher)
+void DriverInjector::processPatcher(KernelPatcher& patcher, const GPUContext* navi)
 {
+    const bool noAccel = checkKernelArgument("-NRedNoAccel");
+    drivers            = navi ? naviDrivers : vegaDrivers;
+    driverCount        = navi ? (noAccel ? 1 : arrsize(naviDrivers)) : (noAccel ? 2 : arrsize(vegaDrivers));
+    if (navi) {
+        char match[11];
+        snprintf(match, sizeof(match), "0x%04X1002", navi->getDeviceID());
+        auto* exact = OSString::withCString(match);
+        if (!exact) { return; }
+        for (size_t i = 0; i < driverCount; ++i) {
+            auto* list = drivers[i].personalities;
+            for (auto index = list->getCount(); index > 0; --index) {
+                auto* dict = OSDynamicCast(OSDictionary, list->getObject(index - 1));
+                auto* ids  = dict ? OSDynamicCast(OSString, dict->getObject("IOPCIMatch")) : nullptr;
+                if (!ids || !strstr(ids->getCStringNoCopy(), match)) { list->removeObject(index - 1); }
+                else if (!dict->setObject("IOPCIMatch", exact)) {
+                    exact->release();
+                    return;
+                }
+            }
+            if (!list->getCount()) {
+                exact->release();
+                SYSLOG("DriverInjector", "Missing Navi personality for %s", match);
+                return;
+            }
+        }
+        exact->release();
+    }
     KernelPatcher::RouteRequest request{"__ZN11IOCatalogue10addDriversEP7OSArrayb", wrapAddDrivers,
                                         this->orgAddDrivers};
     PANIC_COND(!patcher.routeMultipleLong(KernelPatcher::KernelID, &request, 1), "DriverInjector",
@@ -49,8 +98,8 @@ void DriverInjector::processPatcher(KernelPatcher& patcher)
 
 bool DriverInjector::wrapAddDrivers(void* const self, OSArray* const array, const bool doNubMatching)
 {
-    UInt32 driverCount = array->getCount();
-    for (UInt32 driverIndex = 0; driverIndex < driverCount; driverIndex += 1) {
+    const auto count = array->getCount();
+    for (UInt32 driverIndex = 0; driverIndex < count; driverIndex += 1) {
         OSObject* object = array->getObject(driverIndex);
         if (object == nullptr) { continue; }
         auto* dict = OSDynamicCast(OSDictionary, object);
@@ -58,8 +107,7 @@ bool DriverInjector::wrapAddDrivers(void* const self, OSArray* const array, cons
         auto* bundleIdentifier = OSDynamicCast(OSString, dict->getObject("CFBundleIdentifier"));
         if (bundleIdentifier == nullptr || bundleIdentifier->getLength() == 0) { continue; }
 
-        const auto toInjectCount = checkKernelArgument("-NRedNoAccel") ? 2 : arrsize(singleton().drivers);
-        for (size_t identifierIndex = 0; identifierIndex < toInjectCount; identifierIndex += 1) {
+        for (size_t identifierIndex = 0; identifierIndex < singleton().driverCount; identifierIndex += 1) {
             auto& driver = singleton().drivers[identifierIndex];
 
             if ((singleton().matchedDrivers & getBit(identifierIndex)) != 0
@@ -68,11 +116,9 @@ bool DriverInjector::wrapAddDrivers(void* const self, OSArray* const array, cons
                 continue;
             }
 
-            singleton().matchedDrivers |= getBit(identifierIndex);
-
             DBGLOG("DriverInjector", "Matched %s, injecting.", driver.identifier);
 
-            array->merge(driver.personalities);
+            if (array->merge(driver.personalities)) { singleton().matchedDrivers |= getBit(identifierIndex); }
 
             break;
         }

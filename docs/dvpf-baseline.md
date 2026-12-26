@@ -22,7 +22,7 @@
 | `NootedRed/AMDGFX9DCNDisplay.cpp` | `ba9837256a05d4c2c12bdd986c6e061fb143404a59806fccec274f97d81db149` |
 | `NootedRed/AMDGFX9DCNDisplay.hpp` | `cd3a10650c0b4e8f96e68909d0b2a7fe38a6c44a983912823dffcfaf8bac0cb7` |
 | `NootedRed/ASICCaps.hpp` | `b0db135859d894936536039dcd854748679e394fffae12137dffb9b4e66c0737` |
-| `NootedRed/ASICProfile.hpp` | `dd822428b1c742de53835f0bb30fab0dcb52c719b0b918d420d5195de74f5d14` |
+| `NootedRed/ASICProfile.hpp` | `dca3a2af90aabd9ac590e3220460b0e088393f37bced887d0c5fe67efddcbc39` |
 | `NootedRed/GFX9Topology.hpp` | `b01a5a998b5b83f32820b9232a389c8e959aa30ef4db30183117ddca0bb660d3` |
 | `NootedRed/GPUContext.hpp` | `94adcf8282f9cfaf244513722268a7274aa8b8c67bd09092a16ff57903d21dd6` |
 | `NootedRed/HWLibs.cpp` | `4a42d21871827993219c55415359f2d6a4e6c69c1a08a71f8748f8f3412c89f4` |
@@ -32,7 +32,7 @@
 | `NootedRed/MetalTopology.cpp` | `d51267aa24a820ad39450a7ad854743602a457e389a986e8f7199c1f2010ba67` |
 | `NootedRed/MetalTopologyOriginal.inc` | `d9aaab38fb9f1b9842205eb8033825c28158b36508a2cb2c19da574d2692c5b3` |
 | `NootedRed/MetalTopologyPayload.s` | `7a6a9eb19b14e6bd4418b1fc61dd40de857f602ed8df10e231fd62b124ece909` |
-| `NootedRed/NRed.cpp` | `ab9f03cce4a3d7c493252f3bc4cb9fc8df5fbefe18fc6946b46ce7395e2f6bb5` |
+| `NootedRed/NRed.cpp` | `a6a278bc905e4dfe4e3e5832ba91db72904037452cef147774372d8137c9de44` |
 | `NootedRed/Regs/DCN1.hpp` | `73846cec2ad0905d47f882785358670190b96de366b725bc3c7e6644d4eed8ad` |
 | `NootedRed/Regs/DCN2.hpp` | `9ca4097dd25427673f854f045f14e9cf41c8e526df3d8580df987fa94c5b14e5` |
 | `NootedRed/Regs/DCNRegisterLayout.hpp` | `bd90e856fa611d08e53a8aa4ef02f05cd96bcd1351f82e5b7355f8409feddbcb` |
