@@ -7,7 +7,7 @@ namespace Navi
 {
 
     void registerKexts();
-    void configure(GPUContext& gpu);
-    void processKext(GPUContext& gpu, KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size);
+    void configure(const Targets& targets);
+    void processKext(const Targets& targets, KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size);
 
 }    // namespace Navi

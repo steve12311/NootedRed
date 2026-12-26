@@ -214,7 +214,7 @@ bool X6000FB::installCaps(KernelPatcher& patcher, size_t id, mach_vm_address_t s
         KernelPatcher::RouteRequest request{nullptr, findDeviceAsicCaps, orgFindDeviceAsicCaps};
         request.from = reinterpret_cast<mach_vm_address_t>(lookup);
         patcher.clearError();
-        return patcher.routeMultipleShort(id, &request, 1, slide, size);
+        return patcher.routeMultipleShort(id, &request, 1, slide, size) && orgFindDeviceAsicCaps;
     }
     // 旧版驱动保留单卡方案。多卡时禁止覆盖系统表项。
     if (!exclusive || second) { return false; }

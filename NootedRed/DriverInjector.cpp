@@ -61,34 +61,57 @@ DriverInjector::DriverInjector() :
 
 DriverInjector& DriverInjector::singleton() { return moduleInstance; }
 
-void DriverInjector::processPatcher(KernelPatcher& patcher, const GPUContext* navi)
+UInt8 Navi::Targets::pciMatch(const char* ids, char (&match)[22]) const
+{
+    match[0] = 0;
+    if (!ids) { return 0; }
+    UInt8 result = 0;
+    const auto add = [&](const GPUContext* gpu, UInt8 bit)
+    {
+        if (!gpu) { return; }
+        char id[11];
+        snprintf(id, sizeof(id), "0x%04X1002", gpu->getDeviceID());
+        const auto* token = strstr(ids, id);
+        if (!token || (token != ids && token[-1] != ' ') || (token[10] && token[10] != ' ')) { return; }
+        if (result) { match[10] = ' '; }
+        memcpy(match + (result ? 11 : 0), id, sizeof(id));
+        result |= bit;
+    };
+    add(x6800, 1);
+    add(x6810, 2);
+    return result;
+}
+
+void DriverInjector::processPatcher(KernelPatcher& patcher, const Navi::Targets* navi)
 {
     const bool noAccel = checkKernelArgument("-NRedNoAccel");
     drivers            = navi ? naviDrivers : vegaDrivers;
     driverCount        = navi ? (noAccel ? 1 : arrsize(naviDrivers)) : (noAccel ? 2 : arrsize(vegaDrivers));
     if (navi) {
-        char match[11];
-        snprintf(match, sizeof(match), "0x%04X1002", navi->getDeviceID());
-        auto* exact = OSString::withCString(match);
-        if (!exact) { return; }
         for (size_t i = 0; i < driverCount; ++i) {
             auto* list = drivers[i].personalities;
+            UInt8 covered = 0;
             for (auto index = list->getCount(); index > 0; --index) {
                 auto* dict = OSDynamicCast(OSDictionary, list->getObject(index - 1));
                 auto* ids  = dict ? OSDynamicCast(OSString, dict->getObject("IOPCIMatch")) : nullptr;
-                if (!ids || !strstr(ids->getCStringNoCopy(), match)) { list->removeObject(index - 1); }
-                else if (!dict->setObject("IOPCIMatch", exact)) {
-                    exact->release();
-                    return;
+                char match[22]{};
+                const auto mask = navi->pciMatch(ids ? ids->getCStringNoCopy() : nullptr, match);
+                if (!mask) {
+                    list->removeObject(index - 1);
+                    continue;
                 }
-            }
-            if (!list->getCount()) {
+                auto* exact = OSString::withCString(match);
+                if (!exact) { return; }
+                const bool ok = dict->setObject("IOPCIMatch", exact);
                 exact->release();
-                SYSLOG("DriverInjector", "Missing Navi personality for %s", match);
+                if (!ok) { return; }
+                covered |= mask;
+            }
+            if (covered != navi->mask()) {
+                SYSLOG("DriverInjector", "Incomplete Navi match for %s", drivers[i].identifier);
                 return;
             }
         }
-        exact->release();
     }
     KernelPatcher::RouteRequest request{"__ZN11IOCatalogue10addDriversEP7OSArrayb", wrapAddDrivers,
                                         this->orgAddDrivers};

@@ -42,15 +42,16 @@ namespace Navi
         lilu.onKextLoadForce(&libs6810);
     }
 
-    void configure(GPUContext& gpu)
+    static void configureDevice(GPUContext& gpu, bool second)
     {
         auto* pci = gpu.provider();
-        WIOKit::renameDevice(pci, "GFX0");
+        WIOKit::renameDevice(pci, second ? "GFX1" : "GFX0");
         WIOKit::awaitPublishing(pci);
         UInt8 builtin = 0;
         pci->setProperty("built-in", &builtin, sizeof(builtin));
         if (!pci->getProperty("AAPL,slot-name")) {
             char slot[] = "Slot-1";
+            if (second) { slot[5] = '2'; }
             pci->setProperty("AAPL,slot-name", slot, sizeof(slot));
         }
         const auto* model     = getBranding(gpu.getDeviceID(), gpu.getPciRevision());
@@ -64,20 +65,40 @@ namespace Navi
         setString("model", model);
         setString("ATY,FamilyName", pro ? "Radeon Pro" : "Radeon RX");
         setString("ATY,DeviceName", model + (pro ? 15 : 14));
-        (gpu.getASICProfile().family == Family::Navi21 ? libs6810 : libs6800).switchOff();
     }
 
-    static const GPUContext& target() { return *NRed::singleton().naviTarget(); }
-    static const char*       matchProperty()
+    void configure(const Targets& targets)
     {
-        return target().getASICProfile().family == Family::Navi21 ? "Load6800" : "Load6810";
+        if (targets.x6800) { configureDevice(*targets.x6800, false); }
+        else { libs6800.switchOff(); }
+        if (targets.x6810) { configureDevice(*targets.x6810, targets.paired()); }
+        else { libs6810.switchOff(); }
     }
-    static UInt32 enumeratedRevision(void*) { return target().getEnumRevision(); }
-    static UInt16 donorID(Family family) { return family == Family::Navi21 ? 0x73BF : 0x73FF; }
 
-    static mach_vm_address_t orgHWInfo{}, orgSubmit{}, orgSMU{};
-    static bool              libsReady{false}, accelReady{false};
-    static UInt32            commandCapacity{0};
+    struct LibState
+    {
+        mach_vm_address_t orgSubmit{};
+        mach_vm_address_t orgSMU{};
+        UInt32            capacity{};
+        Family            family{};
+        bool              ready{false};
+    };
+
+    static LibState          state6800{}, state6810{};
+    static mach_vm_address_t orgHWInfo{}, orgMatch{};
+    static bool              accelReady{false};
+
+    static const char* matchProperty(IOService* service)
+    {
+        const auto& targets = NRed::singleton().naviTargets();
+        if (auto* gpu = targets.forProvider(service->getProvider())) {
+            return gpu == targets.x6800 ? "Load6800" : "Load6810";
+        }
+        return FunctionCast(matchProperty, orgMatch)(service);
+    }
+
+    static UInt32 enumeratedRevision(void*) { return NRed::singleton().naviTargets().x6810->getEnumRevision(); }
+    static UInt16 donorID(Family family) { return family == Family::Navi21 ? 0x73BF : 0x73FF; }
 
     static UInt32 commandOffset(Family family)
     {
@@ -88,21 +109,23 @@ namespace Navi
     {
         auto result = FunctionCast(getHWInfo, orgHWInfo)(context, info);
         if (result == kIOReturnSuccess && info && accelReady) {
-            getMember<UInt16>(info, 4) = donorID(target().getASICProfile().family);
+            auto& deviceID = getMember<UInt32>(info, 4);
+            deviceID = NRed::singleton().naviTargets().videoDeviceID(deviceID);
         }
         return result;
     }
 
+    template<LibState& state>
     static CAILResult submit(void* ctx, void* cmd, void* out, void* response)
     {
-        if (libsReady && ctx && cmd) {
-            const auto family = target().getASICProfile().family;
+        if (state.ready && ctx && cmd) {
+            const auto family = state.family;
             const auto offset = commandOffset(family);
             auto*      data   = getMember<UInt8*>(ctx, offset);
             auto&      length = getMember<UInt32>(cmd, 0xC);
-            const bool valid  = commandCapacity && getMember<UInt64>(ctx, offset - 0x20) == commandCapacity;
-            if (!data || !valid || length > commandCapacity) {
-                return FunctionCast(submit, orgSubmit)(ctx, cmd, out, response);
+            const bool valid  = state.capacity && getMember<UInt64>(ctx, offset - 0x20) == state.capacity;
+            if (!data || !valid || length > state.capacity) {
+                return FunctionCast(submit<state>, state.orgSubmit)(ctx, cmd, out, response);
             }
             Blob blob;
             switch (getMember<UInt32>(cmd, 0)) {
@@ -111,18 +134,19 @@ namespace Navi
                 case kPSPCommandLoadIPFW: blob = ipFirmware(family, getMember<UInt32>(cmd, 0x10)); break;
                 default                 : break;
             }
-            if (blob.data && blob.size <= commandCapacity) {
+            if (blob.data && blob.size <= state.capacity) {
                 memcpy(data, blob.data, blob.size);
                 length = blob.size;
             }
         }
-        return FunctionCast(submit, orgSubmit)(ctx, cmd, out, response);
+        return FunctionCast(submit<state>, state.orgSubmit)(ctx, cmd, out, response);
     }
 
+    template<LibState& state>
     static CAILResult sendSMU(void* ctx, UInt32 message, UInt32 param)
     {
-        if (libsReady && param == 0x10000 && (message == 0x2A || message == 0x2B)) { return kCAILResultOK; }
-        return FunctionCast(sendSMU, orgSMU)(ctx, message, param);
+        if (state.ready && param == 0x10000 && (message == 0x2A || message == 0x2B)) { return kCAILResultOK; }
+        return FunctionCast(sendSMU<state>, state.orgSMU)(ctx, message, param);
     }
 
     template<typename T>
@@ -154,20 +178,24 @@ namespace Navi
         caps.ddiCaps     = ddiCapsNavi2Universal;
     }
 
-    static bool framebuffer(const GPUContext& gpu, const Resolver& resolver)
+    static bool framebuffer(const Targets& targets, const Resolver& resolver)
     {
         const auto [patcher, id, image] = resolver;
         auto* caps =
             resolveTable<CAILAsicCapsEntry>(resolver, "__ZL20CAIL_ASIC_CAPS_TABLE", kCailAsicCapsTableHWLibsPattern);
-        if (!caps) { return false; }
-        if (gpu.getASICProfile().family != Family::Navi21) {
+        auto* primary = targets.first();
+        auto* other   = targets.x6800 ? targets.x6810 : nullptr;
+        if (!caps || !primary || !primary->mapRegisters() || (other && !other->mapRegisters())) { return false; }
+        if (targets.x6810 && targets.x6810->getASICProfile().family == Family::Navi22) {
             PatternRouteRequest request{"__ZNK32AMDRadeonX6000_AmdAsicInfoNavi2327getEnumeratedRevisionNumberEv",
                                         enumeratedRevision};
             if (!request.route(patcher, id, image.start, image.size)) { return false; }
         }
-        CAILAsicCapsEntry entry{};
-        fillCaps(gpu, entry);
-        return X6000FB::installCaps(patcher, id, image.start, image.size, caps, entry);
+        CAILAsicCapsEntry first{}, second{};
+        fillCaps(*primary, first);
+        if (other) { fillCaps(*other, second); }
+        return X6000FB::installCaps(patcher, id, image.start, image.size, caps, first,
+                                    other ? &second : nullptr, targets.exclusive);
     }
 
     static bool accelerator(Family family, const Resolver& resolver)
@@ -180,13 +208,17 @@ namespace Navi
         {
             return false;
         }
-        PatternRouteRequest route{"__ZN35AMDRadeonX6000_AMDAccelVideoContext9getHWInfoEP13sHardwareInfo", getHWInfo,
-                                  orgHWInfo};
-        if (!route.route(patcher, id, image.start, image.size)) { return false; }
+        const auto method = resolver.symbol("__ZN35AMDRadeonX6000_AMDAccelVideoContext9getHWInfoEP13sHardwareInfo");
+        auto*      entry  = videoInfoEntry(image, method);
+        if (!entry) { return false; }
+        KernelPatcher::RouteRequest route{nullptr, getHWInfo, orgHWInfo};
+        route.from = reinterpret_cast<mach_vm_address_t>(entry);
+        if (!patcher.routeMultipleShort(id, &route, 1, image.start, image.size) || !orgHWInfo) { return false; }
         accelReady = Resolver::install([&] { return plan.verify(); }, [&] { plan.apply(); });
         return accelReady;
     }
 
+    template<LibState& state>
     static bool routeHWLibs(const Resolver& resolver, bool n22, bool modern)
     {
         const auto [patcher, id, image] = resolver;
@@ -199,17 +231,18 @@ namespace Navi
         const char* psp = "_psp_cmd_km_submit";
         const char* smu = "_smu_11_0_7_send_message_with_parameter";
         if (modern) {
-            return route(psp, submit, orgSubmit, kPspCmdKmSubmitPattern14_4, kPspCmdKmSubmitMask14_4)
+            return route(psp, submit<state>, state.orgSubmit, kPspCmdKmSubmitPattern14_4, kPspCmdKmSubmitMask14_4)
                    && (!n22
-                       || route(smu, sendSMU, orgSMU, kSmu1107SendMessageWithParameterPattern14_4,
+                       || route(smu, sendSMU<state>, state.orgSMU, kSmu1107SendMessageWithParameterPattern14_4,
                                 kSmu1107SendMessageWithParameterPatternMask14_4));
         }
-        return route(psp, submit, orgSubmit, kPspCmdKmSubmitPattern, kPspCmdKmSubmitMask)
+        return route(psp, submit<state>, state.orgSubmit, kPspCmdKmSubmitPattern, kPspCmdKmSubmitMask)
                && (!n22
-                   || route(smu, sendSMU, orgSMU, kSmu1107SendMessageWithParameterPattern,
+                   || route(smu, sendSMU<state>, state.orgSMU, kSmu1107SendMessageWithParameterPattern,
                             kSmu1107SendMessageWithParameterPatternMask));
     }
 
+    template<LibState& state>
     static bool hwLibs(const GPUContext& gpu, const Resolver& resolver)
     {
         const auto image  = resolver.image;
@@ -262,12 +295,13 @@ namespace Navi
             SYSLOG("Navi", "PSP firmware copy verification failed, leaving HWLibs unchanged");
             return false;
         }
-        commandCapacity = capacity;
-        if (!routeHWLibs(resolver, family == Family::Navi22, modern)) { return false; }
+        state.capacity = capacity;
+        state.family   = family;
+        if (!routeHWLibs<state>(resolver, family == Family::Navi22, modern)) { return false; }
         const auto* settings = n21                      ? goldenSettingsNavi21 :
                                family == Family::Navi22 ? goldenSettingsNavi22 :
                                                           goldenSettingsNavi23;
-        libsReady =
+        state.ready =
             Resolver::install([&] { return valid() && plan.verify(); },
                               [&]
                               {
@@ -289,40 +323,43 @@ namespace Navi
                                   dev->enumRevision                       = DEVICE_CAP_ENTRY_REV_DONT_CARE;
                                   dev->asicGoldenSettings->goldenSettings = settings;
                               });
-        return libsReady;
+        return state.ready;
     }
 
-    void processKext(GPUContext& gpu, KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
+    void processKext(const Targets& targets, KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
     {
-        if (!id || !slide || !size) { return; }
+        if (!targets || !id || !slide || !size) { return; }
         if (id == kextAGDP.loadIndex) {
             AGDP::singleton().processKext(patcher, id, slide, size, true);
             return;
         }
-        const auto     family = gpu.getASICProfile().family;
         const Resolver resolver{patcher, id, {slide, size}};
         bool           ok;
-        if (id == kextRadeonX6000Framebuffer.loadIndex) { ok = gpu.mapRegisters() && framebuffer(gpu, resolver); }
+        if (id == kextRadeonX6000Framebuffer.loadIndex) { ok = framebuffer(targets, resolver); }
         else if (checkKernelArgument("-NRedNoAccel")) {
             return;
         }
         else if (id == services.loadIndex) {
             PatternRouteRequest match{"__ZN38AMDRadeonX6000_AMDRadeonHWServicesNavi16getMatchPropertyEv",
-                                      matchProperty};
+                                      matchProperty, orgMatch};
             ok = match.route(patcher, id, slide, size);
         }
         else if (id == kextRadeonX6000.loadIndex) {
-            ok = accelerator(family, resolver);
+            ok = accelerator(targets.first()->getASICProfile().family, resolver);
         }
-        else if (id == (family == Family::Navi21 ? libs6800 : libs6810).loadIndex) {
-            ok = gpu.mapRegisters() && hwLibs(gpu, resolver);
+        else if (targets.x6800 && id == libs6800.loadIndex) {
+            ok = targets.x6800->mapRegisters() && hwLibs<state6800>(*targets.x6800, resolver);
+        }
+        else if (targets.x6810 && id == libs6810.loadIndex) {
+            ok = targets.x6810->mapRegisters() && hwLibs<state6810>(*targets.x6810, resolver);
         }
         else {
             return;
         }
         if (!ok) {
             patcher.clearError();
-            SYSLOG("Navi", "Failed to prepare kext %zu for PCI 0x%04X", id, gpu.getDeviceID());
+            SYSLOG("Navi", "Failed to prepare kext %zu (X6800 PCI 0x%04X, X6810 PCI 0x%04X)", id,
+                   targets.x6800 ? targets.x6800->getDeviceID() : 0, targets.x6810 ? targets.x6810->getDeviceID() : 0);
         }
     }
 

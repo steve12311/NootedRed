@@ -11,6 +11,21 @@
 namespace Navi
 {
 
+    // Lilu 按原字节复制序言。保留入口处的空指针分支，避免在跳板中执行未重定位的相对跳转。
+    inline UInt8* videoInfoEntry(RadeonImage image, RadeonImage::Address method)
+    {
+        if (!image.contains(method, 15)) { return nullptr; }
+        RadeonImage::Window window{reinterpret_cast<UInt8*>(image.start), image.size};
+        auto* entry = reinterpret_cast<UInt8*>(method);
+        if (!memcmp(entry, "\x48\x85\xF6\x0F\x84", 5)) {
+            auto* error = window.relative(entry + 5);
+            if (!window.covers(error, 6) || memcmp(error, "\xB8\xC2\x02\x00\xE0\xC3", 6)) { return nullptr; }
+            entry += 9;
+        }
+        const bool push = entry[4] == 0x53 || (entry[4] == 0x41 && entry[5] >= 0x54 && entry[5] <= 0x57);
+        return push && !memcmp(entry, "\x55\x48\x89\xE5", 4) ? entry : nullptr;
+    }
+
     // 同时核对 PSP 私有缓冲区大小字段、分配参数和 CPU 映射输出位置。
     inline UInt32 pspCapacity(RadeonImage::Window method, UInt32 dataOffset)
     {

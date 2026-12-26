@@ -36,6 +36,18 @@ using namespace Navi;
 static RadeonImage image(std::vector<UInt8>& data){
     return {reinterpret_cast<uintptr_t>(data.data()),data.size()};
 }
+static void video(){
+    std::vector<UInt8> code{0x48,0x85,0xf6,0x0f,0x84,6,0,0,0,0x55,0x48,0x89,0xe5,0x41,0x57,
+                           0xb8,0xc2,2,0,0xe0,0xc3};
+    const auto mapped=image(code);
+    assert(videoInfoEntry(mapped,mapped.start)==code.data()+9);
+    assert(!videoInfoEntry(mapped,mapped.start+10));
+    for(unsigned off:{0,5,9,13,16}){
+        code[off]^=1;
+        assert(!videoInfoEntry(mapped,mapped.start));
+        code[off]^=1;
+    }
+}
 static void callbacks(){
     const UInt32 vega[]={1}, navi[]={2}, original[]={3};
     const CAILAsicCapsEntry first{0x8e,0x1636,1,0x92,0x80,vega,nullptr};
@@ -180,14 +192,20 @@ static void native(const char* path, Family family, size_t allocOffset){
 int main(int argc,char** argv){
     for(auto family:{Family::Navi21,Family::Navi22,Family::Navi23})
         for(unsigned version=family==Family::Navi21?20:21;version<=25;++version)synthetic(family,version);
+    video();
     callbacks();
     copies();
-    if(argc==7){
+    if(argc==8){
         native(argv[1],Family::Navi21,std::stoul(argv[5]));
         native(argv[2],Family::Navi22,std::stoul(argv[6]));
         native(argv[2],Family::Navi23,std::stoul(argv[6]));
         auto accelerator=readFile(argv[3]);PatchPlan plan(image(accelerator));
         assert(plan.add(kHwlConvertChipFamilyOriginal,kHwlConvertChipFamilyPatched,kHwlConvertChipFamilyOriginalMask));
+        auto mapped=image(accelerator);
+        const auto hwInfo=mapped.start+std::stoul(argv[7]);
+        auto* entry=videoInfoEntry(mapped,hwInfo);
+        assert(entry && reinterpret_cast<uintptr_t>(entry)==hwInfo+9);
+        assert(mapped.method(hwInfo+9).find("\x41\x0F\xB7\x07\x89\x43\x04"));
         auto fb=readFile(argv[4]);checkLookup(fb);
         puts("PASS native X6800/X6810, PSP allocation and four boot images per ASIC, X6000 and framebuffer");
     }
@@ -211,9 +229,11 @@ using UInt8=uint8_t; using UInt16=uint16_t; using UInt32=uint32_t; using UInt64=
         from kext_binary import driver
         paths = [driver('AMDRadeonX' + name) for name in ('6800HWLibs', '6810HWLibs', '6000', '6000Framebuffer')]
         from test_vcn_recovery import image
-        for path in paths[:2]:
+        for path in paths[:3]:
             names, _, read = image(path)
-            method = read(names['_psp_allocate_private_mem'], 0x100)
+            name = ('__ZN35AMDRadeonX6000_AMDAccelVideoContext9getHWInfoEP13sHardwareInfo'
+                    if path == paths[2] else '_psp_allocate_private_mem')
+            method = read(names[name], 0x100)
             binary = path.read_bytes()
             assert binary.count(method) == 1
             paths.append(str(binary.index(method)))

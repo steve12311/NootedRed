@@ -76,9 +76,9 @@ void NRed::init()
         [](void* const, KernelPatcher& patcher)
         {
             singleton().processPatcher();
-            if (auto* gpu = singleton().naviTarget()) {
-                Navi::configure(*gpu);
-                DriverInjector::singleton().processPatcher(patcher, gpu);
+            if (const auto& targets = singleton().naviTargets()) {
+                Navi::configure(targets);
+                DriverInjector::singleton().processPatcher(patcher, &targets);
                 return;
             }
             if (!singleton().hasAPU()) { return; }
@@ -99,8 +99,8 @@ void NRed::init()
         nullptr, 0,
         [](void* const, KernelPatcher& patcher, const size_t id, const mach_vm_address_t slide, const size_t size)
         {
-            if (auto* gpu = singleton().naviTarget()) {
-                Navi::processKext(*gpu, patcher, id, slide, size);
+            if (const auto& targets = singleton().naviTargets()) {
+                Navi::processKext(targets, patcher, id, slide, size);
                 return;
             }
             if (!singleton().hasAPU()) { return; }
@@ -173,15 +173,17 @@ void NRed::processPatcher()
     for (size_t i = 0; i < devInfo->videoExternal.size(); ++i) { observe(devInfo->videoExternal[i].video, false); }
     DeviceInfo::deleter(devInfo);
 
-    auto* gpu = devices.exclusive();
-    if (!gpu) {
-        SYSLOG("NRed", "No exclusive AMD target, skipping shared driver patches");
+    navi = devices.selectNavi(currentKernelVersion().major(), checkKernelArgument("-NRedNavi"));
+    if (navi) {
+        if (!navi.exclusive) {
+            SYSLOG("NRed", "Experimental multi-GPU mode: %s, Vega patches disabled",
+                   navi.paired() ? "Navi 21 and 23" : "Navi only");
+        }
         return;
     }
-    if (!gpu->getASICProfile().integrated()) {
-        if (gpu->getASICProfile().allowsNavi(currentKernelVersion().major(), checkKernelArgument("-NRedNavi"))) {
-            navi = gpu;
-        }
+    auto* gpu = devices.exclusive();
+    if (!gpu || !gpu->getASICProfile().integrated()) {
+        SYSLOG("NRed", "No eligible AMD target, skipping shared driver patches");
         return;
     }
     apu       = gpu;

@@ -7,7 +7,7 @@
 #include <Headers/kern_patcher.hpp>
 #include <libkern/c++/OSUnserialize.h>
 
-class GPUContext;
+namespace Navi { struct Targets; }
 
 class DriverInjector
 {
@@ -50,7 +50,7 @@ public:
 
     static DriverInjector& singleton();
 
-    void processPatcher(KernelPatcher& patcher, const GPUContext* navi = nullptr);
+    void processPatcher(KernelPatcher& patcher, const Navi::Targets* navi = nullptr);
 
 private:
     static bool wrapAddDrivers(void* self, OSArray* array, const bool doNubMatching);

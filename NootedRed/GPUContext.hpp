@@ -48,6 +48,36 @@ public:
     UInt32 readReg32(UInt32 reg) const;
 };
 
+namespace Navi
+{
+    struct Targets
+    {
+        GPUContext* x6800{nullptr};
+        GPUContext* x6810{nullptr};
+        bool        exclusive{false};
+
+        explicit operator bool() const { return x6800 || x6810; }
+        bool paired() const { return x6800 && x6810; }
+        GPUContext* first() const { return x6800 ? x6800 : x6810; }
+
+        GPUContext* forProvider(const IOService* provider) const
+        {
+            if (x6800 && x6800->provider() == provider) { return x6800; }
+            return x6810 && x6810->provider() == provider ? x6810 : nullptr;
+        }
+
+        UInt8 mask() const { return (x6800 ? 1 : 0) | (x6810 ? 2 : 0); }
+
+        UInt8 pciMatch(const char* ids, char (&match)[22]) const;
+
+        UInt32 videoDeviceID(UInt32 id) const
+        {
+            if (x6800 && x6800->getDeviceID() == id) { return 0x73BF; }
+            return x6810 && x6810->getDeviceID() == id ? 0x73FF : id;
+        }
+    };
+}
+
 class GPURegistry
 {
     GPUContext* head{nullptr};
@@ -91,6 +121,25 @@ public:
         head      = gpu;
     }
 
-    // 共享映像的全局改写只能在唯一 AMD 设备已确认时安装。
+    Navi::Targets selectNavi(UInt32 darwin, bool requested) const
+    {
+        if (!requested || unknownAMD || !head) { return {}; }
+        Navi::Targets targets{};
+        targets.exclusive = !head->next;
+        if (!targets.exclusive && (darwin != 25 || head->next->next)) { return {}; }
+        for (auto* gpu = head; gpu; gpu = gpu->next) {
+            const auto& hw = gpu->getASICProfile();
+            if (hw.integrated()) { continue; }
+            if (!hw.allowsNavi(darwin, requested)) { return {}; }
+            auto& slot = hw.family == ASICProfile::Family::Navi21 ? targets.x6800 : targets.x6810;
+            if (slot) { return {}; }
+            slot = gpu;
+        }
+        // Navi 22 的 X6000 芯片分类补丁也会改变另一张独显的执行路径。
+        if (targets.paired() && targets.x6810->getASICProfile().family == ASICProfile::Family::Navi22) { return {}; }
+        return targets;
+    }
+
+    // Vega 的全局改写仍然要求唯一的 AMD 设备。
     GPUContext* exclusive() const { return head && !head->next && !unknownAMD ? head : nullptr; }
 };

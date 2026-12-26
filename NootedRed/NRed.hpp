@@ -15,7 +15,7 @@ class NRed
 {
     GPURegistry devices;
     GPUContext* apu{nullptr};
-    GPUContext* navi{nullptr};
+    Navi::Targets navi{};
 
     void processPatcher();
 
@@ -24,7 +24,7 @@ public:
     void         init();
 
     GPUContext* contextFor(const IOService* provider) const { return devices.find(provider); }
-    GPUContext* naviTarget() const { return navi; }
+    const Navi::Targets& naviTargets() const { return navi; }
     bool        hasAPU() const { return apu != nullptr; }
     bool        ownsIGPU(const IOService* provider) const { return apu && apu->provider() == provider; }
 
