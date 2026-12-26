@@ -10,6 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument('--native', action='store_true')
 args = parser.parse_args()
+framebuffer = (ROOT / 'NootedRed/X6000FB.cpp').read_text()
+pattern = framebuffer[framebuffer.index('static const UInt8 kCailAsicCapsTablePattern'):framebuffer.index('static const UInt8 kPopulateVramInfoPattern')]
+install = framebuffer[framebuffer.index('static CAILAsicCapsEntry fbCaps'):framebuffer.index('void X6000FB::processKext')]
 source = r'''
 #include <cassert>
 #include <cstdio>
@@ -24,6 +27,19 @@ using SInt32 = int32_t;
 constexpr int KERN_SUCCESS=0;
 template<typename T,size_t N> constexpr size_t arrsize(const T(&)[N]){return N;}
 struct KernelPatcher {
+    using Callback=bool(*)(void*);
+    struct RouteRequest { const char* name; Callback callback; Callback& original; uintptr_t from=0; };
+    static inline unsigned calls=0;
+    static bool original(void*){++calls;return false;}
+    Callback routed=nullptr;
+    uintptr_t destination=0;
+    bool routeMultipleShort(size_t,RouteRequest* request,size_t count,uintptr_t,size_t){
+        assert(count==1 && request->from);
+        destination=request->from;
+        request->original=original;
+        routed=request->callback;
+        return true;
+    }
     static constexpr int kernelWriteLock=0;
     uintptr_t solveSymbol(size_t,const char*,uintptr_t,size_t,bool){ return 0; }
     void clearError(){}
@@ -33,6 +49,11 @@ RADEON_IMAGE
 #include <Navi/PatchPlan.hpp>
 #include <FramebufferCaps.hpp>
 using namespace Navi;
+struct X6000FB {
+    static bool installCaps(KernelPatcher&,size_t,uintptr_t,size_t,CAILAsicCapsEntry*,
+                            const CAILAsicCapsEntry&,const CAILAsicCapsEntry*,bool);
+};
+INSTALL_CAPS
 static RadeonImage image(std::vector<UInt8>& data){
     return {reinterpret_cast<uintptr_t>(data.data()),data.size()};
 }
@@ -52,6 +73,18 @@ static void callbacks(){
     const UInt32 vega[]={1}, navi[]={2}, original[]={3};
     const CAILAsicCapsEntry first{0x8e,0x1636,1,0x92,0x80,vega,nullptr};
     const CAILAsicCapsEntry second{0x8f,0x73ff,0,0x3c,0xc1,navi,nullptr};
+    KernelPatcher patcher;
+    CAILAsicCapsEntry table{};
+    memcpy(&table,kCailAsicCapsTableHWLibsPattern,sizeof(kCailAsicCapsTableHWLibsPattern));
+    table.ddiCaps=table.skeleton=original;
+    const auto start=reinterpret_cast<uintptr_t>(&table);
+    assert(!X6000FB::installCaps(patcher,1,start,sizeof(table),&table,first,&second,false));
+    assert(!X6000FB::installCaps(patcher,1,start,sizeof(table),&table,first,nullptr,false));
+    assert(!X6000FB::installCaps(patcher,1,start,sizeof(table)-1,&table,first,nullptr,true));
+    assert(table.deviceId==0x6798 && table.ddiCaps==original && !patcher.routed);
+    assert(X6000FB::installCaps(patcher,1,start,sizeof(table),&table,first,nullptr,true));
+    assert(table.deviceId==first.deviceId && table.ddiCaps==vega && table.skeleton==original);
+    assert(!X6000FB::installCaps(patcher,1,start,sizeof(table),&table,second,nullptr,true));
     for(const auto& entry:{first,second}){
         UInt8 data[0x2c]{};
         const UInt32 fields[]={entry.deviceId,entry.revision,entry.familyId,entry.extRevision};
@@ -72,10 +105,26 @@ static void callbacks(){
 }
 static void checkLookup(std::vector<UInt8>& fb){
     RadeonImage::Window view{fb.data(),fb.size()};
-    const auto* table=reinterpret_cast<const CAILAsicCapsEntry*>(view.find(kCailAsicCapsTableHWLibsPattern));
+    auto* table=reinterpret_cast<CAILAsicCapsEntry*>(view.find(kCailAsicCapsTableHWLibsPattern));
     const auto snapshot=fb;
     auto* method=FramebufferCaps::lookup(view,table);
     assert(method && snapshot==fb);
+    KernelPatcher patcher;
+    static const UInt32 n21[]={1},n23[]={2};
+    const CAILAsicCapsEntry first{0x8f,0x73a5,0,0x28,0x21,n21,nullptr};
+    const CAILAsicCapsEntry second{0x8f,0x73e3,1,0x3d,0x23,n23,nullptr};
+    assert(!X6000FB::installCaps(patcher,1,image(fb).start,fb.size(),table,first,&first,false));
+    assert(X6000FB::installCaps(patcher,1,image(fb).start,fb.size(),table,first,&second,false));
+    assert(patcher.destination==reinterpret_cast<uintptr_t>(method) && patcher.routed && snapshot==fb);
+    UInt8 data[0x2c]{};
+    assert(!patcher.routed(data) && KernelPatcher::calls==1);
+    for(const auto& entry:{second,first,second}){
+        const UInt32 fields[]={entry.deviceId,entry.revision,entry.familyId,entry.extRevision};
+        memcpy(data+0x18,fields,sizeof(fields));
+        data[0x2b]=entry.pciRevision;
+        assert(patcher.routed(data) && RadeonImage::read<const UInt32*>(data,0x10)==entry.ddiCaps);
+    }
+    assert(KernelPatcher::calls==1 && snapshot==fb);
     for(unsigned off:{0,14,0x27,0x38,0x41,0x4a,0x5a,0x68}){
         method[off]^=1;
         assert(!FramebufferCaps::lookup(view,table));
@@ -88,7 +137,7 @@ static void checkLookup(std::vector<UInt8>& fb){
     const auto tableOffset=reinterpret_cast<const UInt8*>(table)-fb.data();
     fb.insert(fb.end(),snapshot.begin(),snapshot.end());
     view={fb.data(),fb.size()};
-    table=reinterpret_cast<const CAILAsicCapsEntry*>(fb.data()+tableOffset);
+    table=reinterpret_cast<CAILAsicCapsEntry*>(fb.data()+tableOffset);
     assert(!FramebufferCaps::lookup(view,table));
 }
 static void synthetic(Family family, unsigned version){
@@ -219,7 +268,7 @@ with tempfile.TemporaryDirectory() as tmp:
 #include <cstdint>
 using UInt8=uint8_t; using UInt16=uint16_t; using UInt32=uint32_t; using UInt64=uint64_t;
 ''')
-    (work / 'test.cpp').write_text(prepare(work, source))
+    (work / 'test.cpp').write_text(prepare(work, source.replace('INSTALL_CAPS', pattern + install)))
     subprocess.run(['xcrun', 'clang++', '-std=c++23', '-O1', '-Wall', '-Wextra', '-Werror',
                     '-Wno-c23-extensions', '-fsanitize=address,undefined', '-I', str(work),
                     '-I', str(ROOT / 'NootedRed'), str(work / 'test.cpp'), '-o', str(work / 'test')],
