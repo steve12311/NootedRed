@@ -4,11 +4,29 @@
 
 #pragma once
 
+#include <ASICProfile.hpp>
 #include <Navi/Patterns.hpp>
 #include <RadeonImage.hpp>
 
 namespace Navi
 {
+
+    // 同时核对 PSP 私有缓冲区大小字段、分配参数和 CPU 映射输出位置。
+    inline UInt32 pspCapacity(RadeonImage::Window method, UInt32 dataOffset)
+    {
+        if (dataOffset != 0xAF8 && dataOffset != 0xB48) { return 0; }
+        UInt8        allocation[] = {0x48, 0xC7, 0x87, 0, 0, 0, 0, 0, 0, 0x10, 0};
+        UInt8        output[] = {0x4C, 0x8D, 0x8B, 0, 0,    0, 0,    0x48, 0x8D, 0x83, 0, 0,    0, 0, 0x48, 0x89, 0x04,
+                                 0x24, 0xBE, 0,    0, 0x10, 0, 0xBA, 0,    0,    0x10, 0, 0xB9, 1, 0, 0,    0,    0xE8};
+        const UInt32 sizeOffset   = dataOffset - 0x20;
+        const UInt32 handleOffset = dataOffset + 8;
+        memcpy(allocation + 3, &sizeOffset, 4);
+        memcpy(output + 3, &dataOffset, 4);
+        memcpy(output + 10, &handleOffset, 4);
+        const auto* field = method.find(allocation);
+        const auto* args  = method.find(output);
+        return field && args && field < args && args - field < 0x80 ? 0x100000U : 0;
+    }
 
     class PatchPlan
     {
@@ -58,8 +76,9 @@ namespace Navi
             return true;
         }
 
-        // 保留驱动自己的复制调用。仅当已有长度足够且源地址可用 RIP 相对寻址时替换。
-        bool redirectFirmware(UInt32 length, UInt32 lengthMask, const UInt8* data, UInt32 size)
+        // 复制长度随固件版本变化。扩大复制范围前核对目标寄存器来自已验证的 PSP 缓冲区。
+        bool redirectFirmware(UInt32 length, UInt32 lengthMask, const UInt8* data, UInt32 size, UInt32 dataOffset,
+                              UInt32 capacity)
         {
             UInt8 pattern[12] = {0x48, 0x8D, 0x35, 0, 0, 0, 0, 0xBA};
             UInt8 mask[12]    = {0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0xFF};
@@ -73,15 +92,25 @@ namespace Navi
             {
                 return false;
             }
-            UInt32 capacity;
-            memcpy(&capacity, block + 8, 4);
-            if (size > capacity) { return false; }
+            const UInt32 original = RadeonImage::read<UInt32>(block, 8);
+            if (size > original) {
+                if (size > capacity || block[12] != 0x4C) { return false; }
+                const auto                available = static_cast<size_t>(block - image.data);
+                const auto                back      = available < 0x200 ? available : 0x200;
+                const RadeonImage::Window prefix{block - back, back};
+                const UInt8               destination = block[14] & 0x38;
+                UInt8                     load[]     = {0x4C, 0x8B, static_cast<UInt8>(0x80 | destination), 0, 0, 0, 0};
+                constexpr UInt8           loadMask[] = {0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF};
+                memcpy(load + 3, &dataOffset, 4);
+                auto* source = prefix.unique(load, sizeof(load), loadMask);
+                if (!source || ((source[2] & 7) != 7 && (source[2] & 7) != 3)) { return false; }
+            }
             const auto distance     = reinterpret_cast<uintptr_t>(data) - reinterpret_cast<uintptr_t>(block + 7);
             const auto displacement = static_cast<SInt32>(distance);
             if (static_cast<uintptr_t>(displacement) != distance) { return false; }
-            auto* site = reserve(block, sizeof(pattern));
+            auto* site = reserve(block, block[12] == 0xE8 ? 17 : 20);
             if (!site) { return false; }
-            memcpy(site->after, site->before, sizeof(pattern));
+            memcpy(site->after, site->before, site->length);
             memcpy(site->after + 3, &displacement, 4);
             memcpy(site->after + 8, &size, 4);
             return true;

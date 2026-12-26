@@ -22,7 +22,6 @@ namespace Navi
 {
 
     using PenguinWizardry::PatternRouteRequest;
-    using PenguinWizardry::PatternSolveRequest;
     using Resolver = RadeonImage::Resolver;
 
     static const char* servicesPath =
@@ -77,6 +76,12 @@ namespace Navi
 
     static mach_vm_address_t orgHWInfo{}, orgSubmit{}, orgSMU{};
     static bool              libsReady{false}, accelReady{false};
+    static UInt32            commandCapacity{0};
+
+    static UInt32 commandOffset(Family family)
+    {
+        return family == Family::Navi21 || currentKernelVersion() < MACOS_13 ? 0xAF8U : 0xB48U;
+    }
 
     static IOReturn getHWInfo(IOService* context, void* info)
     {
@@ -91,17 +96,21 @@ namespace Navi
     {
         if (libsReady && ctx && cmd) {
             const auto family = target().getASICProfile().family;
-            const auto offset = family == Family::Navi21 || currentKernelVersion() < MACOS_13 ? 0xAF8U : 0xB48U;
+            const auto offset = commandOffset(family);
             auto*      data   = getMember<UInt8*>(ctx, offset);
             auto&      length = getMember<UInt32>(cmd, 0xC);
-            Blob       blob;
+            const bool valid  = commandCapacity && getMember<UInt64>(ctx, offset - 0x20) == commandCapacity;
+            if (!data || !valid || length > commandCapacity) {
+                return FunctionCast(submit, orgSubmit)(ctx, cmd, out, response);
+            }
+            Blob blob;
             switch (getMember<UInt32>(cmd, 0)) {
                 case kPSPCommandLoadASD : blob = psp_asd; break;
                 case kPSPCommandLoadTA  : blob = applicationFirmware(data, length); break;
                 case kPSPCommandLoadIPFW: blob = ipFirmware(family, getMember<UInt32>(cmd, 0x10)); break;
                 default                 : break;
             }
-            if (data && blob.data && blob.size <= length) {
+            if (blob.data && blob.size <= commandCapacity) {
                 memcpy(data, blob.data, blob.size);
                 length = blob.size;
             }
@@ -122,6 +131,18 @@ namespace Navi
         return address % alignof(T) == 0 && image.contains(address, sizeof(T));
     }
 
+    template<typename T, size_t N>
+    static T* resolveTable(const Resolver& resolver, const char* name, const UInt8 (&pattern)[N])
+    {
+        const auto image = resolver.image;
+        auto*      table = reinterpret_cast<T*>(resolver.symbol(name));
+        if (!table) {
+            const RadeonImage::Window window{reinterpret_cast<UInt8*>(image.start), image.size};
+            table = reinterpret_cast<T*>(window.find(pattern));
+        }
+        return inside(image, table) ? table : nullptr;
+    }
+
     static void fillCaps(const GPUContext& gpu, CAILAsicCapsEntry& caps)
     {
         caps.familyId    = AMD_FAMILY_NAVI;
@@ -135,9 +156,9 @@ namespace Navi
     static bool framebuffer(const GPUContext& gpu, const Resolver& resolver)
     {
         const auto [patcher, id, image] = resolver;
-        CAILAsicCapsEntry*  caps        = nullptr;
-        PatternSolveRequest table{"__ZL20CAIL_ASIC_CAPS_TABLE", caps, kCailAsicCapsTableHWLibsPattern};
-        if (!table.solve(patcher, id, image.start, image.size) || !inside(image, caps)) { return false; }
+        auto* caps =
+            resolveTable<CAILAsicCapsEntry>(resolver, "__ZL20CAIL_ASIC_CAPS_TABLE", kCailAsicCapsTableHWLibsPattern);
+        if (!caps) { return false; }
         if (gpu.getASICProfile().family != Family::Navi21) {
             PatternRouteRequest request{"__ZNK32AMDRadeonX6000_AmdAsicInfoNavi2327getEnumeratedRevisionNumberEv",
                                         enumeratedRevision};
@@ -188,28 +209,17 @@ namespace Navi
 
     static bool hwLibs(const GPUContext& gpu, const Resolver& resolver)
     {
-        const auto [patcher, id, image] = resolver;
-        const auto             family   = gpu.getASICProfile().family;
-        const bool             n21      = family == Family::Navi21;
-        const bool             modern   = currentKernelVersion() >= MACOS_14_4;
-        AMDDeviceTypeEntry*    types    = nullptr;
-        CAILAsicCapsEntry*     caps     = nullptr;
-        AMDDeviceCapabilities* dev      = nullptr;
-        CAILAsicCapsInitEntry* init     = nullptr;
-        PatternSolveRequest    tables[] = {
-            {"__ZL15deviceTypeTable", types, kDeviceTypeTablePattern},
-            {"__ZL20CAIL_ASIC_CAPS_TABLE", caps, kCailAsicCapsTableHWLibsPattern},
-            {"_DeviceCapabilityTbl", dev, kDeviceCapabilityTblPattern},
-        };
-        if (!PatternSolveRequest::solveAll(patcher, id, tables, image.start, image.size) || !inside(image, types)) {
-            return false;
-        }
-        PatternSolveRequest optional{"_CAILAsicCapsInitTable", init, kCAILAsicCapsInitTablePattern};
-        if (!optional.solve(patcher, id, image.start, image.size)) {
-            patcher.clearError();
-            init = nullptr;
-        }
-        if (init && !inside(image, init)) { return false; }
+        const auto image  = resolver.image;
+        const auto family = gpu.getASICProfile().family;
+        const bool n21    = family == Family::Navi21;
+        const bool modern = currentKernelVersion() >= MACOS_14_4;
+        auto*      types = resolveTable<AMDDeviceTypeEntry>(resolver, "__ZL15deviceTypeTable", kDeviceTypeTablePattern);
+        auto*      caps =
+            resolveTable<CAILAsicCapsEntry>(resolver, "__ZL20CAIL_ASIC_CAPS_TABLE", kCailAsicCapsTableHWLibsPattern);
+        auto* dev = resolveTable<AMDDeviceCapabilities>(resolver, "_DeviceCapabilityTbl", kDeviceCapabilityTblPattern);
+        auto* init =
+            resolveTable<CAILAsicCapsInitEntry>(resolver, "_CAILAsicCapsInitTable", kCAILAsicCapsInitTablePattern);
+        if (!types || !caps || !dev) { return false; }
         const auto donor = donorID(family);
         while (inside(image, caps) && caps->deviceId != 0xFFFFFFFF) {
             if (caps->familyId == AMD_FAMILY_NAVI && caps->deviceId == donor) { break; }
@@ -234,18 +244,26 @@ namespace Navi
             return false;
         }
         const auto boot     = bootFirmware(family);
+        const auto offset   = commandOffset(family);
+        const auto capacity = pspCapacity(resolver.method("_psp_allocate_private_mem", 0x100), offset);
+        if (!capacity) {
+            SYSLOG("Navi", "Unrecognized PSP buffer layout, leaving HWLibs unchanged");
+            return false;
+        }
         const auto redirect = [&](Blob blob, UInt32 length, UInt32 mask = 0xFFFFFFFF)
+        { return plan.redirectFirmware(length, mask, blob.data, blob.size, offset, capacity); };
+        if (!redirect(boot.keyDatabase, n21 ? 0x1310 : 0x1070) || !redirect(boot.sos, 0x14350)
+            || !redirect(boot.systemDriver, n21 ? 0x770 : 0x10790, n21 ? 0xFFFC0FFF : 0xFFFF0FFF)
+            || !redirect(boot.tos, 0x3A0))
         {
-            if (!plan.redirectFirmware(length, mask, blob.data, blob.size)) {
-                SYSLOG("Navi", "Keeping original PSP image for copy length 0x%X", length);
-            }
-        };
-        redirect(boot.keyDatabase, n21 ? 0x1310 : 0x1070);
-        redirect(boot.sos, 0x14350);
-        redirect(boot.systemDriver, n21 ? 0x770 : 0x10790, n21 ? 0xFFFC0FFF : 0xFFFF0FFF);
-        redirect(boot.tos, 0x3A0);
-
+            SYSLOG("Navi", "PSP firmware copy verification failed, leaving HWLibs unchanged");
+            return false;
+        }
+        commandCapacity = capacity;
         if (!routeHWLibs(resolver, family == Family::Navi22, modern)) { return false; }
+        const auto* settings = n21                      ? goldenSettingsNavi21 :
+                               family == Family::Navi22 ? goldenSettingsNavi22 :
+                                                          goldenSettingsNavi23;
         libsReady =
             Resolver::install([&] { return valid() && plan.verify(); },
                               [&]
@@ -262,13 +280,11 @@ namespace Navi
                                                caps->ddiCaps,
                                                nullptr};
                                   }
-                                  dev->deviceId    = gpu.getDeviceID();
-                                  dev->extRevision = caps->extRevision;
-                                  dev->revision = dev->enumRevision       = DEVICE_CAP_ENTRY_REV_DONT_CARE;
-                                  dev->asicGoldenSettings->goldenSettings = n21 ? goldenSettingsNavi21 :
-                                                                            family == Family::Navi22 ?
-                                                                                  goldenSettingsNavi22 :
-                                                                                  goldenSettingsNavi23;
+                                  dev->deviceId                           = gpu.getDeviceID();
+                                  dev->extRevision                        = caps->extRevision;
+                                  dev->revision                           = DEVICE_CAP_ENTRY_REV_DONT_CARE;
+                                  dev->enumRevision                       = DEVICE_CAP_ENTRY_REV_DONT_CARE;
+                                  dev->asicGoldenSettings->goldenSettings = settings;
                               });
         return libsReady;
     }
