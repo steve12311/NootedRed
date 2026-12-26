@@ -27,6 +27,7 @@ jobs:
           python3 tools/test_gpu_registry.py
           python3 tools/test_navi.py
           python3 tools/test_navi_patch_plan.py
+          python3 tools/test_pattern_fallback.py
           python3 tools/test_uma_profiles.py
           python3 tools/test_sequoia_section_compat.py
           python3 tools/test_cache_section_resolver.py
