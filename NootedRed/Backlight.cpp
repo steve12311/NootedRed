@@ -88,7 +88,7 @@ bool Backlight::enabled()
 {
     auto bkltArg = BaseDeviceInfo::get().modelType == WIOKit::ComputerModel::ComputerLaptop;
     PE_parse_boot_argn("AMDBacklight", &bkltArg, sizeof(bkltArg));
-    return bkltArg && !checkKernelArgument("-NRedOff");
+    return bkltArg && !checkKernelArgument("-NRedOff") && NRed::singleton().hasAPU();
 }
 
 UInt32 Backlight::savedLevel()
@@ -107,16 +107,18 @@ UInt32 Backlight::savedLevel()
     return level;
 }
 
-void Backlight::init()
+void Backlight::registerKexts()
 {
-    if (!enabled()) { return; }
-
     SYSLOG_COND(lilu.onKextLoad(&kextIOGraphicsFamily) != LiluAPI::Error::NoError, "Backlight",
                 "Failed to register IOGraphicsFamily callback");
     lilu.onKextLoadForce(&kextAppleBacklight);
     lilu.onKextLoadForce(&kextAppleBacklightExpert);
     lilu.onKextLoadForce(&kextAppleMCCSControl);
+}
 
+void Backlight::init()
+{
+    if (!enabled()) { return; }
     auto matching = IOService::serviceMatching("AppleBacklightDisplay");
     if (matching == nullptr) {
         SYSLOG("Backlight", "Failed to create match dictionary");
@@ -131,6 +133,7 @@ void Backlight::init()
 
 void Backlight::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_address_t slide, const size_t size)
 {
+    if (!enabled()) { return; }
     if (kextRadeonX6000Framebuffer.loadIndex == id) {
         if (currentKernelVersion() >= MACOS_14_4) {
             PenguinWizardry::PatternSolveRequest solveRequest{

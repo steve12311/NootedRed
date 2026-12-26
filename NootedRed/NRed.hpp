@@ -4,7 +4,7 @@
 // See LICENSE for details.
 
 #pragma once
-#include <ASICProfile.hpp>
+#include <GPUContext.hpp>
 #include <GPUDriversAMD/ATOMBIOS.hpp>
 #include <GPUDriversAMD/CAIL/Result.hpp>
 #include <GPUDriversAMD/PowerPlay.hpp>
@@ -13,32 +13,29 @@
 
 class NRed
 {
-    const ASICProfile::Hardware* asic{nullptr};
-    ASICProfile::Revision        asicRevision{};
-    IOPCIDevice*                 iGPU{nullptr};        // TODO: Remove!
-    IOMemoryMap*                 rmmio{nullptr};       // TODO: Remove!
-    volatile UInt32*             rmmioPtr{nullptr};    // TODO: Remove!
-    UInt16                       deviceID{0};          // TODO: Remove!
-    UInt8                        pciRevision{0};       // TODO: Remove!
-    UInt16                       devRevision{0};       // TODO: Remove!
-    UInt64                       fbOffset{0};          // TODO: Remove!
+    GPURegistry devices;
+    GPUContext* apu{nullptr};
+
+    void processPatcher();
 
 public:
     static NRed& singleton();
+    void         init();
 
-    const ASICProfile::Hardware& getASICProfile() const { return *asic; }
-    const ASICProfile::Revision& getASICRevision() const { return asicRevision; }
-    bool ownsIGPU(const IOService* provider) const { return provider && provider == iGPU; }
-    auto getDeviceID() const { return deviceID; }              // TODO: Remove!
-    auto getPciRevision() const { return pciRevision; }        // TODO: Remove!
-    auto getDevRevision() const { return devRevision; }        // TODO: Remove!
-    auto getEnumRevision() const { return asicRevision.enumerated; }      // TODO: Remove!
-    auto getFbOffset() const { return fbOffset; }              // TODO: Remove!
+    GPUContext* contextFor(const IOService* provider) const { return devices.find(provider); }
+    bool        hasAPU() const { return apu != nullptr; }
+    bool        ownsIGPU(const IOService* provider) const { return apu && apu->provider() == provider; }
 
-    void init();
-    void hwLateInit();        // TODO: Remove!
-    void processPatcher();    // TODO: Remove!
+    // 这些接口供通过拓扑检查的 Vega 模块使用。
+    const auto& getASICProfile() const { return apu->getASICProfile(); }
+    const auto& getASICRevision() const { return apu->getASICRevision(); }
+    UInt16      getDeviceID() const { return apu ? apu->getDeviceID() : 0; }
+    auto        getPciRevision() const { return apu->getPciRevision(); }
+    auto        getDevRevision() const { return apu->getDevRevision(); }
+    auto        getEnumRevision() const { return apu->getEnumRevision(); }
+    auto        getFbOffset() const { return apu->getFbOffset(); }
 
-    void   setProp32(const char* key, UInt32 value) const;    // TODO: Remove!
-    UInt32 readReg32(UInt32 reg) const;                       // TODO: Remove!
+    void   hwLateInit();
+    void   setProp32(const char* key, UInt32 value) const;
+    UInt32 readReg32(UInt32 reg) const { return apu->readReg32(reg); }
 };

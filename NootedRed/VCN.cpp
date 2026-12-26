@@ -120,7 +120,8 @@ namespace
     {
         auto  original = reinterpret_cast<bool (*)(void*, IOService*)>(acceleratorStartOriginal);
         auto* pci      = OSDynamicCast(IOPCIDevice, provider);
-        if (!supported() || !pci || WIOKit::readPCIConfigValue(pci, WIOKit::kIOPCIConfigVendorID) != 0x1002
+        if (!supported() || !pci || !NRed::singleton().ownsIGPU(pci)
+            || WIOKit::readPCIConfigValue(pci, WIOKit::kIOPCIConfigVendorID) != 0x1002
             || WIOKit::readPCIConfigValue(pci, WIOKit::kIOPCIConfigDeviceID) != NRed::singleton().getDeviceID())
         {
             return original(self, provider);
@@ -630,7 +631,8 @@ void VCN::setVP9Ready(const bool available)
     if (!services) { return; }
     while (auto* service = OSDynamicCast(IOService, services->getNextObject())) {
         auto* pci = OSDynamicCast(IOPCIDevice, service->getProvider());
-        if (pci && WIOKit::readPCIConfigValue(pci, WIOKit::kIOPCIConfigVendorID) == 0x1002
+        if (pci && NRed::singleton().ownsIGPU(pci)
+            && WIOKit::readPCIConfigValue(pci, WIOKit::kIOPCIConfigVendorID) == 0x1002
             && WIOKit::readPCIConfigValue(pci, WIOKit::kIOPCIConfigDeviceID) == NRed::singleton().getDeviceID())
         {
             publishVP9Probe(service, true);

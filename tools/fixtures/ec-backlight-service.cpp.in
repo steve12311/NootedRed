@@ -503,6 +503,13 @@ template<typename T> T& getMember(void* object, UInt32 offset)
     return *reinterpret_cast<T*>(static_cast<UInt8*>(object) + offset);
 }
 LINK_HEADERS
+struct NRed
+{
+    bool apu{true};
+    static NRed& singleton() { static NRed nred; return nred; }
+    bool hasAPU() const { return apu; }
+};
+
 class Backlight
 {
 public:
@@ -1467,6 +1474,10 @@ int main(int argc, char** argv)
     }
     bootArgs = {{"NRedECBacklight", 1}, {"NRedECFix", 0}};
     assert(!service.probe(&device, &score));
+    bootArgs = {{"NRedECFix", 1}};
+    NRed::singleton().apu = false;
+    assert(!Backlight::enabled());
+    NRed::singleton().apu = true;
     bootArgs = {{"NRedECFix", 1}, {"-NRedOff", 1}};
     assert(!service.probe(&device, &score));
     bootArgs = {{"NRedECFix", 1}, {"AMDBacklight", 0}};

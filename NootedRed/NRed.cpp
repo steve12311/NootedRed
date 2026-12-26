@@ -56,7 +56,7 @@ void NRed::init()
     SYSLOG("NRed", "| Change the world for the better.                                |");
     SYSLOG("NRed", "|-----------------------------------------------------------------|");
 
-    Backlight::singleton().init();
+    Backlight::registerKexts();
     VCN::init();
     UMA::init();
     UserOpenGL::registerKext();
@@ -71,6 +71,8 @@ void NRed::init()
         [](void* const, KernelPatcher& patcher)
         {
             singleton().processPatcher();
+            if (!singleton().hasAPU()) { return; }
+            Backlight::singleton().init();
             UserPatchCoordinator::configureDisplay(checkKernelArgument("-NRedDisplayFix"),
                                                    currentKernelVersion().major());
             UserProcessFilter::init(patcher);
@@ -87,6 +89,7 @@ void NRed::init()
         nullptr, 0,
         [](void* const, KernelPatcher& patcher, const size_t id, const mach_vm_address_t slide, const size_t size)
         {
+            if (!singleton().hasAPU()) { return; }
             UserOpenGL::processKext(patcher, id, slide, size);
             AGDP::singleton().processKext(patcher, id, slide, size);
             Backlight::singleton().processKext(patcher, id, slide, size);
@@ -101,83 +104,80 @@ void NRed::init()
         nullptr);
 }
 
-void NRed::hwLateInit()
+bool GPUContext::mapRegisters()
 {
-    if (this->rmmio != nullptr) { return; }
-
-    this->iGPU->setMemoryEnable(true);
-    this->iGPU->setBusMasterEnable(true);
-
-    this->rmmio =
-        this->iGPU->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5, kIOMapInhibitCache | kIOMapAnywhere);
-    PANIC_COND(this->rmmio == nullptr || this->rmmio->getLength() == 0, "NRed", "Failed to map RMMIO");
-    this->rmmioPtr = reinterpret_cast<volatile UInt32*>(this->rmmio->getVirtualAddress());
-
-    this->fbOffset    = static_cast<UInt64>(this->readReg32(GC_BASE_0 + MC_VM_FB_OFFSET) & 0xFFFFFF) << 24;
-    this->devRevision = (this->readReg32(NBIO_BASE_2 + RCC_DEV0_EPF0_STRAP0) & RCC_DEV0_EPF0_STRAP0_ATI_REV_ID_MASK)
-                        >> RCC_DEV0_EPF0_STRAP0_ATI_REV_ID_SHIFT;
-
-    this->asicRevision = this->asic->resolveRevision(this->devRevision, this->pciRevision);
-    const auto attributesBits = this->asic->diagnosticBits(this->asicRevision);
-    KernelDisplayEvidence::recordGFX9(this->deviceID, this->pciRevision, this->devRevision,
-                                      this->asicRevision.enumerated, attributesBits, this->fbOffset);
-    KernelDisplayEvidence::publish();
-
-    DBGLOG("NRed", "deviceID = 0x%X", this->deviceID);
-    DBGLOG("NRed", "pciRevision = 0x%X", this->pciRevision);
-    DBGLOG("NRed", "fbOffset = 0x%llX", this->fbOffset);
-    DBGLOG("NRed", "devRevision = 0x%X", this->devRevision);
-    DBGLOG("NRed", "GFX9 attributes = 0x%X", attributesBits);
-    DBGLOG("NRed", "enumRevision = 0x%X", this->asicRevision.enumerated);
+    if (rmmio) { return true; }
+    device->setMemoryEnable(true);
+    device->setBusMasterEnable(true);
+    auto* map = device->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5, kIOMapInhibitCache | kIOMapAnywhere);
+    if (!map) { return false; }
+    if (!map->getVirtualAddress() || map->getLength() < (PCIE_DATA2 + 1) * sizeof(UInt32)) {
+        map->release();
+        return false;
+    }
+    rmmio            = map;
+    rmmioPtr         = reinterpret_cast<volatile UInt32*>(map->getVirtualAddress());
+    const auto strap = hardware.integrated() ? NBIO_BASE_2 + RCC_DEV0_EPF0_STRAP0 : 0xD31U;
+    devRevision = (readReg32(strap) & RCC_DEV0_EPF0_STRAP0_ATI_REV_ID_MASK) >> RCC_DEV0_EPF0_STRAP0_ATI_REV_ID_SHIFT;
+    revision    = hardware.resolveRevision(devRevision, pciRevision);
+    if (hardware.integrated()) {
+        fbOffset = static_cast<UInt64>(readReg32(GC_BASE_0 + MC_VM_FB_OFFSET) & 0xFFFFFF) << 24;
+        KernelDisplayEvidence::recordGFX9(hardware.deviceID, pciRevision, devRevision, revision.enumerated,
+                                          hardware.diagnosticBits(revision), fbOffset);
+        KernelDisplayEvidence::publish();
+    }
+    return true;
 }
+
+UInt32 GPUContext::readReg32(const UInt32 reg) const
+{
+    if (reg < rmmio->getLength() / sizeof(UInt32)) { return rmmioPtr[reg]; }
+    rmmioPtr[PCIE_INDEX2] = reg;
+    return rmmioPtr[PCIE_DATA2];
+}
+
+void NRed::hwLateInit() { PANIC_COND(!apu->mapRegisters(), "NRed", "Failed to map Vega RMMIO"); }
 
 void NRed::processPatcher()
 {
-    const auto devInfo = DeviceInfo::create();
-    assert(devInfo != nullptr);
-
-    devInfo->processSwitchOff();
-
-    PANIC_COND(devInfo->videoBuiltin == nullptr, "NRed", "No iGPU detected by Lilu");
-    this->iGPU = OSDynamicCast(IOPCIDevice, devInfo->videoBuiltin);
-    PANIC_COND(WIOKit::readPCIConfigValue(this->iGPU, WIOKit::kIOPCIConfigVendorID) != WIOKit::VendorID::ATIAMD, "NRed",
-               "iGPU is not an AMD one");
-
-    WIOKit::renameDevice(this->iGPU, "IGPU");
-    WIOKit::awaitPublishing(this->iGPU);
-    UInt8 builtInBytes[] = {0x00};
-    this->iGPU->setProperty("built-in", builtInBytes, sizeof(builtInBytes));
-    char slotNameBytes[] = "built-in";
-    this->iGPU->setProperty("AAPL,slot-name", slotNameBytes, sizeof(slotNameBytes));
-    char hdaGfxBytes[] = "onboard-1";
-    this->iGPU->setProperty("hda-gfx", hdaGfxBytes, sizeof(hdaGfxBytes));
-
-    this->deviceID = static_cast<UInt16>(WIOKit::readPCIConfigValue(this->iGPU, WIOKit::kIOPCIConfigDeviceID));
-    this->asic = ASICProfile::find(this->deviceID);
-    PANIC_COND(this->asic == nullptr, "NRed", "Unknown device ID: 0x%X", this->deviceID);
-    this->asicRevision = this->asic->initialRevision();
-    this->pciRevision = static_cast<UInt8>(WIOKit::readPCIConfigValue(this->iGPU, WIOKit::kIOPCIConfigRevisionID));
-
-    char name[128];
-    for (size_t i = 0, ii = 0; i < devInfo->videoExternal.size(); i++) {
-        auto device = OSDynamicCast(IOPCIDevice, devInfo->videoExternal[i].video);
-        if (device == nullptr) { continue; }
-
-        snprintf(name, arrsize(name), "GFX%zu", ii++);
-        WIOKit::renameDevice(device, name);
-        WIOKit::awaitPublishing(device);
+    auto* devInfo = DeviceInfo::create();
+    if (!devInfo) {
+        SYSLOG("NRed", "Device enumeration failed, skipping GPU patches");
+        return;
     }
-
+    devInfo->processSwitchOff();
+    const auto observe = [this](IORegistryEntry* entry, bool builtin)
+    {
+        auto* pci = OSDynamicCast(IOPCIDevice, entry);
+        if (!pci) { return; }
+        const auto vendor = WIOKit::readPCIConfigValue(pci, WIOKit::kIOPCIConfigVendorID);
+        if (vendor != WIOKit::VendorID::ATIAMD) { return; }
+        devices.observe(pci, vendor, static_cast<UInt16>(WIOKit::readPCIConfigValue(pci, WIOKit::kIOPCIConfigDeviceID)),
+                        static_cast<UInt8>(WIOKit::readPCIConfigValue(pci, WIOKit::kIOPCIConfigRevisionID)), builtin);
+    };
+    observe(devInfo->videoBuiltin, true);
+    for (size_t i = 0; i < devInfo->videoExternal.size(); ++i) { observe(devInfo->videoExternal[i].video, false); }
     DeviceInfo::deleter(devInfo);
+
+    auto* gpu = devices.exclusive();
+    if (!gpu) {
+        SYSLOG("NRed", "No exclusive AMD target, skipping shared driver patches");
+        return;
+    }
+    if (!gpu->getASICProfile().integrated()) { return; }
+    apu       = gpu;
+    auto* pci = apu->provider();
+    WIOKit::renameDevice(pci, "IGPU");
+    WIOKit::awaitPublishing(pci);
+    UInt8 builtInBytes[] = {0x00};
+    pci->setProperty("built-in", builtInBytes, sizeof(builtInBytes));
+    char slotNameBytes[] = "built-in";
+    pci->setProperty("AAPL,slot-name", slotNameBytes, sizeof(slotNameBytes));
+    char hdaGfxBytes[] = "onboard-1";
+    pci->setProperty("hda-gfx", hdaGfxBytes, sizeof(hdaGfxBytes));
 }
 
-void NRed::setProp32(const char* const key, const UInt32 value) const { this->iGPU->setProperty(key, value, 32); }
-
-UInt32 NRed::readReg32(const UInt32 reg) const
+void NRed::setProp32(const char* const key, const UInt32 value) const
 {
-    if ((reg * sizeof(UInt32)) < this->rmmio->getLength()) { return this->rmmioPtr[reg]; }
-    else {
-        this->rmmioPtr[PCIE_INDEX2] = reg;
-        return this->rmmioPtr[PCIE_DATA2];
-    }
+    if (apu) { apu->provider()->setProperty(key, value, 32); }
 }
