@@ -14,6 +14,7 @@
 class NRed
 {
     GPURegistry devices;
+    bool selectingGPU{false};
     GPUContext* apu{nullptr};
     Navi::Targets navi{}, video{};
 
@@ -25,6 +26,7 @@ public:
 
     GPUContext* contextFor(const IOService* provider) const { return devices.find(provider); }
     const Navi::Targets& naviTargets() const { return navi; }
+    bool        gpuSelectionPending() const { return __atomic_load_n(&selectingGPU, __ATOMIC_ACQUIRE); }
     bool        hasAPU() const { return apu != nullptr; }
     bool        ownsIGPU(const IOService* provider) const { return apu && apu->provider() == provider; }
 

@@ -84,11 +84,12 @@ Backlight::Backlight()
     }
 }
 
-bool Backlight::enabled()
+bool Backlight::enabled(bool allowPending)
 {
     auto bkltArg = BaseDeviceInfo::get().modelType == WIOKit::ComputerModel::ComputerLaptop;
     PE_parse_boot_argn("AMDBacklight", &bkltArg, sizeof(bkltArg));
-    return bkltArg && !checkKernelArgument("-NRedOff") && NRed::singleton().hasAPU();
+    const auto& red = NRed::singleton();
+    return bkltArg && !checkKernelArgument("-NRedOff") && (red.gpuSelectionPending() ? allowPending : red.hasAPU());
 }
 
 UInt32 Backlight::savedLevel()

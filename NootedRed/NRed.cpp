@@ -58,6 +58,7 @@ void NRed::init()
     SYSLOG("NRed", "| Change the world for the better.                                |");
     SYSLOG("NRed", "|-----------------------------------------------------------------|");
 
+    __atomic_store_n(&selectingGPU, true, __ATOMIC_RELEASE);
     Backlight::registerKexts();
     VCN::init();
     if (checkKernelArgument("-NRedVideoFix") || checkKernelArgument("-NRedNavi")) {
@@ -77,6 +78,7 @@ void NRed::init()
         [](void* const, KernelPatcher& patcher)
         {
             singleton().processPatcher();
+            __atomic_store_n(&singleton().selectingGPU, false, __ATOMIC_RELEASE);
             if (const auto& targets = singleton().naviTargets()) {
                 Navi::configure(targets);
                 DriverInjector::singleton().processPatcher(patcher, &targets);

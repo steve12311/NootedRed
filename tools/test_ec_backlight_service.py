@@ -63,7 +63,7 @@ def main():
                         f'-fsanitize={sanitizer}', str(cpp), '-o', str(exe)], check=True, timeout=60)
         for darwin in range(19, 26):
             subprocess.run([str(exe), '--hotkey', str(darwin)], check=True, timeout=60)
-        for mode in ('--boot-range', '--failed-write', '--auto-ec', '--manual-amd',
+        for mode in ('--early-acpi', '--no-apu', '--boot-range', '--failed-write', '--auto-ec', '--manual-amd',
                      '--boe-curve', '--no-guid', '--native-source', '--zero-range'):
             subprocess.run([str(exe), mode], check=True, timeout=60)
         subprocess.run([str(exe)], check=True, timeout=60)
