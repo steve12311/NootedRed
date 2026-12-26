@@ -107,7 +107,7 @@ int main()
         std::multiset<int*> expected;
         if (video) { expected.insert(&ioAccel); }
         if (video || navi) { expected.insert(&kextRadeonX6000); }
-        if (navi) { expected.insert(&naviLibs); }
+        if (video || navi) { expected.insert(&naviLibs); }
         assert(forceLoads == expected);
     }
     IOPCIDevice device;

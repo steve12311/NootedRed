@@ -240,6 +240,7 @@ namespace VCNRecoveryABI
         for (auto address : classes) {
             if (address % alignof(OSMetaClass) || !resolver.image.contains(address, sizeof(OSMetaClass))) { return false; }
         }
+        const Address tables[] = {decTable, encTable, llqTable};
         ChannelLayout checked{};
         return resolver.install([&] {
             auto* save = owner.find("\x4D\x89\xC4\x48\x89\x4D");
@@ -256,7 +257,8 @@ namespace VCNRecoveryABI
                 || !frameABI(enc, encInit, encNop, EncodeFrame, encodeLayout) || decodeLayout != encodeLayout
                 || (checked.owner && checked != decodeLayout)) { return false; }
             checked = decodeLayout;
-            return verify(decodeLayout) && resolver.image.slot(decTable, d) == decSlot && resolver.image.slot(encTable, e) == encSlot
+            return verify(decodeLayout, restore[15], tables)
+                && resolver.image.slot(decTable, d) == decSlot && resolver.image.slot(encTable, e) == encSlot
                 && resolver.image.slot(llqTable, e) == llqSlot;
         }, [&] {
             ChannelHooks hooks{checked, {decTable, encTable, llqTable}, {},

@@ -62,8 +62,8 @@ void NRed::init()
     VCN::init();
     if (checkKernelArgument("-NRedVideoFix") || checkKernelArgument("-NRedNavi")) {
         lilu.onKextLoadForce(&kextRadeonX6000);
+        Navi::registerKexts();
     }
-    if (checkKernelArgument("-NRedNavi")) { Navi::registerKexts(); }
     UMA::init();
     UserOpenGL::registerKext();
 
@@ -100,6 +100,7 @@ void NRed::init()
         nullptr, 0,
         [](void* const, KernelPatcher& patcher, const size_t id, const mach_vm_address_t slide, const size_t size)
         {
+            if (const auto& video = singleton().video) { Navi::processVideo(video, patcher, id, slide, size); }
             if (const auto& targets = singleton().naviTargets()) {
                 Navi::processKext(targets, patcher, id, slide, size);
                 return;
@@ -211,7 +212,12 @@ void NRed::processPatcher()
         SYSLOG("NRed", "No complete AMD display inventory, skipping GPU patches");
         return;
     }
-    navi = devices.selectNavi(currentKernelVersion().major(), checkKernelArgument("-NRedNavi"));
+    const auto major = currentKernelVersion().major();
+    navi = devices.selectNavi(major, checkKernelArgument("-NRedNavi"));
+    if (major >= 23 && major <= 25 && checkKernelArgument("-NRedVideoFix") && !checkKernelArgument("-NRedNoAccel")) {
+        video = devices.selectNavi(major, true);
+        if (video && !navi) { return; }
+    }
     if (navi) {
         if (!navi.exclusive) {
             SYSLOG("NRed", "Experimental multi-GPU mode: %s, Vega patches disabled",

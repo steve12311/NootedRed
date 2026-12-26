@@ -351,7 +351,7 @@ namespace
 
     bool installReplay(const RadeonImage::Resolver& resolver)
     {
-        return installChannels(resolver, [](const ChannelLayout&) { return true; },
+        return installChannels(resolver, [](const ChannelLayout&, UInt8, const auto&) { return true; },
             [](const ChannelHooks& hooks, Address& dec, Address& enc, Address& llq) {
                 channelLayout = hooks.layout;
                 memcpy(channelClasses, hooks.classes, sizeof(channelClasses));

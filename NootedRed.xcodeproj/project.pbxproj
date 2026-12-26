@@ -120,6 +120,7 @@
 		CE8DA0832517C41A008C44E8 /* libkmod.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CE8DA0822517C41A008C44E8 /* libkmod.a */; };
 		CEA03B5E20EE825A00BA842F /* NRed.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CEA03B5C20EE825A00BA842F /* NRed.cpp */; };
 		EDA603741FC900BE6FEC6101 /* NaviDriver.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EDA603741FC900BE6FEC6102 /* NaviDriver.cpp */; };
+		AB439F741FC900BE6FEC6101 /* NaviVCN.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB439F741FC900BE6FEC6102 /* NaviVCN.cpp */; };
 		CEA03B5F20EE825A00BA842F /* NRed.hpp in Headers */ = {isa = PBXBuildFile; fileRef = CEA03B5D20EE825A00BA842F /* NRed.hpp */; };
 /* End PBXBuildFile section */
 
@@ -138,6 +139,7 @@
 		EF0400020000000000000004 /* VCNKernelData.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCNKernelData.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000003 /* VCN.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCN.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000031 /* VCNRecovery.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCNRecovery.hpp; sourceTree = "<group>"; };
+		EF0400020000000000000033 /* NaviVCN.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = Navi/NaviVCN.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000032 /* VCNRecoveryABI.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCNRecoveryABI.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000035 /* DisplayAudio.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = DisplayAudio.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000036 /* AudioController.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = AudioController.hpp; sourceTree = "<group>"; };
@@ -316,6 +318,7 @@
 		CE8DA0822517C41A008C44E8 /* libkmod.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = libkmod.a; path = MacKernelSDK/Library/x86_64/libkmod.a; sourceTree = SOURCE_ROOT; };
 		CEA03B5C20EE825A00BA842F /* NRed.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = NRed.cpp; sourceTree = "<group>"; };
 		EDA603741FC900BE6FEC6102 /* NaviDriver.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Navi/NaviDriver.cpp; sourceTree = "<group>"; };
+		AB439F741FC900BE6FEC6102 /* NaviVCN.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Navi/NaviVCN.cpp; sourceTree = "<group>"; };
 		CEA03B5D20EE825A00BA842F /* NRed.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = NRed.hpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -373,6 +376,7 @@
 				EF0400020000000000000004 /* VCNKernelData.hpp */,
 				EF0400020000000000000003 /* VCN.hpp */,
 				EF0400020000000000000031 /* VCNRecovery.hpp */,
+				EF0400020000000000000033 /* NaviVCN.hpp */,
 				EF0400020000000000000032 /* VCNRecoveryABI.hpp */,
 				EF0400020000000000000035 /* DisplayAudio.hpp */,
 				EF0400020000000000000036 /* AudioController.hpp */,
@@ -412,6 +416,7 @@
 				CEA03B5D20EE825A00BA842F /* NRed.hpp */,
 				CEA03B5C20EE825A00BA842F /* NRed.cpp */,
 				EDA603741FC900BE6FEC6102 /* NaviDriver.cpp */,
+				AB439F741FC900BE6FEC6102 /* NaviVCN.cpp */,
 				1C748C2C1C21952C0024EED2 /* Plugin.cpp */,
 				EF0500020000000000000001 /* UMA.cpp */,
 				EF0500020000000000000002 /* UMA.hpp */,
@@ -865,6 +870,7 @@
 				40AF79773030BCC00005EFAB /* AmdAtomPspDirectoryDummy.cpp in Sources */,
 				CEA03B5E20EE825A00BA842F /* NRed.cpp in Sources */,
 				EDA603741FC900BE6FEC6101 /* NaviDriver.cpp in Sources */,
+				AB439F741FC900BE6FEC6101 /* NaviVCN.cpp in Sources */,
 				1C748C2D1C21952C0024EED2 /* Plugin.cpp in Sources */,
 				CE405ED91E4A080700AA0B3D /* plugin_start.cpp in Sources */,
 			);

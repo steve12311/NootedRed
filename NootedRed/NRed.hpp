@@ -15,7 +15,7 @@ class NRed
 {
     GPURegistry devices;
     GPUContext* apu{nullptr};
-    Navi::Targets navi{};
+    Navi::Targets navi{}, video{};
 
     void processPatcher();
 

@@ -15,6 +15,7 @@
 #include <Navi/Firmware.hpp>
 #include <Navi/GoldenSettings.hpp>
 #include <Navi/Model.hpp>
+#include <Navi/NaviVCN.hpp>
 #include <Navi/PatchPlan.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #include <X6000FB.hpp>
@@ -37,7 +38,7 @@ namespace Navi
 
     void registerKexts()
     {
-        lilu.onKextLoadForce(&services);
+        if (checkKernelArgument("-NRedNavi")) { lilu.onKextLoadForce(&services); }
         lilu.onKextLoadForce(&libs6800);
         lilu.onKextLoadForce(&libs6810);
     }
@@ -324,6 +325,14 @@ namespace Navi
                                   dev->asicGoldenSettings->goldenSettings = settings;
                               });
         return state.ready;
+    }
+
+    void processVideo(const Targets& targets, KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
+    {
+        if (!targets || !id || !slide || !size) { return; }
+        if (id == kextRadeonX6000.loadIndex) { VCN3::install(targets, {patcher, id, {slide, size}}); }
+        else if (targets.x6800 && id == libs6800.loadIndex) { VCN3::setHWLibs(true, {slide, size}); }
+        else if (targets.x6810 && id == libs6810.loadIndex) { VCN3::setHWLibs(false, {slide, size}); }
     }
 
     void processKext(const Targets& targets, KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
