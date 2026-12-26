@@ -53,6 +53,7 @@ jobs:
           python3 tools/test_vcn_native_load.py
           python3 tools/test_vcn_engine_lifetime.py
           python3 tools/test_vcn_recovery.py
+          python3 tools/test_navi_vcn.py
           python3 tools/test_vcn_kernel_install.py --sanitize
           python3 tools/test_vcn_engine_bridge.py
           python3 tools/test_phase_timing.py

@@ -277,6 +277,17 @@ namespace Navi::VCN3
             }
         };
 
+        bool splitABI(RadeonImage::Window allocate)
+        {
+            // 三个系统分别用 cmp 0、cmp 1 和 test 1 判断统一队列标志。
+            const auto* branch = RadeonImage::match(allocate, "??\xD0\x02\0\0???\xBF\x60\x01\0\0");
+            if (!branch || !(matches(branch, "\x80\xBF\xD0\x02\0\0\0\x74")
+                || matches(branch, "\x80\xBF\xD0\x02\0\0\x01\x75")
+                || matches(branch, "\xF6\x87\xD0\x02\0\0\x01\x74"))) { return false; }
+            if (!allocate.covers(branch, 9U + branch[8] + 5U)) { return false; }
+            return matches(branch + 9 + branch[8], "\xBF\x60\x01\0\0");
+        }
+
         bool patch(const Targets& targets, const RadeonImage::Resolver& r, bool resetFix, bool replayFix)
         {
             Hardware n21{targets.x6800, r.table("__ZTV32AMDRadeonX6000_AMDNavi21Hardware"),
@@ -320,7 +331,7 @@ namespace Navi::VCN3
                 EngineLayout next{};
                 if (!n21.verify(ctor, 2) || !n23.verify(ctor, 1)
                     || !RadeonImage::match(pci, "\x4D\x89\x6E\x10\x4D\x85\xED\x0F\x84????\xBE\x08\0\0\0\x4C\x89\xEF\xE8")
-                    || !allocate.find("\xF6\x87\xD0\x02\0\0\x01")
+                    || !splitABI(allocate)
                     || !matches(reinterpret_cast<const UInt8*>(init), Guard)
                     || !action.find("\x48\x8B\x87\x50\x02\0\0\x8B\x97\x5C\x02\0\0\x4C\x8B\0\x48\x89\xC7\x31\xC9")
                     || !resetABI(native, irq, action, stop, next) || (checked.hardware && checked != next)

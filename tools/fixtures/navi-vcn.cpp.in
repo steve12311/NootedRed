@@ -1,0 +1,264 @@
+struct GPUContext {
+    std::map<std::string, UInt32> properties;
+    GPUContext* provider() { return this; }
+    void setProperty(const char* name, UInt32 value, unsigned bits) {
+        assert(bits == 32 && !writing);
+        properties[name] = value;
+    }
+} gpu21, gpu23;
+namespace Navi {
+struct Targets {
+    GPUContext* x6800;
+    GPUContext* x6810;
+    explicit operator bool() const { return x6800 || x6810; }
+};
+}
+#include <Navi/NaviVCN.cpp>
+using namespace Navi::VCN3;
+using namespace VCNRecoveryABI;
+IMAGE_HELPERS
+void relocate(const char* name, size_t offset, const char* target) {
+    auto p = patcher.symbols.at(name) + offset;
+    put(reinterpret_cast<void*>(p), 1, static_cast<SInt32>(patcher.symbols.at(target) - (p + 5)));
+}
+
+void native(UInt32 major) {
+    version.value = major;
+    const RadeonImage::Resolver r{patcher, 0, {reinterpret_cast<Address>(memory), sizeof(memory)}};
+    const auto original = std::vector<UInt8>(memory, memory + cursor);
+    const auto engine = r.table("__ZTV30AMDRadeonX6000_AMDVCN3HWEngine");
+    auto* slot = reinterpret_cast<Address*>(engine + 0x1E8);
+    auto* llq = reinterpret_cast<Address*>(r.table("__ZTV35AMDRadeonX6000_AMDVCN2EncLLQChannel") + 0x2F8);
+    const auto oldReset = *slot, oldLLQ = *llq;
+    // 双目标用于核对同一映像的两套布局。实际多卡准入另由 GPURegistry 测试。
+    const Navi::Targets targets{&gpu21, &gpu23};
+    const auto alloc = r.method("__ZN30AMDRadeonX6000_AMDVCN3HWEngine18allocateHWChannelsEv");
+    assert(splitABI(alloc));
+    auto* flag = alloc.find("\xD0\x02\0\0");
+    assert(flag);
+    *flag ^= 1;
+    install(targets, r);
+    assert(*slot == oldReset && *llq == oldLLQ && !writing);
+    *flag ^= 1;
+    for (const Navi::Targets single : {Navi::Targets{&gpu21, nullptr}, Navi::Targets{nullptr, &gpu23}}) {
+        install(single, r);
+        assert(*slot == reinterpret_cast<Address>(reset<>) && *llq == reinterpret_cast<Address>(commit<2>));
+        assert(cards[0].gpu == single.x6800 && cards[1].gpu == single.x6810);
+        memcpy(memory, original.data(), original.size());
+    }
+    deny = true;
+    install(targets, r);
+    deny = false;
+    assert(*slot == oldReset && *llq == oldLLQ && !writing);
+    mutate = reinterpret_cast<UInt8*>(slot);
+    install(targets, r);
+    assert(*llq == oldLLQ && !writing);
+    mutate = nullptr;
+    *slot = oldReset;
+    for (bool a : {false, true}) for (bool b : {false, true}) {
+        noReset = a;
+        noReplay = b;
+        install(targets, r);
+        assert(*slot == (a ? oldReset : reinterpret_cast<Address>(reset<>)));
+        assert(*llq == (b ? oldLLQ : reinterpret_cast<Address>(commit<2>)));
+        if (!a && !b) {
+            assert(groupReplay && cards[0].offsets[1] && cards[1].offsets[0] && !cards[1].offsets[1]);
+            for (bool x6800 : {false, true}) {
+                auto ttl = r.table(x6800 ? "6800" : "6810");
+                IPI ipi{};
+                assert(ipi.resolve(&ttl, r.image, hooks.layout.query, x6800));
+                assert(!ipi.resolve(&ttl, r.image, hooks.layout.query, !x6800));
+            }
+        }
+        memcpy(memory, original.data(), original.size());
+    }
+    noReset = noReplay = false;
+    printf("PASS Darwin %u X6000 VCN3, two hardware layouts, both HWLibs and opt-outs\n", major);
+}
+
+struct HardwareObject { UInt8 data[0x400]{}; };
+struct Engine {
+    UInt8 data[0x2D8]{};
+    UInt8 channels[3][0x160]{};
+    UInt8 source[256]{};
+    UInt32 instance;
+    Engine(HardwareObject& hw, Card& card, UInt32 index) : instance(index) {
+        put(&hw, 0, card.table);
+        put(&hw, 0x10, card.gpu);
+        put(&hw, card.offsets[index], this);
+        put(this, 0, engineTable);
+        put(this, 0xC, 8 + index);
+        put(this, 0x10, UInt8{1});
+        put(this, 0x18, &hw);
+        put(this, 0x48, 3U);
+        put(this, 0x250, &hw);
+        put(this, 0x25C, index);
+        put(this, 0x2B8 + index * 8, 1U);
+        put(this, 0x2BC + index * 8, 1U);
+        for (UInt32 q = 0; q < 3; ++q) {
+            auto ch = channels[q];
+            auto ring = ch + 8;
+            put(this, 0x50 + q * 8, ring);
+            put(this, 0xC0 + q * 8, ch);
+            put(this, 0x1A0 + q * 8, (UInt64{index} << 32) | q);
+            put(this, 0x230 + q * 8, ch);
+            put(ch, 0, hooks.tables[q]);
+            put(ch, 0xC, 15 + index * 3 + q);
+            put(ch, 0x28, this);
+            put(ch, 0x30, ring);
+            put(ch, 0xD8, q ? 32U : 64U);
+            put(ch, 0x138, index);
+            put(ch, 0x140, &hw);
+            put(ch, 0x14C, q ? 1U : 2U);
+            put(ch, 0x150, q);
+            put(ch, 0x158, source);
+        }
+    }
+};
+
+std::vector<UInt32> stops, starts;
+UInt32 interrupts, failStop = 99, failStart = 99, failCommand, submitted, expectedInstance;
+bool badIRQ, missingLib, closeDecode;
+bool fakeStop(void* engine, UInt32 q, UInt32* mask) {
+    stops.push_back(q);
+    auto i = static_cast<Engine*>(engine)->instance;
+    *mask = 1U << (15 + i * 3 + q);
+    if (closeDecode) { put(engine, 0x2B8 + i * 8, 0U); }
+    return q != failStop;
+}
+bool fakeStart(void*, UInt32 channel) { starts.push_back(channel); return channel != failStart; }
+bool fakeIRQ(void*) { ++interrupts; return !badIRQ; }
+UInt32 passthrough(void*, void*) { return 1234; }
+UInt32 query(void*, UInt32 q, UInt32 i, UInt32 op, UInt32* info) {
+    assert(i == expectedInstance);
+    bool nop = op == (q ? 0x12U : 0U);
+    assert(nop || op == (q ? 0x15U : 2U));
+    info[0] = op + 1;
+    info[1] = failCommand == 1 ? 128 : nop ? (q ? 4 : 8) : (q ? 16 : 32);
+    return failCommand == 2;
+}
+UInt32 build(void*, UInt32 q, UInt32 i, const UInt32* args, void* dst) {
+    assert(i == expectedInstance);
+    if (args[4]) { assert(args[2] == 4 && args[4] == 42); }
+    else { assert(args[2] == (q ? 5U : 7U)); }
+    put(dst, 0, args[0]);
+    return failCommand == 3;
+}
+UInt32 submit(void*, UInt32 q, UInt32 i, void* frame) {
+    assert(i == expectedInstance);
+    assert(field<UInt32>(frame, q ? 0 : 16) == (q ? 0x13U : 1U));
+    assert(field<UInt32>(frame, q ? 20 : 72) == (q ? 0x16U : 3U));
+    ++submitted;
+    return failCommand == 4;
+}
+bool mockIPI(const Card&, void*, IPI& ipi) {
+    ipi = {query, build, submit};
+    return !missingLib;
+}
+UInt32 send(Engine& e, UInt32 q, UInt32 flags = Replay, UInt32 length = 5) {
+    expectedInstance = e.instance;
+    UInt8 info[128]{};
+    put(info, 0, flags);
+    put(info, 0x18, 42U);
+    put(info, 0x4C, length);
+    const Commit actions[] = {commit<0, mockIPI>, commit<1, mockIPI>, commit<2, mockIPI>};
+    return actions[q](e.channels[q], info);
+}
+void exercise() {
+    OSMetaClass engineType{0x2D8}, hwType{0x400}, channelType{0x160};
+    engineTable = 0x100;
+    engineMeta = &engineType;
+    layout = {{{0x2B8, 0x2BC}, 0x10, 0x2D8}, 0x18, 0x50, 0xC0, 0x1A0};
+    hooks = {{0x28, 0x18, 0x4C, 0x158, 0xD8, 0x140, 0x150, 0x138, 0x14C, 0x90},
+             {0x200, 0x300, 0x400}, {&channelType, &channelType, &channelType}, passthrough, passthrough};
+    cards[0] = {&gpu21, {}, 0x500, &hwType, {0x3F0, 0x3F8}};
+    cards[1] = {&gpu23, {}, 0x600, &hwType, {0x3F0, 0}};
+    HardwareObject a, b;
+    Engine first(a, cards[0], 0), second(a, cards[0], 1), other(b, cards[1], 0);
+    stopRing = fakeStop;
+    restart = fakeStart;
+    enableInterrupt = fakeIRQ;
+    freeEngine = [](void*) {};
+    suspendResume = [](void*, bool) {};
+    groupReplay = true;
+    UInt32 mask{};
+    const auto run = [&](Engine& e, UInt32 ring) {
+        mask = ~0U;
+        starts.clear();
+        stops.clear();
+        interrupts = 0;
+        return reset<mockIPI>(&e, ring, &mask);
+    };
+    for (auto e : {&first, &second, &other}) {
+        for (unsigned q = 0; q < 3; ++q) {
+            assert(run(*e, q) && mask == (7U << (15 + e->instance * 3)));
+            assert((stops == std::vector<UInt32>{q, (q+1)%3, (q+2)%3}));
+            const auto base = 8 + e->instance * 4;
+            assert((starts == std::vector<UInt32>{base, base+1, base+2}) && interrupts == 1);
+            assert(send(*e, q) == 42 && send(*e, q, 0) == 1234);
+        }
+    }
+    suspend(&first, false);
+    assert(send(first, 0) == 1234 && send(second, 0) == 42 && send(other, 2) == 42);
+    release(&second);
+    assert(send(second, 0) == 1234 && send(other, 1) == 42);
+    ticks += 5000000001ULL;
+    assert(send(other, 2) == 1234 && send(other, 0, SkipIB) == 42 && send(other, 1, 0, 0) == 42);
+    const auto count = submitted;
+    for (failCommand = 1; failCommand <= 4; ++failCommand) { assert(send(other, 2, SkipIB) == 0); }
+    assert(submitted == count + 1);
+    failCommand = 0;
+    const auto fallback = [&] {
+        assert(run(first, 2) && stops.size() == 1 && starts.empty() && !interrupts);
+        assert(send(first, 2, SkipIB) == 1234);
+    };
+    put(&a, 0x10, &gpu23); fallback(); put(&a, 0x10, &gpu21);
+    put(&first, 0x2D0, UInt8{1}); fallback(); put(&first, 0x2D0, UInt8{0});
+    put(first.channels[2], 0x138, 1U); fallback(); put(first.channels[2], 0x138, 0U);
+    channelType.size = 0x158; fallback(); channelType.size = 0x160;
+    missingLib = true; fallback(); missingLib = false;
+    assert(reset<>(&first, 1, &mask) && starts.empty());
+    failStop = 0;
+    assert(!run(first, 2) && !mask && (starts == std::vector<UInt32>{8, 10}) && interrupts == 1);
+    failStop = 99;
+    failStart = 9;
+    assert(!run(first, 1) && !mask && starts.size() == 3 && interrupts == 1);
+    failStart = 99;
+    badIRQ = true;
+    assert(!run(first, 2) && !mask && send(first, 2) == 1234);
+    badIRQ = false;
+    closeDecode = true;
+    assert(!run(first, 0) && !mask && starts.empty() && !interrupts);
+    closeDecode = false;
+    assert(run(first, 1) && mask == (6U << 15) && starts.size() == 2 && send(first, 0) == 1234);
+    put(&first, 0x2B8, 1U);
+    put(&first, 0x2BC, 0U);
+    assert(run(first, 0) && mask == (1U << 15) && starts.size() == 1 && send(first, 0) == 1234);
+    cards[0].sessions[0].resetting = true;
+    assert(!run(first, 0) && !mask && stops.empty());
+    puts("PASS Navi VCN3 device/engine isolation, queue restoration, fence frames, lifetime and native fallback");
+}
+
+int main() {
+    for (UInt32 major : {23, 24, 25}) {
+        UInt8 code[] = {0x80, 0xBF, 0xD0, 2, 0, 0, 0, 0x74, 5, 0xBF, 0x60, 1, 0, 0, 0xBF, 0x60, 1, 0, 0};
+        if (major == 24) { code[6] = 1; code[7] = 0x75; }
+        if (major == 25) { code[0] = 0xF6; code[1] = 0x87; code[6] = 1; }
+        assert(splitABI({code, sizeof(code)}));
+        assert(!splitABI({code, sizeof(code)-1}));
+        code[8]++;
+        assert(!splitABI({code, sizeof(code)}));
+        code[8]--;
+        code[7] ^= 1;
+        assert(!splitABI({code, sizeof(code)}));
+    }
+    for (UInt32 major : {22, 23, 24, 25, 26}) {
+        version.value = major;
+        gpu21.properties.clear();
+        install({&gpu21, nullptr}, {patcher, 0, {}});
+        if (major >= 23 && major <= 25) { assert(gpu21.properties.at("NRedVCNResetFix") == Rejected); }
+        else { assert(gpu21.properties.empty()); }
+    }
+    NATIVE_TESTS
+    exercise();
+}
