@@ -28,6 +28,9 @@ struct IOMemoryMap: IOService {
 };
 struct IOPCIDevice: IOService {
     IOMemoryMap* bar{};
+    UInt32 code=0x030000,vendor=0x1002;
+    bool inactive=false;
+    bool isInactive() const{return inactive;}
     void setMemoryEnable(bool){}
     void setBusMasterEnable(bool){}
     IOMemoryMap* mapDeviceMemoryWithRegister(unsigned reg, unsigned flags){
@@ -39,6 +42,7 @@ struct IOPCIDevice: IOService {
     driver = (ROOT / 'NootedRed/Navi/NaviDriver.cpp').read_text()
     callbacks = driver[driver.index('    struct LibState'):driver.index('    template<typename T>')]
     nred = (ROOT / 'NootedRed/NRed.cpp').read_text()
+    inventory = nred[nred.index('bool GPURegistry::matchesDeviceTree()'):nred.index('void NRed::processPatcher()')]
     injector = (ROOT / 'NootedRed/DriverInjector.cpp').read_text()
     match = injector[injector.index('UInt8 Navi::Targets::pciMatch'):injector.index('void DriverInjector::processPatcher')]
     mmio = nred[nred.index('bool GPUContext::mapRegisters()'):nred.index('void NRed::hwLateInit()')]
@@ -57,6 +61,29 @@ namespace KernelDisplayEvidence {
         assert(id==0x15DD && rev==9 && fb==0xAB000000ULL);
     }
     void publish(){++published;}
+}
+#define OSDynamicCast(type, obj) static_cast<type*>(obj)
+constexpr int gIODTPlane=1, kIORegistryIterateRecursively=2;
+struct IORegistryIterator {
+    IOPCIDevice* items[5]{};
+    unsigned index=0, releases=0;
+    bool valid=true;
+    static IORegistryIterator* iterateOver(int,int);
+    IOPCIDevice* getNextObject(){return items[index++];}
+    bool isValid() const{return valid;}
+    void release(){++releases;}
+};
+static IORegistryIterator* tree;
+IORegistryIterator* IORegistryIterator::iterateOver(int,int){
+    if(tree)tree->index=0;
+    return tree;
+}
+namespace WIOKit {
+    enum VendorID { ATIAMD=0x1002 };
+    bool getOSDataValue(IOPCIDevice* pci,const char* name,UInt32& value){
+        value=!strcmp(name,"vendor-id")?pci->vendor:pci->code;
+        return value!=0xffffffff;
+    }
 }
 MMIO_METHODS
 using namespace ASICProfile;
@@ -148,6 +175,41 @@ int main(){
     Navi::run();
     IOPCIDevice a,b,c;
     IOMemoryMap vega,navi;
+    {
+        GPURegistry reg;
+        reg.observe(&a,0x1002,0x73A2,1,false);
+        assert(!reg.matchesDeviceTree());
+        IORegistryIterator it{{&a,&b,&c}};
+        tree=&it;
+        c.vendor=0x8086;
+        assert(!reg.matchesDeviceTree() && it.releases==1);
+        b.inactive=true;
+        assert(reg.matchesDeviceTree());
+        b.inactive=false;
+        b.code=0x040300;
+        assert(reg.matchesDeviceTree());
+        b.code=0x030200;
+        assert(!reg.matchesDeviceTree());
+        reg.observe(&b,0x1002,0x73E1,1,false);
+        assert(reg.matchesDeviceTree());
+        it.valid=false;
+        assert(!reg.matchesDeviceTree());
+        it.valid=true;
+        c.vendor=0xffffffff;
+        assert(!reg.matchesDeviceTree());
+        c.vendor=0x1002;
+        it.items[1]=nullptr;
+        assert(!reg.matchesDeviceTree() && it.releases==8);
+        it.items[1]=&a;
+        it.items[2]=nullptr;
+        assert(!reg.matchesDeviceTree());
+        it.items[1]=&b;
+        it.items[2]=&c;
+        c.code=0xffffffff;
+        assert(!reg.matchesDeviceTree());
+        c.code=0x030000;
+        tree=nullptr;
+    }
     {
         GPURegistry reg;
         reg.observe(&a,0x1002,0x15DD,1,true);
@@ -255,7 +317,7 @@ int main(){
     }
     assert(!a.refs && !b.refs && !c.refs);
 }
-'''.replace('MMIO_METHODS', mmio + match).replace('CALLBACKS', callbacks))
+'''.replace('MMIO_METHODS', mmio + match + inventory).replace('CALLBACKS', callbacks))
     subprocess.run(['xcrun', 'clang++', '-std=c++23', '-Wall', '-Wextra', '-Werror', '-Wno-c23-extensions',
                     '-fsanitize=address,undefined', '-I', str(work), '-I', str(ROOT / 'NootedRed'),
                     str(work / 'probe.cpp'), '-o', str(work / 'probe')], check=True, timeout=60)

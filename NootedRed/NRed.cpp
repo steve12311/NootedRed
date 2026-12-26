@@ -19,6 +19,7 @@
 #include <Headers/kern_iokit.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <Headers/kern_util.hpp>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOTypes.h>
 #include <IOKit/pci/IOPCIDevice.h>
@@ -152,6 +153,39 @@ UInt32 GPUContext::readReg32(const UInt32 reg) const
 
 void NRed::hwLateInit() { PANIC_COND(!apu->mapRegisters(), "NRed", "Failed to map Vega RMMIO"); }
 
+// DeviceInfo 每个根桥只保留一个外接显示设备。核对仍然活跃的 PCI 对象，避免误判为独占。
+bool GPURegistry::matchesDeviceTree() const
+{
+    if (!head || unknownAMD || (head->next && head->next->next)) { return false; }
+    auto* iterator = IORegistryIterator::iterateOver(gIODTPlane, kIORegistryIterateRecursively);
+    if (!iterator) { return false; }
+    bool complete = true;
+    auto* first = head->provider();
+    auto* second = head->next ? head->next->provider() : nullptr;
+    while (auto* entry = iterator->getNextObject()) {
+        auto* pci = OSDynamicCast(IOPCIDevice, entry);
+        if (!pci || pci->isInactive()) { continue; }
+        UInt32 code = 0, vendor = 0;
+        const bool hasCode = WIOKit::getOSDataValue(pci, "class-code", code);
+        if (hasCode && (code >> 16) != 0x03) { continue; }
+        if (!WIOKit::getOSDataValue(pci, "vendor-id", vendor)) {
+            if (!hasCode) { continue; }
+            complete = false;
+            break;
+        }
+        if (vendor != WIOKit::VendorID::ATIAMD) { continue; }
+        if (hasCode && pci == first) { first = nullptr; }
+        else if (hasCode && pci == second) { second = nullptr; }
+        else {
+            complete = false;
+            break;
+        }
+    }
+    complete = complete && !first && !second && iterator->isValid();
+    iterator->release();
+    return complete;
+}
+
 void NRed::processPatcher()
 {
     auto* devInfo = DeviceInfo::create();
@@ -173,6 +207,10 @@ void NRed::processPatcher()
     for (size_t i = 0; i < devInfo->videoExternal.size(); ++i) { observe(devInfo->videoExternal[i].video, false); }
     DeviceInfo::deleter(devInfo);
 
+    if (!devices.matchesDeviceTree()) {
+        SYSLOG("NRed", "No complete AMD display inventory, skipping GPU patches");
+        return;
+    }
     navi = devices.selectNavi(currentKernelVersion().major(), checkKernelArgument("-NRedNavi"));
     if (navi) {
         if (!navi.exclusive) {

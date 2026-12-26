@@ -121,6 +121,8 @@ public:
         head      = gpu;
     }
 
+    bool matchesDeviceTree() const;
+
     Navi::Targets selectNavi(UInt32 darwin, bool requested) const
     {
         if (!requested || unknownAMD || !head) { return {}; }
