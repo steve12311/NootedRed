@@ -138,6 +138,7 @@
 		EF0400020000000000000004 /* VCNKernelData.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCNKernelData.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000003 /* VCN.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCN.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000031 /* VCNRecovery.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCNRecovery.hpp; sourceTree = "<group>"; };
+		EF0400020000000000000032 /* VCNRecoveryABI.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VCNRecoveryABI.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000035 /* DisplayAudio.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = DisplayAudio.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000036 /* AudioController.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = AudioController.hpp; sourceTree = "<group>"; };
 		EF0400020000000000000032 /* MMHub.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = MMHub.hpp; sourceTree = "<group>"; };
@@ -372,6 +373,7 @@
 				EF0400020000000000000004 /* VCNKernelData.hpp */,
 				EF0400020000000000000003 /* VCN.hpp */,
 				EF0400020000000000000031 /* VCNRecovery.hpp */,
+				EF0400020000000000000032 /* VCNRecoveryABI.hpp */,
 				EF0400020000000000000035 /* DisplayAudio.hpp */,
 				EF0400020000000000000036 /* AudioController.hpp */,
 				EF0400020000000000000032 /* MMHub.hpp */,

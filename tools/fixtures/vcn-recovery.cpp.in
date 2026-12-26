@@ -152,15 +152,15 @@ void native(UInt32 major) {
     auto table = patcher.symbols.at("ttl") + 16;
     channelLayout.query = 0x90;
     IPI ipi{};
-    assert(ipi.resolve(&table));
+    assert(ipi.resolve(&table, hwLibs, channelLayout.query));
     for (const auto* name : {"16queryCommandInfo", "12buildCommand", "11submitFrame"}) {
         auto* fn = r.method(name).data;
         memmove(fn + 4 + shift, fn + 4, 0x140);
         memset(fn + 4, 0x90, shift);
     }
-    assert(ipi.resolve(&table));
+    assert(ipi.resolve(&table, hwLibs, channelLayout.query));
     table = r.image.start + r.image.size - 8;
-    assert(!ipi.resolve(&table));
+    assert(!ipi.resolve(&table, hwLibs, channelLayout.query));
     auto* dec = slot("__ZTV32AMDRadeonX6000_AMDVCN2DecChannel", 0x2F8);
     auto* enc = slot("__ZTV32AMDRadeonX6000_AMDVCN2EncChannel", 0x2F8);
     auto* llq = slot("__ZTV35AMDRadeonX6000_AMDVCN2EncLLQChannel", 0x2F8);
