@@ -17,6 +17,7 @@
 #include <Navi/Model.hpp>
 #include <Navi/PatchPlan.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
+#include <X6000FB.hpp>
 
 namespace Navi
 {
@@ -164,7 +165,9 @@ namespace Navi
                                         enumeratedRevision};
             if (!request.route(patcher, id, image.start, image.size)) { return false; }
         }
-        return Resolver::install([&] { return inside(image, caps); }, [&] { fillCaps(gpu, *caps); });
+        CAILAsicCapsEntry entry{};
+        fillCaps(gpu, entry);
+        return X6000FB::installCaps(patcher, id, image.start, image.size, caps, entry);
     }
 
     static bool accelerator(Family family, const Resolver& resolver)

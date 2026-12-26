@@ -7,6 +7,7 @@
 #include "AmdAtomVramInfoIGP.hpp"
 #include <ASICCaps.hpp>
 #include <DisplayAudio.hpp>
+#include <FramebufferCaps.hpp>
 #include <GPUDriversAMD/ATOMBIOS.hpp>
 #include <GPUDriversAMD/CAIL/ASICCaps.hpp>
 #include <GPUDriversAMD/FB/AmdAsicInfo.hpp>
@@ -187,6 +188,45 @@ static X6000FB moduleInstance;
 
 X6000FB& X6000FB::singleton() { return moduleInstance; }
 
+static CAILAsicCapsEntry fbCaps[2]{};
+static bool (*orgFindDeviceAsicCaps)(void*){};
+
+static bool findDeviceAsicCaps(void* callbacks)
+{
+    return FramebufferCaps::assign(callbacks, fbCaps[0]) || FramebufferCaps::assign(callbacks, fbCaps[1])
+           || orgFindDeviceAsicCaps(callbacks);
+}
+
+bool X6000FB::installCaps(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size,
+                          CAILAsicCapsEntry* table, const CAILAsicCapsEntry& first,
+                          const CAILAsicCapsEntry* second, bool exclusive)
+{
+    const RadeonImage::Window image{reinterpret_cast<UInt8*>(slide), size};
+    auto* bytes = reinterpret_cast<UInt8*>(table);
+    if (!image.covers(bytes, sizeof(*table)) || reinterpret_cast<uintptr_t>(bytes) % alignof(CAILAsicCapsEntry)
+        || !first.ddiCaps || (second && (!second->ddiCaps || second->deviceId == first.deviceId)))
+    {
+        return false;
+    }
+    if (auto* lookup = FramebufferCaps::lookup(image, table)) {
+        fbCaps[0] = first;
+        fbCaps[1] = second ? *second : CAILAsicCapsEntry{};
+        KernelPatcher::RouteRequest request{nullptr, findDeviceAsicCaps, orgFindDeviceAsicCaps};
+        request.from = reinterpret_cast<mach_vm_address_t>(lookup);
+        patcher.clearError();
+        return patcher.routeMultipleShort(id, &request, 1, slide, size);
+    }
+    // 旧版驱动保留单卡方案。多卡时禁止覆盖系统表项。
+    if (!exclusive || second) { return false; }
+    return RadeonImage::Resolver::install(
+        [&] { return !memcmp(bytes, kCailAsicCapsTablePattern, sizeof(kCailAsicCapsTablePattern)); },
+        [&] {
+            const auto* skeleton = table->skeleton;
+            *table = first;
+            table->skeleton = skeleton;
+        });
+}
+
 void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
 {
     if (kextRadeonX6000Framebuffer.loadIndex != id) { return; }
@@ -360,16 +400,12 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
         }
     }
 
-    PANIC_COND(MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS, "X6000FB",
-               "Failed to enable kernel writing");
-    orgAsicCapsTable->familyId = AMD_FAMILY_RAVEN;
-    orgAsicCapsTable->ddiCaps  = ddiCapsFor(revision);
-    orgAsicCapsTable->deviceId = NRed::singleton().getDeviceID();
-    orgAsicCapsTable->revision = NRed::singleton().getDevRevision();
-    orgAsicCapsTable->extRevision =
-        static_cast<UInt32>(NRed::singleton().getEnumRevision()) + NRed::singleton().getDevRevision();
-    orgAsicCapsTable->pciRevision = NRed::singleton().getPciRevision();
-    MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
+    const auto& gpu = NRed::singleton();
+    const CAILAsicCapsEntry caps{AMD_FAMILY_RAVEN, gpu.getDeviceID(), gpu.getDevRevision(),
+                                 static_cast<UInt32>(gpu.getEnumRevision()) + gpu.getDevRevision(),
+                                 gpu.getPciRevision(), ddiCapsFor(revision), nullptr};
+    PANIC_COND(!installCaps(patcher, id, slide, size, orgAsicCapsTable, caps), "X6000FB",
+               "Failed to install Vega DDI caps");
     DBGLOG("X6000FB", "Applied DDI Caps patches");
 
     // We need to patch the kext to create only 4 cursors, links and underflow trackers.

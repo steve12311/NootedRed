@@ -5,6 +5,7 @@
 
 #pragma once
 #include <AGDC/VendorInfo.hpp>
+#include <GPUDriversAMD/CAIL/ASICCaps.hpp>
 #include <GPUDriversAMD/FB/AmdAsicInfo.hpp>
 #include <GPUDriversAMD/FB/AmdDeviceMemoryManager.hpp>
 #include <GPUDriversAMD/FB/BiosParser.hpp>
@@ -40,6 +41,10 @@ class X6000FB
 
 public:
     static X6000FB& singleton();
+
+    static bool installCaps(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size,
+                            CAILAsicCapsEntry* table, const CAILAsicCapsEntry& first,
+                            const CAILAsicCapsEntry* second = nullptr, bool exclusive = true);
 
     void processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size);
 

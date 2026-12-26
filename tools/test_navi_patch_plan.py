@@ -31,9 +31,53 @@ struct KernelPatcher {
 struct MachInfo { static int setKernelWriting(bool,int){return 0;} };
 RADEON_IMAGE
 #include <Navi/PatchPlan.hpp>
+#include <FramebufferCaps.hpp>
 using namespace Navi;
 static RadeonImage image(std::vector<UInt8>& data){
     return {reinterpret_cast<uintptr_t>(data.data()),data.size()};
+}
+static void callbacks(){
+    const UInt32 vega[]={1}, navi[]={2}, original[]={3};
+    const CAILAsicCapsEntry first{0x8e,0x1636,1,0x92,0x80,vega,nullptr};
+    const CAILAsicCapsEntry second{0x8f,0x73ff,0,0x3c,0xc1,navi,nullptr};
+    for(const auto& entry:{first,second}){
+        UInt8 data[0x2c]{};
+        const UInt32 fields[]={entry.deviceId,entry.revision,entry.familyId,entry.extRevision};
+        memcpy(data+0x18,fields,sizeof(fields));
+        data[0x2b]=entry.pciRevision;
+        const UInt32* initial=original;
+        memcpy(data+0x10,&initial,sizeof(initial));
+        for(auto off:{0x18,0x1c,0x20,0x24,0x2b}){
+            data[off]^=1;
+            assert(!FramebufferCaps::assign(data,first) && !FramebufferCaps::assign(data,second));
+            assert(RadeonImage::read<const UInt32*>(data,0x10)==original);
+            data[off]^=1;
+        }
+        assert(FramebufferCaps::assign(data,first) || FramebufferCaps::assign(data,second));
+        assert(RadeonImage::read<const UInt32*>(data,0x10)==entry.ddiCaps);
+        assert(!FramebufferCaps::assign(nullptr,entry) && !FramebufferCaps::assign(data,{}));
+    }
+}
+static void checkLookup(std::vector<UInt8>& fb){
+    RadeonImage::Window view{fb.data(),fb.size()};
+    const auto* table=reinterpret_cast<const CAILAsicCapsEntry*>(view.find(kCailAsicCapsTableHWLibsPattern));
+    const auto snapshot=fb;
+    auto* method=FramebufferCaps::lookup(view,table);
+    assert(method && snapshot==fb);
+    for(unsigned off:{0,14,0x27,0x38,0x41,0x4a,0x5a,0x68}){
+        method[off]^=1;
+        assert(!FramebufferCaps::lookup(view,table));
+        method[off]^=1;
+    }
+    assert(!FramebufferCaps::lookup(view,table+1));
+    const auto end=reinterpret_cast<const UInt8*>(table)-fb.data()+RadeonImage::read<UInt32>(method,0x27);
+    view.size=end-1;
+    assert(!FramebufferCaps::lookup(view,table));
+    const auto tableOffset=reinterpret_cast<const UInt8*>(table)-fb.data();
+    fb.insert(fb.end(),snapshot.begin(),snapshot.end());
+    view={fb.data(),fb.size()};
+    table=reinterpret_cast<const CAILAsicCapsEntry*>(fb.data()+tableOffset);
+    assert(!FramebufferCaps::lookup(view,table));
 }
 static void synthetic(Family family, unsigned version){
     std::vector<UInt8> data;
@@ -136,6 +180,7 @@ static void native(const char* path, Family family, size_t allocOffset){
 int main(int argc,char** argv){
     for(auto family:{Family::Navi21,Family::Navi22,Family::Navi23})
         for(unsigned version=family==Family::Navi21?20:21;version<=25;++version)synthetic(family,version);
+    callbacks();
     copies();
     if(argc==7){
         native(argv[1],Family::Navi21,std::stoul(argv[5]));
@@ -143,8 +188,7 @@ int main(int argc,char** argv){
         native(argv[2],Family::Navi23,std::stoul(argv[6]));
         auto accelerator=readFile(argv[3]);PatchPlan plan(image(accelerator));
         assert(plan.add(kHwlConvertChipFamilyOriginal,kHwlConvertChipFamilyPatched,kHwlConvertChipFamilyOriginalMask));
-        auto fb=readFile(argv[4]);RadeonImage::Window view{fb.data(),fb.size()};
-        assert(view.find(kCailAsicCapsTableHWLibsPattern));
+        auto fb=readFile(argv[4]);checkLookup(fb);
         puts("PASS native X6800/X6810, PSP allocation and four boot images per ASIC, X6000 and framebuffer");
     }
     puts("PASS Navi patch selection, ambiguity, capacity, bounds and revalidation");
