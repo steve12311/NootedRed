@@ -23,7 +23,9 @@ def main():
     assert re.search(r'\{"__ZN37AMDRadeonX5000_AMDGraphicsAccelerator5startEP9IOService",\s*acceleratorStart,', source)
     assert "OSKextLoadKextWithIdentifier" not in function(source, "void VCN::init()")
     functions = "\n".join(function(source, p) for p in ["bool supported()", "void publishVP9Probe(", "bool acceleratorStart(", "bool VCN::ready()", "void VCN::init()"])
-    fixture = (ROOT / "tools/fixtures/vcn-native-load.cpp.in").read_text()
+    nred = (ROOT / 'NootedRed/NRed.cpp').read_text()
+    registration = nred[nred.index('    VCN::init();'):nred.index('    UMA::init();')]
+    fixture = (ROOT / "tools/fixtures/vcn-native-load.cpp.in").read_text().replace("REGISTER_X6000", registration)
     WORK.mkdir(parents=True, exist_ok=True)
     harness = WORK / "test-native-load.cpp"
     stubs = WORK / "stubs/IOKit"

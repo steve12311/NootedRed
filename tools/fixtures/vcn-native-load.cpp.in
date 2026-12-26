@@ -53,11 +53,12 @@ struct VP9ServiceSink {
     bool profiles(const char* k, const char*, const UInt32*, size_t) { vp9Keys[k] = "dict"; return true; }
     void remove(const char* k) { vp9Keys.erase(k); }
 };
-static int ioAccel = 0;
+static int ioAccel = 0, kextRadeonX6000 = 0, naviLibs = 0;
 static std::multiset<int*> forceLoads;
 struct FakeLilu {
     void onKextLoadForce(int* kext) { forceLoads.insert(kext); }
 } lilu;
+namespace Navi { void registerKexts() { lilu.onKextLoadForce(&naviLibs); } }
 OSReturn loadResult = 0;
 bool callbackPrepared = true, originalResult = true;
 unsigned loadCalls = 0, startCalls = 0;
@@ -95,14 +96,18 @@ void reset()
 }
 int main()
 {
-    for (bool display : {false, true}) for (bool video : {false, true}) {
+    for (bool display : {false, true}) for (bool video : {false, true}) for (bool navi : {false, true}) {
         bootArgs = {"-NRedVCN"};
         if (display) { bootArgs.insert("-NRedDisplayFix"); }
         if (video) { bootArgs.insert("-NRedVideoFix"); }
+        if (navi) { bootArgs.insert("-NRedNavi"); }
         forceLoads.clear();
-        VCN::init();
+        REGISTER_X6000
         assert(requested == video);
-        const auto expected = video ? std::multiset<int*>{&ioAccel} : std::multiset<int*>{};
+        std::multiset<int*> expected;
+        if (video) { expected.insert(&ioAccel); }
+        if (video || navi) { expected.insert(&kextRadeonX6000); }
+        if (navi) { expected.insert(&naviLibs); }
         assert(forceLoads == expected);
     }
     IOPCIDevice device;
