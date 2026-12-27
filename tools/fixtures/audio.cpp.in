@@ -22,11 +22,24 @@ struct KernelPatcher {
     void clearError() {}
     struct RouteRequest {
         uintptr_t from{};
-        template<class T> RouteRequest(const char*, T, uintptr_t&) {}
+        const char* symbol;
+        void* original;
+        template<class T, class O> RouteRequest(const char* name, T, O& out): symbol(name), original(&out) {
+            static_assert(sizeof(O) == sizeof(uintptr_t));
+        }
     };
     bool routeMultiple(size_t, RouteRequest* routes, size_t count, uintptr_t, size_t) {
         assert(count == 2 && routes[1].from);
         return allowRoutes;
+    }
+    bool routeMultipleLong(size_t, RouteRequest* routes, size_t count, uintptr_t, size_t) {
+        assert(count == 2);
+        if (!allowRoutes) return false;
+        for (size_t i = 0; i < count; ++i) {
+            const auto address = names.at(routes[i].symbol);
+            memcpy(routes[i].original, &address, sizeof(address));
+        }
+        return true;
     }
     bool allowRoutes = false;
 };
@@ -88,12 +101,121 @@ void IOLockLock(IOLock* l) { assert(!*l); *l = true; }
 void IOLockUnlock(IOLock* l) { assert(*l); *l = false; }
 #include <DisplayAudio.cpp>
 
+static UInt64 nowMs{};
+static UInt64 mach_absolute_time() { return nowMs * 1000000; }
+static void clock_interval_to_deadline(UInt32 interval, UInt32 scale, UInt64* end) {
+    *end = mach_absolute_time() + UInt64(interval) * scale;
+}
+using OSObject = Object;
+constexpr int getBit(int i) { return 1 << i; }
+namespace UMA { inline bool active; inline bool kernelReady() { return active; } }
+struct IOTimerEventSource: Object {
+    bool fail{};
+    unsigned scheduled{};
+    IOReturn setTimeoutMS(UInt32 delay) {
+        assert(delay == (UMA::active ? 4500U : 3200U) && !scheduled);
+        if (fail) return 1;
+        scheduled = delay;
+        return 0;
+    }
+};
+#include <HDMIWake.hpp>
+
+static void exerciseHDMIWake() {
+    using namespace HDMIWake;
+    struct Link { bool connected; UInt32 signal; OSObject* hpd; };
+    static OSObject hdmi, dp, unplugged, second, other;
+    static Link links[]{{true, 4, &hdmi}, {true, 32, &dp}, {false, 4, &unplugged}, {true, 4, &second}};
+    static int wakeResult, calls;
+    static UInt64 sinkReadyAt = 300000;
+    static unsigned removals;
+    originalWake = +[](IOService*) { return wakeResult; };
+    originalHandler = +[](OSObject* owner, OSObject*, int) {
+        ++calls;
+        if (owner == &hdmi && nowMs < sinkReadyAt) ++removals;
+    };
+    linkCount = +[](IOService*) -> UInt8 { return 4; };
+    getLink = +[](IOService*, UInt8 i) -> void* { return i < 4 ? &links[i] : nullptr; };
+    connected = +[](void* link) { return static_cast<Link*>(link)->connected; };
+    signalType = +[](void* link) { return static_cast<Link*>(link)->signal; };
+    interrupt = +[](void* link) { return static_cast<Link*>(link)->hpd; };
+    guard = IOLockAlloc();
+    ready = true;
+    IOService controller, foreign;
+    controller.parent = &NRed::singleton().gpu;
+    IOTimerEventSource timer;
+    auto fire = [&](OSObject& owner) { handler(&owner, &timer, 1); };
+    fire(hdmi);
+    assert(calls == 1 && removals == 1 && !timer.scheduled);
+    assert(!wake(&controller) && NRed::singleton().state == 9);
+    nowMs = 15068;
+    fire(dp);
+    fire(unplugged);
+    fire(other);
+    handler(&hdmi, &other, 1);
+    assert(calls == 5 && !timer.scheduled);
+    removals = 0;
+    sinkReadyAt = nowMs + 2906;
+    fire(hdmi);
+    assert(calls == 5 && timer.scheduled == 3200 && NRed::singleton().state == 1);
+    // 两次故障中，接收端在约 2.9 秒后重新出现。
+    nowMs += timer.scheduled;
+    timer.scheduled = 0;
+    fire(hdmi);
+    assert(calls == 6 && !removals && !timer.scheduled);
+    sinkReadyAt = 300000;
+    fire(hdmi);
+    assert(calls == 7 && removals == 1);
+    timer.fail = true;
+    fire(second);
+    timer.fail = false;
+    fire(second);
+    assert(calls == 9 && !timer.scheduled);
+    assert(!wake(&controller));
+    nowMs += 30001;
+    fire(hdmi);
+    assert(calls == 10 && !timer.scheduled);
+    assert(!wake(&foreign));
+    fire(hdmi);
+    assert(calls == 11 && !timer.scheduled);
+    wakeResult = 1;
+    assert(wake(&controller) == 1);
+    fire(hdmi);
+    assert(calls == 12 && !timer.scheduled);
+    wakeResult = 0;
+    assert(!wake(&controller));
+    fire(hdmi);
+    assert(timer.scheduled == 3200);
+    nowMs += timer.scheduled;
+    timer.scheduled = 0;
+    fire(hdmi);
+    assert(calls == 13 && removals == 5 && !timer.scheduled);
+    UMA::active = true;
+    assert(!wake(&controller));
+    sinkReadyAt = nowMs + 3643;
+    fire(hdmi);
+    assert(timer.scheduled == 4500 && calls == 13);
+    nowMs += timer.scheduled;
+    timer.scheduled = 0;
+    fire(hdmi);
+    assert(calls == 14 && removals == 5 && !timer.scheduled);
+    sinkReadyAt = nowMs + 10000;
+    fire(hdmi);
+    assert(calls == 15 && removals == 6 && !timer.scheduled);
+    assert(!wake(&controller));
+    ready = false;
+    guard = nullptr;
+    fire(hdmi);
+    assert(calls == 16 && !timer.scheduled);
+    puts("PASS HDMI wake with and without UMA, persistent unplug, ports, timer error, expiry and wake failure");
+}
+
 using namespace DisplayAudio;
 alignas(16) static UInt8 image[0x500000];
 template<typename T>
 void writeAt(void* base, size_t offset, T value) { memcpy(static_cast<UInt8*>(base)+offset, &value, sizeof(T)); }
 
-static void native(const std::string& name, bool hda) {
+static void native(const std::string& name, bool hda, bool checkWake = false) {
     std::ifstream file(name, std::ios::binary);
     file.read(reinterpret_cast<char*>(image), sizeof(image));
     auto size = static_cast<size_t>(file.gcount());
@@ -104,6 +226,22 @@ static void native(const std::string& name, bool hda) {
     symbols >> disk;
     for (std::string symbol; symbols >> symbol >> offset;) { k.names[symbol] = base + offset; }
     RadeonImage::Resolver r{k, 1, {base, size}};
+    if (checkWake) {
+        HDMIWake::originalWake = nullptr;
+        HDMIWake::originalHandler = nullptr;
+        assert(HDMIWake::resolve(r));
+        auto* tail = r.method(HDMIWake::Timer).data + 6;
+        *tail ^= 1;
+        assert(!HDMIWake::resolve(r));
+        *tail ^= 1;
+        assert(!HDMIWake::install(r) && !HDMIWake::guard && !HDMIWake::ready);
+        k.allowRoutes = true;
+        assert(HDMIWake::install(r) && HDMIWake::ready);
+        assert(reinterpret_cast<uintptr_t>(HDMIWake::originalWake) == k.names.at(HDMIWake::Wake));
+        assert(reinterpret_cast<uintptr_t>(HDMIWake::originalHandler) == k.names.at(HDMIWake::Deferred));
+        puts("PASS Sequoia wake symbols, timer dispatch, rejection and installation");
+        return;
+    }
     if (hda) {
         using namespace AudioController;
         for (auto factoryName : {Group, Widget}) {
@@ -273,5 +411,11 @@ static void exercise() {
 
 int main(int argc, char** argv) {
     exercise();
-    for (int i=1;i<argc;++i) native(argv[i],i%2==0);
+    exerciseHDMIWake();
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--sequoia-wake")) {
+            assert(i + 1 < argc);
+            native(argv[++i], false, true);
+        } else native(argv[i], i % 2 == 0);
+    }
 }

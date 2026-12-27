@@ -2,7 +2,7 @@
 
 [PR #23](https://github.com/steve12311/NootedRed/pull/23) 报告了外接显示器分配到高编号 DIG 后无声的问题。
 在 macOS 14、15、26 上，NootedRed 默认检查 X6000Framebuffer 和 AppleGFXHDA 的原生实现。
-`-NRedNoAudioFix` 关闭这两项新增适配，可用于对照测试。音频无需开启 `-NRedVideoFix` 或 `-NRedDisplayFix`。
+`-NRedNoAudioFix` 关闭这两项适配和 [Renoir HDMI 唤醒延迟](boot-arguments.md#外接音频)。音频无需开启 `-NRedVideoFix` 或 `-NRedDisplayFix`。
 
 ## 端点与原生驱动
 
@@ -34,6 +34,7 @@ python3 tools/test_audio_fix.py --native /
 | `NRedAudioFix` | 2 表示资源分配和链路报告钩子都已安装，0 表示未启用 |
 | `NRedAudioNativeProfiles` | 1 表示已安装原生配置和设备属性适配，2 表示仅配置已安装，0 表示使用旧路径，`0xFFFFFFFF` 表示拒绝 |
 
+用 `--sequoia-wake ROOT` 可单独核验 macOS 15 的 HDMI 唤醒回调。
 `--native` 可重复指定含 `System/Library/Extensions` 的 KDK 根目录。测试使用驱动副本核验指令与重定位。
 独立构建可运行 `python3 tools/build_standalone_kext.py`，默认使用仓库中的 Lilu 和 MacKernelSDK，
 也可通过 `--lilu`、`--sdk` 指向对应检出目录。产物位于 `build/standalone/NootedRed.kext`。
