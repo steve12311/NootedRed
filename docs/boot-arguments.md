@@ -80,7 +80,7 @@ Darwin 23/24/25 共用动态核验和 COW 事务。后端核验完整函数、�
 不读取未核验的 PowerPlay 对象布局；实际后端和关断状态显示为 Unknown。
 
 外接 HDMI 和 DP 音频独立于显示、视频修复。端点分配、AppleGFXHDA 状态和验证步骤见[外接音频](display-audio.md)。
-按端口 `DeviceProperties` EDID 覆盖（`AAPL00..05,override-no-connect`）同样独立于显示、视频修复，分析背景、配置示例与诊断属性见[按端口 EDID 覆盖](display-edid-override.md)。
+按端口 `DeviceProperties` EDID 覆盖（`AAPL00..05,override-no-connect`）同样独立于显示、视频修复，机制、诊断属性和验证步骤见[按端口 EDID 覆盖](display-edid-override.md)。
 
 插件全局关闭 `-NRedOff`、调试参数及上游的 `AMDBacklight` 设置不在本次更名范围内；
 `AMDBacklight=0` 仍会阻止 EC 服务启动。
