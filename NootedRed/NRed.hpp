@@ -29,6 +29,7 @@ public:
     const ASICProfile::Hardware& getASICProfile() const { return *asic; }
     const ASICProfile::Revision& getASICRevision() const { return asicRevision; }
     bool ownsIGPU(const IOService* provider) const { return provider && provider == iGPU; }
+    OSObject* copyIGPUProperty(const char* key) const { return (iGPU && key) ? iGPU->copyProperty(key) : nullptr; }
     auto getDeviceID() const { return deviceID; }              // TODO: Remove!
     auto getPciRevision() const { return pciRevision; }        // TODO: Remove!
     auto getDevRevision() const { return devRevision; }        // TODO: Remove!

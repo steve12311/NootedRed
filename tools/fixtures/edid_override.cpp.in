@@ -1,0 +1,237 @@
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <string>
+#include <vector>
+
+using UInt8 = uint8_t;
+using UInt16 = uint16_t;
+using UInt32 = uint32_t;
+using SInt32 = int32_t;
+using UInt64 = uint64_t;
+using mach_vm_address_t = uintptr_t;
+using IOReturn = int;
+constexpr int KERN_SUCCESS = 0, kIOReturnSuccess = 0;
+
+struct KernelPatcher {
+    static constexpr int kernelWriteLock = 1;
+    std::map<std::string, uintptr_t> names;
+    uintptr_t solveSymbol(size_t, const char* name, uintptr_t, size_t, bool) { return names[name]; }
+    void clearError() {}
+    struct RouteRequest {
+        const char* sym{};
+        uintptr_t to{};
+        uintptr_t* org{};
+        uintptr_t from{};
+        template<class T> RouteRequest(const char* s, T fn, uintptr_t& o)
+            : sym(s), to(reinterpret_cast<uintptr_t>(fn)), org(&o) {}
+    };
+    bool routeMultiple(size_t, RouteRequest* routes, size_t count, uintptr_t, size_t) {
+        assert(count == 3 && routes[2].from);
+        if (!allowRoutes) { return false; }
+        for (size_t i = 0; i < count; ++i) {
+            if (routes[i].org && mockOriginals[i]) { *routes[i].org = mockOriginals[i]; }
+            routed[i] = routes[i].to;
+        }
+        return true;
+    }
+    bool allowRoutes = true;
+    uintptr_t mockOriginals[3]{};
+    uintptr_t routed[3]{};
+};
+
+struct MachInfo {
+    static int setKernelWriting(bool, int) { return 0; }
+};
+
+RADEON_IMAGE
+
+#define FunctionCast(fn, value) reinterpret_cast<decltype(&fn)>(value)
+#define OSDynamicCast(cls, obj) dynamic_cast<cls*>(obj)
+
+struct OSObject {
+    int refs = 1;
+    virtual ~OSObject() = default;
+    void retain() { ++refs; }
+    void release() { assert(refs > 0); --refs; }
+};
+
+struct OSData : OSObject {
+    std::vector<UInt8> buf;
+    explicit OSData(std::vector<UInt8> b) : buf(std::move(b)) {}
+    size_t getLength() const { return buf.size(); }
+    const void* getBytesNoCopy() const { return buf.empty() ? nullptr : buf.data(); }
+};
+
+struct IOService {};
+
+struct NRed {
+    IOService gpu;
+    std::map<std::string, OSObject*> props;
+    std::map<std::string, UInt32> published;
+    static NRed& singleton() { static NRed n; return n; }
+    bool ownsIGPU(const IOService* provider) const { return provider == &gpu; }
+    OSObject* copyIGPUProperty(const char* key) const {
+        auto it = props.find(key);
+        if (it == props.end() || !it->second) { return nullptr; }
+        it->second->retain();
+        return it->second;
+    }
+    void setProp32(const char* key, UInt32 value) { published[key] = value; }
+};
+
+using IOLock = bool;
+IOLock* IOLockAlloc() { static bool locked; locked = false; return &locked; }
+void IOLockFree(IOLock*) {}
+void IOLockLock(IOLock* l) { assert(!*l); *l = true; }
+void IOLockUnlock(IOLock* l) { assert(*l); *l = false; }
+
+#include <DisplayEDID.cpp>
+
+using namespace DisplayEDID;
+alignas(16) static UInt8 image[0x500000];
+
+template<typename T>
+static void writeAt(void* base, size_t offset, T value) {
+    memcpy(static_cast<UInt8*>(base) + offset, &value, sizeof(T));
+}
+
+static std::vector<UInt8> makeYogaEdid(UInt8 byte20) {
+    const UInt8 raw[128] = {
+        0x00,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0x0e,0x6f,0x02,0x14,0x00,0x00,0x00,0x00,
+        0x00,0x1e,0x01,0x04,0xb5,0x1e,0x13,0x78,0x02,0xee,0x95,0xa3,0x54,0x4c,0x99,0x26,
+        0x0f,0x50,0x54,0x00,0x00,0x00,0x01,0x01,0x01,0x01,0x01,0x01,0x01,0x01,0x01,0x01,
+        0x01,0x01,0x01,0x01,0x01,0x01,0xb6,0xc8,0x40,0xa0,0xb0,0x08,0x4e,0x70,0x30,0x20,
+        0x36,0x00,0x2e,0xbc,0x10,0x00,0x00,0x18,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+        0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x18,0x00,0x00,0x00,0xfe,0x00,0x43,
+        0x53,0x4f,0x54,0x20,0x54,0x33,0x0a,0x20,0x20,0x20,0x20,0x20,0x00,0x00,0x00,0xfe,
+        0x00,0x4d,0x4e,0x45,0x30,0x30,0x37,0x5a,0x41,0x31,0x2d,0x31,0x0a,0x20,0x00,0xd3
+    };
+    std::vector<UInt8> out(raw, raw + 128);
+    out[20] = byte20;
+    UInt8 sum = 0;
+    for (size_t i = 0; i < 127; ++i) { sum = static_cast<UInt8>(sum + out[i]); }
+    out[127] = static_cast<UInt8>(0U - sum);
+    return out;
+}
+
+static UInt32 mockNativeLen = 128;
+static IOReturn mockInstantiateFn(void*) { return kIOReturnSuccess; }
+static void mockFreeFn(void*) {}
+static UInt32 mockReadEdidFn(UInt8* ddc) {
+    auto edid10 = makeYogaEdid(0xB5);
+    if (mockNativeLen == 128) {
+        memcpy(ddc + layout.ddcBuffer, edid10.data(), 128);
+    }
+    writeAt(ddc, layout.ddcLength, mockNativeLen);
+    return mockNativeLen;
+}
+
+static void testNative(const std::string& name) {
+    std::ifstream file(name, std::ios::binary);
+    file.read(reinterpret_cast<char*>(image), sizeof(image));
+    const auto size = static_cast<size_t>(file.gcount());
+    assert(size && size < sizeof(image));
+
+    KernelPatcher k;
+    uintptr_t base = reinterpret_cast<uintptr_t>(image), disk = 0, offset = 0;
+    std::ifstream symbols(name + ".symbols");
+    symbols >> disk;
+    for (std::string symbol; symbols >> symbol >> offset;) { k.names[symbol] = base + offset; }
+    RadeonImage::Resolver r{k, 1, {base, size}};
+
+    Layout resolved{};
+    auto* entry = DisplayEDID::resolve(r, resolved);
+    assert(entry != nullptr);
+    assert(resolved.pci == 0x50 && resolved.dal == 0x48 && resolved.coreOffset == 0x648);
+    assert(resolved.links == 0x380 && resolved.linkCount == 0x1c && resolved.linkDdc == 0x130);
+    assert(resolved.ddcLength == 0x2c && resolved.ddcBuffer == 0x30 && resolved.ddcCapacity == 2048);
+
+    auto& red = NRed::singleton();
+    red.props.clear();
+    red.published.clear();
+
+    // 1. Unconfigured: zero hooks installed
+    k.routed[0] = k.routed[1] = k.routed[2] = 0;
+    DisplayEDID::install(r, 25, false);
+    assert(k.routed[0] == 0 && red.published.empty());
+
+    // 2. Bad checksum on port 1 rejected, valid 8-bit override on port 0 accepted
+    auto valid8 = makeYogaEdid(0xA5);
+    assert(valid8[20] == 0xA5 && valid8[127] == 0xE3 && validEDID(valid8.data(), valid8.size()));
+    auto bad = valid8;
+    bad[127] ^= 1;
+    assert(!validEDID(bad.data(), bad.size()));
+
+    OSData port0Data(valid8), port1Bad(bad);
+    red.props["AAPL00,override-no-connect"] = &port0Data;
+    red.props["AAPL01,override-no-connect"] = &port1Bad;
+    k.mockOriginals[0] = reinterpret_cast<uintptr_t>(&mockInstantiateFn);
+    k.mockOriginals[1] = reinterpret_cast<uintptr_t>(&mockFreeFn);
+    k.mockOriginals[2] = reinterpret_cast<uintptr_t>(&mockReadEdidFn);
+
+    DisplayEDID::install(r, 25, false);
+    assert(red.published["NRedEDIDOverrideConfigured"] == 1U);
+    assert(red.published["NRedEDIDOverrideRejected"] == 2U);
+    assert(red.published["NRedEDIDOverrideState"] == 1U);
+    assert(port0Data.refs == 1 && port1Bad.refs == 1);
+
+    // Build mock helper -> dal -> dc -> links[0..1] -> ddc0, ddc1
+    std::vector<UInt8> helper(0x100, 0), dal(0x800, 0), dc(0x500, 0);
+    std::vector<UInt8> link0(0x200, 0), link1(0x200, 0);
+    std::vector<UInt8> ddc0(0x900, 0), ddc1(0x900, 0), foreignDdc(0x900, 0);
+
+    writeAt(helper.data(), resolved.pci, &red.gpu);
+    writeAt(helper.data(), resolved.dal, dal.data());
+    writeAt(dal.data(), resolved.coreOffset, dc.data());
+    writeAt<UInt32>(dc.data(), resolved.linkCount, 4);
+    writeAt(dc.data(), resolved.links + 0 * sizeof(void*), link0.data());
+    writeAt(dc.data(), resolved.links + 1 * sizeof(void*), link1.data());
+    writeAt(link0.data(), resolved.linkDdc, ddc0.data());
+    writeAt(link1.data(), resolved.linkDdc, ddc1.data());
+
+    // Foreign GPU helper must NOT take ownership
+    IOService foreignGpu;
+    std::vector<UInt8> foreignHelper(0x100, 0);
+    writeAt(foreignHelper.data(), resolved.pci, &foreignGpu);
+    assert(wrapInstantiate(foreignHelper.data()) == kIOReturnSuccess);
+    mockNativeLen = 128;
+    assert(wrapReadEdid(ddc0.data()) == 128);
+    assert(ddc0[resolved.ddcBuffer + 20] == 0xB5); // Not overridden before IGPU instantiate!
+
+    // Owned IGPU helper takes ownership; port 0 overridden to 0xA5, port 1 untouched (0xB5)
+    assert(wrapInstantiate(helper.data()) == kIOReturnSuccess);
+    assert(wrapReadEdid(ddc0.data()) == 128);
+    assert(ddc0[resolved.ddcBuffer + 20] == 0xA5 && ddc0[resolved.ddcBuffer + 127] == 0xE3);
+    assert(RadeonImage::read<UInt32>(ddc0.data(), resolved.ddcLength) == 128);
+    assert(red.published["NRedEDIDOverrideApplied"] == 1U);
+
+    assert(wrapReadEdid(ddc1.data()) == 128);
+    assert(ddc1[resolved.ddcBuffer + 20] == 0xB5); // External 4K untouched!
+
+    assert(wrapReadEdid(foreignDdc.data()) == 128);
+    assert(foreignDdc[resolved.ddcBuffer + 20] == 0xB5);
+
+    // After free(), ownership is cleared cleanly
+    wrapFree(helper.data());
+    assert(wrapReadEdid(ddc0.data()) == 128);
+    assert(ddc0[resolved.ddcBuffer + 20] == 0xB5);
+
+    // Corrupting binary instruction causes resolve() to fail closed safely
+    auto dalMethod = r.method(GetDal);
+    dalMethod.data[7] ^= 0x08;
+    assert(DisplayEDID::resolve(r, resolved) == nullptr);
+    printf("DisplayEDID offline ASan/UBSan checks passed for %s\n", name.c_str());
+}
+
+int main(int argc, char** argv) {
+    assert(argc > 1);
+    for (int i = 1; i < argc; ++i) {
+        testNative(argv[i]);
+    }
+    return 0;
+}

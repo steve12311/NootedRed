@@ -7,6 +7,7 @@
 #include "AmdAtomVramInfoIGP.hpp"
 #include <ASICCaps.hpp>
 #include <DisplayAudio.hpp>
+#include <DisplayEDID.hpp>
 #include <GPUDriversAMD/ATOMBIOS.hpp>
 #include <GPUDriversAMD/CAIL/ASICCaps.hpp>
 #include <GPUDriversAMD/FB/AmdAsicInfo.hpp>
@@ -420,6 +421,8 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
 
     DisplayAudio::install({patcher, id, {slide, size}}, currentKernelVersion().major(),
                           checkKernelArgument("-NRedNoAudioFix"));
+    DisplayEDID::install({patcher, id, {slide, size}}, currentKernelVersion().major(),
+                         checkKernelArgument("-NRedNoEDIDOverride"));
 }
 
 UInt16 X6000FB::getEnumeratedRevision() { return NRed::singleton().getEnumRevision(); }
