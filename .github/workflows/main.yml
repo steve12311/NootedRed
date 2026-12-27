@@ -59,7 +59,9 @@ jobs:
           python3 tools/test_phase_timing.py
           python3 tools/test_vcn_power_trace.py
       - name: Test HDMI and DP audio
-        run: python3 tools/test_audio_fix.py
+        run: |
+          python3 tools/test_audio_fix.py
+          python3 tools/test_dp_receiver_delay.py
       - name: Test EC backlight service
         run: |
           python3 tools/test_ec_backlight_service.py

@@ -49,6 +49,8 @@ public:
     void processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size);
 
 private:
+    void installDpReceiverDelay(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size);
+
     static UInt16                           getEnumeratedRevision();
     static IOReturn                         wrapPopulateVramInfo(AmdAtomVramInfo* self, AtomFirmwareInfo& fwInfo);
     static bool                             wrapIH40IVRingInitHardware(void* ctx, void* ring);

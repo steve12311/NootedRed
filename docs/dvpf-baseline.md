@@ -28,6 +28,7 @@
 | `NootedRed/FramebufferCaps.hpp` | `a80333f46ceec6b3d2099faa293f4ad14e9d1c4392acac52727283c6c9286b75` |
 | `NootedRed/GFX9Topology.hpp` | `b01a5a998b5b83f32820b9232a389c8e959aa30ef4db30183117ddca0bb660d3` |
 | `NootedRed/GPUContext.hpp` | `ee90725c9b7341f5762e7254cea5459acf580d70112b2cb97e7e303419e2c6fc` |
+| `NootedRed/HDMIWake.hpp` | `31b38acc3ab885e29f77d1fef591c9843f30b89566d68e3d7321ed52ca54345d` |
 | `NootedRed/HWLibs.cpp` | `4a42d21871827993219c55415359f2d6a4e6c69c1a08a71f8748f8f3412c89f4` |
 | `NootedRed/HWLibs.hpp` | `b17e7719789d5f9b1b99d9ad4649cc5a290c2c26060f42611b08af29322119e6` |
 | `NootedRed/KernelDisplayEvidence.cpp` | `cfb1861b6ecf5d05363910c7e5157b0c977e29c784c1d364fb35675474589cea` |
@@ -69,7 +70,7 @@
 | `NootedRed/VPF/ValidatedPageBackend.hpp` | `4d1d1e6f2a348cd49aa7654de94462eb867abd1dc61a6a2edbc55d5c563befcd` |
 | `NootedRed/VPF/VerifiedPatchPlan.hpp` | `f21f84aff90a12f02c0af3157dafde7a9956f51af30d58a916a435bd62b5d7d4` |
 | `NootedRed/X5000.cpp` | `dad40ddcca3c3b725a9aa798a48b6e0429bf044744f0e02b32ac9e9649c3eb43` |
-| `NootedRed/X6000FB.cpp` | `f0c4ae2567cbcca27e08ce398a2f5fb6a9fe8bdcba8d577214738e2d626ec94a` |
+| `NootedRed/X6000FB.cpp` | `fe2ac85e4ae5df92301d4b53f3592f804c61ec3b58124bdbb96bb4bf61315f8a` |
 | `tools/build_cache_section_targets.py` | `a2fdccda1d2597411b4b2df3d86466e6520ecb4290e4be7053aeb2578439dc59` |
 | `tools/build_opengl_patch.py` | `592925d8aeeb594bae28e8d22a15f232b581e63fc06b64d9e88ce77e57a3e652` |
 | `tools/build_sequoia_surface.py` | `1f1e1c7cc3fc749656e74284e84df90199eb8f93e193137d913934a99567f137` |

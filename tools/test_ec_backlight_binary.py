@@ -22,6 +22,13 @@ def main():
     graphics = sorted(symbol for symbol in imports if '13IOFramebuffer' in symbol or '16IODisplayConnect' in symbol)
     assert not graphics, 'OpenCore 预链接时无法解析 IOGraphicsFamily 符号：' + ', '.join(graphics)
     assert 'com.apple.iokit.IOGraphicsFamily' not in libraries, '启动内核集合不包含 IOGraphicsFamily'
+    # -fapple-kext 可为不同编译单元各生成一份 inline 状态，导致 Release 裁掉恢复分支。
+    required_wake = {'_IORecursiveLockLock', '_IORecursiveLockUnlock', '_thread_call_enter_delayed'}
+    assert required_wake <= imports, f'HDMI 唤醒恢复路径缺失 {sorted(required_wake - imports)}'
+    for name in ('armed', 'generation', 'lastDisplay'):
+        symbol = f'__ZN8HDMIWake{len(name)}{name}E'
+        assert symbols.count(symbol) <= 1, f'重复的 HDMI 唤醒状态 {name}'
+    print('PASS: HDMI reconnect worker and shared wake state')
     exported = set()
     for line in symbols.splitlines():
         match = re.match(r'^\S+\s+\((?!undefined)[^)]*\)\s+external\s+(\S+)$', line)

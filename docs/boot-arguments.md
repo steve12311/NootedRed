@@ -6,7 +6,10 @@
 | --- | --- | --- |
 | `-NRedDisplayFix` | 原生 RB+ 双源混合、Metal 与 OpenGL 拓扑、共享 SRD 同步 | 显示修复全部关闭 |
 | `-NRedVideoFix` | VCN 硬件视频加速，包含 VP9 硬解及现有解码和编码路径 | VCN 桥接关闭 |
-| `-NRedNoAudioFix` | 禁用外接音频端点修正和原生配置表扩展，保留原有 APU 音频兼容路径 | macOS 14、15、26 默认按驱动核验结果启用 |
+| `-NRedNoAudioFix` | 禁用外接音频端点修正、原生配置表扩展和 HDMI 唤醒音频恢复，保留原有 APU 音频兼容路径 | macOS 14、15、26 默认按驱动核验结果启用 |
+| `-NRedNoHDMIWakeFix` | 仅关闭 HDMI 唤醒后的音频恢复 | macOS 15 正常启动时，仅对 Renoir `1002:1636` 修订 `0xd8` 核验并启用 |
+| `-NRedDPDelay` | 请求在 DP 接收端电源切换完成后等待 250 ms | macOS 15 正常启动时，默认对 Renoir `1002:1636` 修订 `0xd8` 请求此延迟 |
+| `-NRedNoDPDelay` | 禁用 DP 接收端电源延迟，优先于 `-NRedDPDelay` | 按 GPU 型号、PCI 修订和系统版本选择 |
 | `-NRedNoEDIDOverride` | 禁用 `DeviceProperties` 按端口 EDID 覆盖（`AAPL00..05,override-no-connect`） | macOS 14、15、26 检测到有效端口属性时启用 |
 | `NRedECFix` | `0` 指定 AMD，`1` 按固件报告选择，`2` 请求强制切到 EC | 自动选择，与 `1` 相同 |
 | `-NRedUMA` | 动态核验内核驱动与 Metal ABI 后，启用核显的共享内存预算和 Metal UMA 属性 | 使用原驱动的预算和属性 |
@@ -79,14 +82,41 @@ Darwin 23/24/25 共用动态核验和 COW 事务。后端核验完整函数、�
 计数在下一次进程启动时发布到 ioreg。Darwin 23/24 仅记录请求和返回值，
 不读取未核验的 PowerPlay 对象布局；实际后端和关断状态显示为 Unknown。
 
-外接 HDMI 和 DP 音频独立于显示、视频修复。端点分配、AppleGFXHDA 状态和验证步骤见[外接音频](display-audio.md)。
-按端口 `DeviceProperties` EDID 覆盖（`AAPL00..05,override-no-connect`）同样独立于显示、视频修复，机制、诊断属性和验证步骤见[按端口 EDID 覆盖](display-edid-override.md)。
-
 插件全局关闭 `-NRedOff`、调试参数及上游的 `AMDBacklight` 设置不在本次更名范围内；
 `AMDBacklight=0` 仍会阻止 EC 服务启动。
 
 诊断属性仍沿用模块名，例如 `NRedVCN*`、`NRedMetalTopology*`、`NRedSrdShared*`、`NRedECBacklight` 服务。
 `Enabled` 仅表示已注册；确认实际补丁写入还需检查 `Applied`／`WindowServerApplied`。
+
+## 按端口 EDID 覆盖
+
+通过核显的 `DeviceProperties` 配置 [EDID 覆盖](display-edid-override.md)，无需启用 `-NRedDisplayFix` 或 `-NRedVideoFix`。
+
+## 外接音频
+
+外接 HDMI 和 DP 音频独立于显示、视频修复。端点分配、AppleGFXHDA 状态和验证步骤见[外接音频](display-audio.md)。
+
+[Issue #26 的 DP 对照测试](https://github.com/steve12311/NootedRed/issues/26#issuecomment-8026744492)使用 1440p、59 Hz，关闭 VRR。
+`NRedDPDelayApplied=1` 表示已安装接收端电源延迟。用 `-NRedNoDPDelay` 对照时，记录 S3 唤醒至画面恢复的耗时、DPCD 链路状态、断连次数和音频播放情况。
+
+[Issue #26 的重连日志](https://github.com/steve12311/NootedRed/issues/26#issuecomment-8120418897)显示，HDMI 显示器重新匹配后，音频引擎可能仍然缺失。
+驱动保留原生热插拔时序。在下一次控制器唤醒前，若原先连接 HDMI 的端口重新匹配显示器，驱动会检查 AppleGFXHDA 是否已关联音频引擎。
+这项检查与 UMA 设置无关。追加 `-NRedNoHDMIWakeFix` 可单独关闭。
+
+在 HDMI 1440p、120 Hz 下，分别使用 `-NRedDisplayFix -NRedVideoFix` 和追加 `-NRedUMA` 的配置复测多轮 S3。
+每轮唤醒前后执行 `ioreg -lw0 | grep -E 'NRedHDMIWake|NRedUMA|AppleGFXHDAEngine'`，记录计数变化，确认显示器能播放声音，再实际拔插一次。
+
+| IGPU 属性 | 含义 |
+| --- | --- |
+| `NRedHDMIWakeApplied` | 1 表示已安装核显控制器唤醒回调 |
+| `NRedHDMIWakeAudio` | 1 表示 AppleGFXHDA 布局核验通过，已安装显示器匹配回调。两项均为 1 才能执行恢复 |
+| `NRedHDMIWakeArmed` | 最近一次核显控制器唤醒时符合条件的端口位图，最低位对应 link 0 |
+| `NRedHDMIWakeChecks` | 本次开机以来，重新匹配时缺少音频端点和引擎、已安排检查的次数 |
+| `NRedHDMIWakeDrains` | 请求 AppleGFXHDA 处理积压通知的次数 |
+| `NRedHDMIWakeReplays` | 原生队列为空时，成功提交显示模式变更通知的次数 |
+| `NRedHDMIWakeRestored` | 干预后观察到音频引擎已关联的次数，出声情况仍需播放验证 |
+| `NRedHDMIWakeTimeouts` | 检查达到上限仍未观察到引擎关联的次数 |
+| `NRedHDMIWakeReplayFailed` | 出现且为 1 表示原生通知入口曾返回错误 |
 
 ## FairPlay 客户端兼容
 

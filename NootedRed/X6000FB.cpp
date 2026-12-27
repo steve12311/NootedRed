@@ -16,6 +16,7 @@
 #include <GPUDriversAMD/FB/VidMemType.hpp>
 #include <GPUDriversAMD/Family.hpp>
 #include <GPUDriversAMD/RavenIPOffset.hpp>
+#include <Headers/kern_api.hpp>
 #include <Headers/kern_mach.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <Headers/kern_util.hpp>
@@ -189,6 +190,33 @@ static X6000FB moduleInstance;
 
 X6000FB& X6000FB::singleton() { return moduleInstance; }
 
+static bool needsRenoirWakeFix()
+{
+    const auto& nred = NRed::singleton();
+    // 默认启用范围限于 issue #26 实测的 PCI ID、修订和系统系列。
+    return nred.getASICProfile().deviceID == 0x1636 && nred.getPciRevision() == 0xD8
+        && currentKernelVersion().majorMatches(MACOS_15) && lilu.getRunMode() == LiluAPI::RunningNormal;
+}
+
+void X6000FB::installDpReceiverDelay(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
+{
+    UInt32 installed = 0;
+    if (!checkKernelArgument("-NRedNoDPDelay") && (needsRenoirWakeFix() || checkKernelArgument("-NRedDPDelay"))) {
+        constexpr const char* symbol = "_dp_receiver_power_ctrl";
+        auto request = currentKernelVersion() >= MACOS_14_4
+            ? PenguinWizardry::PatternRouteRequest{symbol, wrapDpReceiverPowerCtrl, this->orgDpReceiverPowerCtrl,
+                                                   kDpReceiverPowerCtrlPattern1404}
+            : PenguinWizardry::PatternRouteRequest{symbol, wrapDpReceiverPowerCtrl, this->orgDpReceiverPowerCtrl,
+                                                   kDpReceiverPowerCtrlPattern};
+        installed = request.route(patcher, id, slide, size, true);
+        if (!installed) {
+            SYSLOG("X6000FB", "DP receiver delay unavailable");
+            patcher.clearError();
+        }
+    }
+    NRed::singleton().setProp32("NRedDPDelayApplied", installed);
+}
+
 static CAILAsicCapsEntry fbCaps[2]{};
 static bool (*orgFindDeviceAsicCaps)(void*){};
 
@@ -261,19 +289,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
         dcn2 ? getGpuBrandingNameListRenoir : picasso ? getGpuBrandingNameListPicasso : getGpuBrandingNameListRaven;
     MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
 
-    if (checkKernelArgument("-NRedDPDelay")) {
-        if (currentKernelVersion() >= MACOS_14_4) {
-            PenguinWizardry::PatternRouteRequest request{"_dp_receiver_power_ctrl", wrapDpReceiverPowerCtrl,
-                                                         this->orgDpReceiverPowerCtrl, kDpReceiverPowerCtrlPattern1404};
-            PANIC_COND(!request.route(patcher, id, slide, size), "X6000FB",
-                       "Failed to route dp_receiver_power_ctrl (14.4+)");
-        }
-        else {
-            PenguinWizardry::PatternRouteRequest request{"_dp_receiver_power_ctrl", wrapDpReceiverPowerCtrl,
-                                                         this->orgDpReceiverPowerCtrl, kDpReceiverPowerCtrlPattern};
-            PANIC_COND(!request.route(patcher, id, slide, size), "X6000FB", "Failed to route dp_receiver_power_ctrl");
-        }
-    }
+    installDpReceiverDelay(patcher, id, slide, size);
 
     if (currentKernelVersion() >= MACOS_13) {
         this->orgMessageAccelerator = patcher.solveSymbol<decltype(this->orgMessageAccelerator)>(
@@ -457,7 +473,12 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
 
     const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
     const auto major = currentKernelVersion().major();
-    DisplayAudio::install(resolver, major, checkKernelArgument("-NRedNoAudioFix"));
+    const bool noAudio = checkKernelArgument("-NRedNoAudioFix");
+    DisplayAudio::install(resolver, major, noAudio);
+    if (needsRenoirWakeFix()) {
+        const bool installed = !noAudio && !checkKernelArgument("-NRedNoHDMIWakeFix") && HDMIWake::install(resolver);
+        NRed::singleton().setProp32("NRedHDMIWakeApplied", installed);
+    }
     DisplayEDID::install(resolver, major, checkKernelArgument("-NRedNoEDIDOverride"));
 }
 
