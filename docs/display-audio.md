@@ -2,7 +2,7 @@
 
 [PR #23](https://github.com/steve12311/NootedRed/pull/23) 报告了外接显示器分配到高编号 DIG 后无声的问题。
 在 macOS 14、15、26 上，NootedRed 默认检查 X6000Framebuffer 和 AppleGFXHDA 的原生实现。
-`-NRedNoAudioFix` 关闭这两项适配和 [Renoir HDMI 唤醒延迟](boot-arguments.md#外接音频)。音频无需开启 `-NRedVideoFix` 或 `-NRedDisplayFix`。
+`-NRedNoAudioFix` 关闭这两项适配和 [Renoir HDMI 唤醒音频恢复](boot-arguments.md#外接音频)。音频无需开启 `-NRedVideoFix` 或 `-NRedDisplayFix`。
 
 ## 端点与原生驱动
 
@@ -21,6 +21,18 @@ AppleGFXHDA 沿用驱动原有的探测流程。补丁复制原表并为 `1002:1
 原生工厂负责创建 Function Group 和 Widget。旧系统或显式关闭新适配时保留原有兼容路径。
 新适配未通过核验时跳过对应修改。
 
+## Renoir HDMI 唤醒后重连
+
+在 macOS 15 正常启动且核显为 `1002:1636` 修订 `0xd8` 时，控制器唤醒回调记录已连接的 HDMI 端口。
+[Issue #26](https://github.com/steve12311/NootedRed/issues/26#issuecomment-8120418897) 的两轮唤醒都有 I²C 失败，只有一轮销毁了音频引擎。
+该轮重新插拔时，AppleGFXHDA 报告了第 1834、1835 行断言。在核验的 Sequoia 驱动中，这两个检查对应音频端点编号。
+
+AppleGFXHDA 可以在控制器上电前把显示通知加入队列。若显示器重新匹配后关联表中仍缺少端点和引擎，驱动每 100 ms 异步检查一次，最多检查 20 次。
+控制器恢复供电、音频驱动就绪且 HDMI 信号和端点属性有效后，若队列有积压，先请求原生工作线程处理。
+若队列已空且端点和引擎仍缺失，向 AppleGFXHDA 补发一次 `kIOFBNotifyDisplayModeDidChange`。原生处理函数检查连接状态并决定是否创建引擎。
+每次匹配最多请求处理一次积压、补发一次通知。显示器解绑、设备失效或控制器再次唤醒时，旧任务退出。
+驱动不会阻塞真实拔线，也不会直接修改关联表。计数器说明见[启动参数](boot-arguments.md#外接音频)。
+
 ## 验证
 
 ```sh
@@ -34,7 +46,7 @@ python3 tools/test_audio_fix.py --native /
 | `NRedAudioFix` | 2 表示资源分配和链路报告钩子都已安装，0 表示未启用 |
 | `NRedAudioNativeProfiles` | 1 表示已安装原生配置和设备属性适配，2 表示仅配置已安装，0 表示使用旧路径，`0xFFFFFFFF` 表示拒绝 |
 
-用 `--sequoia-wake ROOT` 可单独核验 macOS 15 的 HDMI 唤醒回调。
+用 `--sequoia-wake ROOT` 可单独核验 macOS 15 的 X6000Framebuffer 唤醒回调和 AppleGFXHDA 关联表、消息队列与通知入口。
 `--native` 可重复指定含 `System/Library/Extensions` 的 KDK 根目录。测试使用驱动副本核验指令与重定位。
 独立构建可运行 `python3 tools/build_standalone_kext.py`，默认使用仓库中的 Lilu 和 MacKernelSDK，
 也可通过 `--lilu`、`--sdk` 指向对应检出目录。产物位于 `build/standalone/NootedRed.kext`。

@@ -6,27 +6,8 @@
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
 
-namespace
+namespace DisplayAudio
 {
-    using namespace DisplayAudio;
-    Layout layout{};
-    mach_vm_address_t originalMap{}, originalReport{};
-    IOLock* lock{};
-    bool enabled{};
-    const void* core{};
-
-    struct Port
-    {
-        UInt64 registryID{};
-        UInt32 native{Invalid}, assigned{Invalid}, published{Invalid};
-    };
-    Port ports[Ports];
-
-    // 首次报告可能晚于 DC 分配。此时只暂存分配结果，归属核实前不修改流或设备属性。
-    const void* pendingCore{};
-    UInt32 pending[Ports];
-    UInt32 pendingMask{};
-
     UInt32 property(IOService* fb, const char* key)
     {
         UInt32 value = Invalid;
@@ -47,6 +28,28 @@ namespace
         }
         return false;
     }
+}
+
+namespace
+{
+    using namespace DisplayAudio;
+    Layout layout{};
+    mach_vm_address_t originalMap{}, originalReport{};
+    IOLock* lock{};
+    bool enabled{};
+    const void* core{};
+
+    struct Port
+    {
+        UInt64 registryID{};
+        UInt32 native{Invalid}, assigned{Invalid}, published{Invalid};
+    };
+    Port ports[Ports];
+
+    // 首次报告可能晚于 DC 分配。此时只暂存分配结果，归属核实前不修改流或设备属性。
+    const void* pendingCore{};
+    UInt32 pending[Ports];
+    UInt32 pendingMask{};
 
     void publish(IOService* fb, UInt32 index)
     {
@@ -164,3 +167,6 @@ void DisplayAudio::install(const RadeonImage::Resolver& resolver, UInt32 major, 
     __atomic_store_n(&enabled, true, __ATOMIC_RELEASE);
     red.setProp32("NRedAudioFix", 2);
 }
+
+// -fapple-kext 下两个回调须在同一编译单元中共享端口状态。
+#include <HDMIWake.hpp>

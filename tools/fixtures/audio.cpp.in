@@ -1,4 +1,5 @@
 #include <array>
+#include <cstdlib>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -33,7 +34,7 @@ struct KernelPatcher {
         return allowRoutes;
     }
     bool routeMultipleLong(size_t, RouteRequest* routes, size_t count, uintptr_t, size_t) {
-        assert(count == 2);
+        assert(count == 1);
         if (!allowRoutes) return false;
         for (size_t i = 0; i < count; ++i) {
             const auto address = names.at(routes[i].symbol);
@@ -57,10 +58,15 @@ struct OSData: Object {
     size_t getLength() const { return 4; }
     const void* getBytesNoCopy() const { return &n; }
 };
-struct IOService {
+class IOService {
+public:
     IOService* parent{};
     bool inactive{};
-    OSNumber port, connector;
+    OSNumber port, connector, signal;
+    int power = 2, refs{};
+    int getPowerState() { return power; }
+    void retain() { ++refs; }
+    Object* getProperty(const char*) { return &codec; }
     OSData codec;
     UInt64 id = 55;
     unsigned writes{};
@@ -69,6 +75,7 @@ struct IOService {
     bool isInactive() { return inactive; }
     UInt64 getRegistryEntryID() { return id; }
     Object* copyProperty(const std::string& key) {
+        if (key == "av-signal-type") return &signal;
         if (key == "port-number") return &port;
         if (key == "connector-type") return &connector;
         return &codec;
@@ -84,8 +91,8 @@ struct IOService {
         static Object dictionary;
         return published && published->id == n ? &dictionary : nullptr;
     }
-    static IOService* copyMatchingService(Object*) { return published; }
-    void release() {}
+    static IOService* copyMatchingService(Object*) { if (published) published->retain(); return published; }
+    void release() { --refs; }
 };
 struct NRed {
     IOService gpu;
@@ -99,7 +106,6 @@ IOLock* IOLockAlloc() { static bool locked; return &locked; }
 void IOLockFree(IOLock*) {}
 void IOLockLock(IOLock* l) { assert(!*l); *l = true; }
 void IOLockUnlock(IOLock* l) { assert(*l); *l = false; }
-#include <DisplayAudio.cpp>
 
 static UInt64 nowMs{};
 static UInt64 mach_absolute_time() { return nowMs * 1000000; }
@@ -107,107 +113,209 @@ static void clock_interval_to_deadline(UInt32 interval, UInt32 scale, UInt64* en
     *end = mach_absolute_time() + UInt64(interval) * scale;
 }
 using OSObject = Object;
+constexpr int kIOFBNotifyDisplayModeDidChange = 2;
 constexpr int getBit(int i) { return 1 << i; }
-namespace UMA { inline bool active; inline bool kernelReady() { return active; } }
-struct IOTimerEventSource: Object {
-    bool fail{};
-    unsigned scheduled{};
-    IOReturn setTimeoutMS(UInt32 delay) {
-        assert(delay == (UMA::active ? 4500U : 3200U) && !scheduled);
-        if (fail) return 1;
-        scheduled = delay;
-        return 0;
-    }
-};
-#include <HDMIWake.hpp>
+using IORecursiveLock = IOLock;
+#define IORecursiveLockLock IOLockLock
+#define IORecursiveLockUnlock IOLockUnlock
+using thread_call_param_t = void*;
+struct Call { void (*fn)(void*, void*); void* arg; bool pending; };
+using thread_call_t = Call*;
+constexpr int THREAD_CALL_PRIORITY_KERNEL = 0, THREAD_CALL_OPTIONS_ONCE = 1;
+static Call call;
+static bool failAllocation;
+static void* IOMalloc(size_t bytes) { return malloc(bytes); }
+static void IOFree(void* p, size_t) { free(p); }
+static Call* thread_call_allocate_with_options(void (*fn)(void*, void*), void* arg, int, int options) {
+    assert(!call.fn && options == THREAD_CALL_OPTIONS_ONCE);
+    if (failAllocation) return nullptr;
+    call = {fn, arg, false};
+    return &call;
+}
+static void thread_call_enter_delayed(Call* c, UInt64 deadline) {
+    assert(deadline > mach_absolute_time() && !c->pending);
+    c->pending = true;
+}
+static void thread_call_free(Call* c) { assert(!c->pending); *c = {}; }
+#include <DisplayAudio.cpp>
 
 static void exerciseHDMIWake() {
     using namespace HDMIWake;
-    struct Link { bool connected; UInt32 signal; OSObject* hpd; };
-    static OSObject hdmi, dp, unplugged, second, other;
-    static Link links[]{{true, 4, &hdmi}, {true, 32, &dp}, {false, 4, &unplugged}, {true, 4, &second}};
-    static int wakeResult, calls;
-    static UInt64 sinkReadyAt = 300000;
-    static unsigned removals;
+    static IOService controller, fb, display, gpu, foreign;
+    static bool queueLock, headsLock;
+    static unsigned matches, kicks, replays;
+    static bool dispatchPending;
+    static int gateResult;
+    static int wakeResult;
+    auto put = [](size_t off, auto value) { memcpy(reinterpret_cast<UInt8*>(&controller)+off,&value,sizeof(value)); };
+    auto* raw = reinterpret_cast<UInt8*>(&controller);
+    auto* head = raw + Heads;
+    fb.parent = gpu.parent = &NRed::singleton().gpu;
+    display.parent = &fb;
+    fb.port.n = 0;
+    fb.signal.n = 8;
+    fb.codec.n = 0x30100;
+    put(HeadLock, &headsLock);
+    put(QueueLock, &queueLock);
+    put(Queue, raw + Queue);
+    put(Ready, UInt8{1});
+    put(Heads, &fb);
+    put(Heads + 8, &controller);
+    put(Heads + 16, &display);
+    put(Heads + 0x28, 0x31447064U);
     originalWake = +[](IOService*) { return wakeResult; };
-    originalHandler = +[](OSObject* owner, OSObject*, int) {
-        ++calls;
-        if (owner == &hdmi && nowMs < sinkReadyAt) ++removals;
+    linkCount = +[](IOService*) -> UInt8 { return 3; };
+    getLink = +[](IOService*, UInt8 i) -> void* { static int links[]{4,32,0}; return &links[i]; };
+    connected = +[](void* link) { return *static_cast<int*>(link) != 0; };
+    signalType = +[](void* link) -> UInt32 { return *static_cast<int*>(link); };
+    originalMatch = +[](IOService*, void*, IOService*, void*) { ++matches; };
+    send = +[](IOService* c) {
+        assert(c == &controller && c->power == 2 && !headsLock && !queueLock);
+        ++kicks;
+        dispatchPending = true;
     };
-    linkCount = +[](IOService*) -> UInt8 { return 4; };
-    getLink = +[](IOService*, UInt8 i) -> void* { return i < 4 ? &links[i] : nullptr; };
-    connected = +[](void* link) { return static_cast<Link*>(link)->connected; };
-    signalType = +[](void* link) { return static_cast<Link*>(link)->signal; };
-    interrupt = +[](void* link) { return static_cast<Link*>(link)->hpd; };
-    guard = IOLockAlloc();
-    ready = true;
-    IOService controller, foreign;
-    controller.parent = &NRed::singleton().gpu;
-    IOTimerEventSource timer;
-    auto fire = [&](OSObject& owner) { handler(&owner, &timer, 1); };
-    fire(hdmi);
-    assert(calls == 1 && removals == 1 && !timer.scheduled);
-    assert(!wake(&controller) && NRed::singleton().state == 9);
-    nowMs = 15068;
-    fire(dp);
-    fire(unplugged);
-    fire(other);
-    handler(&hdmi, &other, 1);
-    assert(calls == 5 && !timer.scheduled);
-    removals = 0;
-    sinkReadyAt = nowMs + 2906;
-    fire(hdmi);
-    assert(calls == 5 && timer.scheduled == 3200 && NRed::singleton().state == 1);
-    // 两次故障中，接收端在约 2.9 秒后重新出现。
-    nowMs += timer.scheduled;
-    timer.scheduled = 0;
-    fire(hdmi);
-    assert(calls == 6 && !removals && !timer.scheduled);
-    sinkReadyAt = 300000;
-    fire(hdmi);
-    assert(calls == 7 && removals == 1);
-    timer.fail = true;
-    fire(second);
-    timer.fail = false;
-    fire(second);
-    assert(calls == 9 && !timer.scheduled);
-    assert(!wake(&controller));
-    nowMs += 30001;
-    fire(hdmi);
-    assert(calls == 10 && !timer.scheduled);
+    gate = +[](IOService* c, void* selector, IOService* f, int event, void* info) -> IOReturn {
+        assert(c == &controller && c->power == 2 && !headsLock && !queueLock);
+        assert(f == &fb && event == 2 && !info && reinterpret_cast<uintptr_t>(selector) == 0x31447064U);
+        ++replays;
+        return gateResult;
+    };
+    auto match = [&]{ ++display.id; matched(&controller, nullptr, &display, nullptr); };
+    auto step = [] {
+        assert(call.pending);
+        call.pending = false;
+        nowMs += 100;
+        call.fn(call.arg, nullptr);
+    };
+    auto done = [&] {
+        assert(!call.fn && !controller.refs && !display.refs && !fb.refs && !headsLock && !queueLock);
+    };
+    audioReady = true;
+    match();
+    assert(matches == 1);
+    done();
     assert(!wake(&foreign));
-    fire(hdmi);
-    assert(calls == 11 && !timer.scheduled);
     wakeResult = 1;
-    assert(wake(&controller) == 1);
-    fire(hdmi);
-    assert(calls == 12 && !timer.scheduled);
+    assert(wake(&gpu) == 1);
+    match();
+    done();
     wakeResult = 0;
-    assert(!wake(&controller));
-    fire(hdmi);
-    assert(timer.scheduled == 3200);
-    nowMs += timer.scheduled;
-    timer.scheduled = 0;
-    fire(hdmi);
-    assert(calls == 13 && removals == 5 && !timer.scheduled);
-    UMA::active = true;
-    assert(!wake(&controller));
-    sinkReadyAt = nowMs + 3643;
-    fire(hdmi);
-    assert(timer.scheduled == 4500 && calls == 13);
-    nowMs += timer.scheduled;
-    timer.scheduled = 0;
-    fire(hdmi);
-    assert(calls == 14 && removals == 5 && !timer.scheduled);
-    sinkReadyAt = nowMs + 10000;
-    fire(hdmi);
-    assert(calls == 15 && removals == 6 && !timer.scheduled);
-    assert(!wake(&controller));
-    ready = false;
-    guard = nullptr;
-    fire(hdmi);
-    assert(calls == 16 && !timer.scheduled);
-    puts("PASS HDMI wake with and without UMA, persistent unplug, ports, timer error, expiry and wake failure");
+    assert(!wake(&gpu) && armed == 1);
+    auto deliver = [&] {
+        if (!dispatchPending) return;
+        dispatchPending = false;
+        put(Queue, raw + Queue);
+        put(Heads + Pins, UInt16{0x103});
+        put(Heads + 24, &controller);
+    };
+    // 模拟 framebufferEventGate 在 PM 确认前收到模式变更。单独恢复电源不会再次提交工作。
+    auto modeChange = [&] {
+        put(Queue, head);
+        dispatchPending = controller.power == 2;
+    };
+    controller.power = 0;
+    modeChange();
+    match();
+    matched(&controller, nullptr, &display, nullptr);
+    assert(checks == 1);
+    step();
+    assert(!kicks && !replays);
+    controller.power = 2;
+    deliver();
+    assert(!RadeonImage::read<void*>(&controller, Heads + 24));
+    step();
+    assert(kicks == 1 && !replays);
+    deliver();
+    assert(RadeonImage::read<void*>(&controller, Heads + 24) == &controller);
+    step();
+    done();
+    match();
+    done();
+    assert(kicks == 1 && !replays);
+    put(Heads + Pins, UInt16{0});
+    put(Heads + 24, static_cast<void*>(nullptr));
+    fb.codec.n = 0;
+    match();
+    step();
+    assert(!replays);
+    fb.codec.n = 0x30100;
+    step();
+    assert(replays == 1);
+    step();
+    assert(replays == 1);
+    put(Heads + Pins, UInt16{0x103});
+    step();
+    assert(call.pending && restored == 1);
+    put(Heads + 24, &controller);
+    step();
+    done();
+    assert(restored == 2);
+    put(Heads + 24, static_cast<void*>(nullptr));
+    put(Heads + Pins, UInt16{0});
+    match();
+    put(Heads + 16, &foreign);
+    step();
+    done();
+    put(Heads + 16, &display);
+    match();
+    display.inactive = true;
+    step();
+    done();
+    display.inactive = false;
+    match();
+    assert(!wake(&gpu));
+    step();
+    done();
+    fb.port.n = 1;
+    match();
+    done();
+    fb.port.n = 0;
+    fb.parent = &foreign;
+    match();
+    done();
+    fb.parent = gpu.parent;
+    failAllocation = true;
+    match();
+    done();
+    failAllocation = false;
+    put(Ready, UInt8{0});
+    match();
+    for (unsigned i=0; i<30 && call.pending; ++i) step();
+    done();
+    put(Ready, UInt8{1});
+    fb.signal.n = 0x10;
+    match();
+    for (unsigned i=0; i<30 && call.pending; ++i) step();
+    done();
+    assert(replays == 1 && kicks == 1 && timeouts == 2);
+    fb.signal.n = 8;
+    gateResult = 1;
+    match();
+    step();
+    done();
+    assert(replays == 2 && HDMIWake::replays == 1 && restored == 2);
+    gateResult = 0;
+    put(Queue, head);
+    match();
+    step();
+    step();
+    assert(kicks == 2 && replays == 2);
+    put(Queue, raw + Queue);
+    step();
+    assert(kicks == 2 && replays == 3);
+    put(Heads + 24, &controller);
+    step();
+    done();
+    assert(restored == 3);
+    put(Heads + 24, static_cast<void*>(nullptr));
+    match();
+    modeChange();
+    deliver();
+    step();
+    done();
+    assert(kicks == 2 && replays == 3 && restored == 3);
+    audioReady = false;
+    puts("PASS HDMI reconnect: pending queue, missing notification, normal engine, stale match, DP, allocation and timeout");
 }
 
 using namespace DisplayAudio;
@@ -227,19 +335,31 @@ static void native(const std::string& name, bool hda, bool checkWake = false) {
     for (std::string symbol; symbols >> symbol >> offset;) { k.names[symbol] = base + offset; }
     RadeonImage::Resolver r{k, 1, {base, size}};
     if (checkWake) {
-        HDMIWake::originalWake = nullptr;
-        HDMIWake::originalHandler = nullptr;
-        assert(HDMIWake::resolve(r));
-        auto* tail = r.method(HDMIWake::Timer).data + 6;
-        *tail ^= 1;
-        assert(!HDMIWake::resolve(r));
-        *tail ^= 1;
-        assert(!HDMIWake::install(r) && !HDMIWake::guard && !HDMIWake::ready);
-        k.allowRoutes = true;
-        assert(HDMIWake::install(r) && HDMIWake::ready);
-        assert(reinterpret_cast<uintptr_t>(HDMIWake::originalWake) == k.names.at(HDMIWake::Wake));
-        assert(reinterpret_cast<uintptr_t>(HDMIWake::originalHandler) == k.names.at(HDMIWake::Deferred));
-        puts("PASS Sequoia wake symbols, timer dispatch, rejection and installation");
+        using namespace HDMIWake;
+        if (hda) {
+            assert(resolveAudio(r));
+            auto* test = r.method(Terminated, 0x500).find("\x41\x80\xBD\x48\x01\0\0\0");
+            assert(test);
+            test[3] ^= 2;
+            assert(!resolveAudio(r));
+            test[3] ^= 2;
+            auto* queue = r.method(Gate).find("\x49\x8D\xBE\xB8\x0E\0\0");
+            assert(queue);
+            queue[3] ^= 8;
+            assert(!resolveAudio(r));
+            queue[3] ^= 8;
+            assert(!installAudio(r) && !audioReady);
+            k.allowRoutes = true;
+            assert(installAudio(r) && audioReady);
+            assert(reinterpret_cast<uintptr_t>(originalMatch) == k.names.at(Matched));
+            puts("PASS Sequoia GFXHDA association, queue, gate and layout rejection");
+        } else {
+            assert(!install(r));
+            k.allowRoutes = true;
+            assert(install(r));
+            assert(reinterpret_cast<uintptr_t>(originalWake) == k.names.at(Wake));
+            puts("PASS Sequoia controller wake");
+        }
         return;
     }
     if (hda) {
@@ -414,8 +534,9 @@ int main(int argc, char** argv) {
     exerciseHDMIWake();
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--sequoia-wake")) {
-            assert(i + 1 < argc);
+            assert(i + 2 < argc);
             native(argv[++i], false, true);
+            native(argv[++i], true, true);
         } else native(argv[i], i % 2 == 0);
     }
 }

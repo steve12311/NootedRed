@@ -282,3 +282,9 @@ namespace DisplayAudio
 
     void install(const RadeonImage::Resolver& resolver, UInt32 major, bool disabled);
 }
+
+namespace HDMIWake
+{
+    bool install(const RadeonImage::Resolver& resolver);
+    bool installAudio(const RadeonImage::Resolver& resolver);
+}

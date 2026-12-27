@@ -5,6 +5,8 @@
 
 #include <AppleGFXHDA.hpp>
 #include <AudioController.hpp>
+#include <DisplayAudio.hpp>
+#include <Headers/kern_api.hpp>
 #include <Headers/kern_iokit.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <Headers/kern_util.hpp>
@@ -40,6 +42,10 @@ void AppleGFXHDA::processKext(KernelPatcher& patcher, size_t id, mach_vm_address
         const bool ready = patcher.routeMultipleLong(id, &probe, 1, slide, size);
         if (!ready) { patcher.clearError(); }
         red.setProp32("NRedAudioNativeProfiles", ready ? 1 : 2);
+        if (ready && major == 24 && red.getDeviceID() == 0x1636 && red.getPciRevision() == 0xD8
+            && lilu.getRunMode() == LiluAPI::RunningNormal && !checkKernelArgument("-NRedNoHDMIWakeFix")) {
+            red.setProp32("NRedHDMIWakeAudio", HDMIWake::installAudio({patcher, id, {slide, size}}));
+        }
         return;
     }
 

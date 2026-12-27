@@ -49,8 +49,8 @@ def main():
     parser.add_argument('--sequoia-wake', type=Path, metavar='ROOT', help='核验 macOS 15 的 HDMI 唤醒回调')
     args = parser.parse_args()
     stubs = WORK / 'stubs'
-    for name in ['IOKit/IOTimerEventSource.h', 'kern/clock.h', 'Headers/kern_util.hpp', 'IOKit/IOLocks.h',
-                 'NRed.hpp', 'UMA.hpp', 'libkern/c++/OSData.h', 'libkern/c++/OSNumber.h']:
+    for name in ['kern/thread_call.h', 'IOKit/graphics/IOFramebuffer.h', 'kern/clock.h', 'Headers/kern_util.hpp', 'IOKit/IOLocks.h',
+                 'NRed.hpp', 'libkern/c++/OSData.h', 'libkern/c++/OSNumber.h']:
         (stubs / name).parent.mkdir(parents=True, exist_ok=True)
         (stubs / name).write_text('#pragma once\n')
     files = []
@@ -62,7 +62,9 @@ def main():
     if args.sequoia_wake:
         output = WORK / 'wake-framebuffer'
         fixture(sample(args.sequoia_wake, 'AMDRadeonX6000Framebuffer'), output)
-        files.extend(['--sequoia-wake', str(output)])
+        hda = WORK / 'wake-hda'
+        fixture(sample(args.sequoia_wake, 'AppleGFXHDA'), hda)
+        files.extend(['--sequoia-wake', str(output), str(hda)])
     test = WORK / 'test.cpp'
     test.write_text(prepare(stubs, (ROOT / 'tools/fixtures/audio.cpp.in').read_text()))
     exe = WORK / 'test'
