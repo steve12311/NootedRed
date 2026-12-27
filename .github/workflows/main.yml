@@ -24,6 +24,10 @@ jobs:
         run: |
           python3 tools/test_patch_profiles.py
           python3 tools/test_hardware_profiles.py
+          python3 tools/test_gpu_registry.py
+          python3 tools/test_navi.py
+          python3 tools/test_navi_patch_plan.py
+          python3 tools/test_pattern_fallback.py
           python3 tools/test_uma_profiles.py
           python3 tools/test_sequoia_section_compat.py
           python3 tools/test_cache_section_resolver.py
@@ -49,6 +53,7 @@ jobs:
           python3 tools/test_vcn_native_load.py
           python3 tools/test_vcn_engine_lifetime.py
           python3 tools/test_vcn_recovery.py
+          python3 tools/test_navi_vcn.py
           python3 tools/test_vcn_kernel_install.py --sanitize
           python3 tools/test_vcn_engine_bridge.py
           python3 tools/test_phase_timing.py

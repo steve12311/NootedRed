@@ -5,6 +5,7 @@
 #include <ECBacklight.hpp>
 #include <Headers/kern_util.hpp>
 #include <IOKit/IOLocks.h>
+#include <NRed.hpp>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
 #include <pexpert/pexpert.h>
@@ -50,7 +51,8 @@ NRedECBacklight* NRedECBacklight::owner        = nullptr;
 
 IOService* NRedECBacklight::probe(IOService* provider, SInt32* score)
 {
-    if (!Backlight::enabled() || OSDynamicCast(IOACPIPlatformDevice, provider) == nullptr) { return nullptr; }
+    // ACPI 匹配可能早于 Lilu 的显卡枚举。此时只允许服务等待，不访问 WMI。
+    if (!Backlight::enabled(true) || OSDynamicCast(IOACPIPlatformDevice, provider) == nullptr) { return nullptr; }
     int mode = 1;
     PE_parse_boot_argn("NRedECFix", &mode, sizeof(mode));
     if (mode != 1 && mode != 2) { return nullptr; }
@@ -252,7 +254,13 @@ void NRedECBacklight::onTimer(OSObject* ownerObject, IOTimerEventSource* sender)
         else { self->advance(); }
         return;
     }
-    if ((Backlight::currentRequest() >> 32) == 0) {
+    const auto& red = NRed::singleton();
+    const bool pendingGPU = red.gpuSelectionPending();
+    if (!pendingGPU && !red.hasAPU()) {
+        self->setProperty("State", "unavailable");
+        return;
+    }
+    if (pendingGPU || (Backlight::currentRequest() >> 32) == 0) {
         if (sender->setTimeoutMS(kProbeMs) != kIOReturnSuccess) { self->fail(); }
         return;
     }

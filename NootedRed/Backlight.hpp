@@ -43,13 +43,14 @@ class Backlight
 public:
     static Backlight& singleton();
 
-    static bool   enabled();
+    static bool   enabled(bool allowPending = false);
     static UInt64 currentRequest();
     static UInt64 smoothFramebuffer();
     static UInt32 scale(UInt32 level, UInt32 maximum, UInt32 target);
 
     Backlight();
 
+    static void registerKexts();
     void init();
 
     void processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size);

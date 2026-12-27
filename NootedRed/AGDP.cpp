@@ -4,6 +4,7 @@
 // See LICENSE for details.
 
 #include <AGDP.hpp>
+#include <Headers/kern_devinfo.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <Headers/kern_util.hpp>
 #include <Kexts.hpp>
@@ -28,14 +29,17 @@ static AGDP moduleInstance;
 
 AGDP& AGDP::singleton() { return moduleInstance; }
 
-void AGDP::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_address_t slide, const size_t size)
+void AGDP::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_address_t slide, const size_t size,
+                       bool navi)
 {
     if (kextAGDP.loadIndex != id) { return; }
 
+    if (navi && !strcmp(BaseDeviceInfo::get().boardIdentifier, "Mac-27AD2F918AE68F61")) { return; }
     const PenguinWizardry::MaskedLookupPatch boardIdPatch{&kextAGDP, kAGDPBoardIDKeyOriginal, kAGDPBoardIDKeyPatched,
                                                           1};
     SYSLOG_COND(!boardIdPatch.apply(patcher, slide, size), "AGDP", "Failed to apply AGDP board-id patch");
 
+    if (navi) { return; }
     if (currentKernelVersion().majorMatches(MACOS_13)) {
         const PenguinWizardry::MaskedLookupPatch patch{&kextAGDP, kAGDPFBCountCheckOriginal13,
                                                        kAGDPFBCountCheckPatched13, 1};

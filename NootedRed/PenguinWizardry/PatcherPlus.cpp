@@ -36,7 +36,7 @@ bool PenguinWizardry::PatternSolveRequest::solve(KernelPatcher& patcher, const s
     assertf(start != 0, "for symbol `%s`", safeString(this->symbol));
     assertf(size != 0, "for symbol `%s`", safeString(this->symbol));
 
-    size_t offset;
+    size_t offset = 0;
     if (!KernelPatcher::findPattern(this->pattern, this->mask, this->patternSize, reinterpret_cast<const void*>(start),
                                     size, &offset))
     {
@@ -89,7 +89,7 @@ bool PenguinWizardry::JumpPatternSolveRequest::solve(KernelPatcher& patcher, con
     assertf(start != 0, "for symbol `%s`", safeString(this->symbol));
     assertf(size != 0, "for symbol `%s`", safeString(this->symbol));
 
-    size_t offset;
+    size_t offset = 0;
     if (!KernelPatcher::findPattern(this->pattern, this->mask, this->patternSize, reinterpret_cast<const void*>(start),
                                     size, &offset))
     {
@@ -285,7 +285,7 @@ bool PenguinWizardry::JumpPatternRouteRequest::route(KernelPatcher& patcher, con
                safeString(this->symbol), static_cast<int>(patcher.getError()));
         assertf(start != 0, "for symbol `%s`", safeString(this->symbol));
         assertf(size != 0, "for symbol `%s`", safeString(this->symbol));
-        size_t offset;
+        size_t offset = 0;
         if (!KernelPatcher::findPattern(this->pattern, this->mask, this->patternSize,
                                         reinterpret_cast<const void*>(start), size, &offset))
         {

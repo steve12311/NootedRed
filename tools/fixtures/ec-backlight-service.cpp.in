@@ -503,6 +503,15 @@ template<typename T> T& getMember(void* object, UInt32 offset)
     return *reinterpret_cast<T*>(static_cast<UInt8*>(object) + offset);
 }
 LINK_HEADERS
+struct NRed
+{
+    bool apu{true};
+    bool enumerated{true};
+    bool gpuSelectionPending() const { return !enumerated; }
+    static NRed& singleton() { static NRed nred; return nred; }
+    bool hasAPU() const { return apu; }
+};
+
 class Backlight
 {
 public:
@@ -518,7 +527,7 @@ public:
     static bool publishSmoothing(IOService*, IOService*);
     static IOReturn wrapSetDisplayAttributes(IOService*, OSObject*);
     UInt32                 maxBacklightMillinits = 512000;
-    static bool enabled();
+    static bool enabled(bool allowPending = false);
     static UInt32 savedLevel();
     static UInt64 currentRequest();
     static UInt32 scale(UInt32, UInt32, UInt32);
@@ -1378,8 +1387,18 @@ void testAutomatic(const std::string& mode)
     NRedECBacklight service;
     SInt32 score = 0;
     const bool manual = mode == "--manual-amd";
-    const bool ec = mode == "--auto-ec";
-    assert(manual || ec || mode == "--no-guid" || mode == "--native-source" || mode == "--zero-range");
+    const bool early = mode == "--early-acpi" || mode == "--no-apu";
+    const bool ec = mode == "--auto-ec" || mode == "--early-acpi";
+    if (early) {
+        NRed::singleton().enumerated = false;
+        NRed::singleton().apu = false;
+        assert(!Backlight::enabled());
+        if (!ec) {
+            bootArgs = {{"NRedECFix", 2}};
+            assert(Backlight::setDisplayReady(24328, 65403, true));
+        }
+    }
+    assert(manual || early || ec || mode == "--no-guid" || mode == "--native-source" || mode == "--zero-range");
     if (manual) { bootArgs = {{"NRedECFix", 0}}; }
     wmi.goodGuid = mode != "--no-guid";
     wmi.source = mode == "--native-source" ? 1 : 2;
@@ -1391,6 +1410,20 @@ void testAutomatic(const std::string& mode)
         timer = IOTimerEventSource::last;
         timer->fire();
         assert(!wmi.wdgCalls);
+    }
+    if (early) {
+        assert(timer->armed && !wmi.readCalls && !wmi.writes && !wmi.sourceWrites);
+        NRed::singleton().apu = ec;
+        NRed::singleton().enumerated = true;
+        timer->fire();
+        assert(!wmi.wdgCalls && !wmi.readCalls && !wmi.writes && !wmi.sourceWrites);
+        if (!ec) {
+            assert(!timer->armed && !service.probe(&wmi, &score));
+            assert(NRedECBacklight::status() == kIOReturnUnsupported);
+            service.stop(&wmi);
+            return;
+        }
+        assert(timer->armed && Backlight::enabled());
     }
     auto& backlight = Backlight::singleton();
     assert(!Backlight::setDisplayReady(1, 0, true));
@@ -1467,6 +1500,10 @@ int main(int argc, char** argv)
     }
     bootArgs = {{"NRedECBacklight", 1}, {"NRedECFix", 0}};
     assert(!service.probe(&device, &score));
+    bootArgs = {{"NRedECFix", 1}};
+    NRed::singleton().apu = false;
+    assert(!Backlight::enabled());
+    NRed::singleton().apu = true;
     bootArgs = {{"NRedECFix", 1}, {"-NRedOff", 1}};
     assert(!service.probe(&device, &score));
     bootArgs = {{"NRedECFix", 1}, {"AMDBacklight", 0}};

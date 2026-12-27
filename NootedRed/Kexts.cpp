@@ -60,3 +60,8 @@ KernelPatcher::KextInfo kextAGDP{
 KernelPatcher::KextInfo kextAppleGFXHDA{
     "com.apple.driver.AppleGFXHDA", &pathAppleGFXHDA, 1, {true}, {}, KernelPatcher::KextInfo::Unloaded,
 };
+
+static const char* pathRadeonX6000 = "/System/Library/Extensions/AMDRadeonX6000.kext/Contents/MacOS/AMDRadeonX6000";
+KernelPatcher::KextInfo kextRadeonX6000{
+    "com.apple.kext.AMDRadeonX6000", &pathRadeonX6000, 1, {true}, {}, KernelPatcher::KextInfo::Unloaded,
+};
