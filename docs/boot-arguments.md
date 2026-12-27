@@ -7,6 +7,7 @@
 | `-NRedDisplayFix` | 原生 RB+ 双源混合、Metal 与 OpenGL 拓扑、共享 SRD 同步 | 显示修复全部关闭 |
 | `-NRedVideoFix` | VCN 硬件视频加速，包含 VP9 硬解及现有解码和编码路径 | VCN 桥接关闭 |
 | `-NRedNoAudioFix` | 禁用外接音频端点修正和原生配置表扩展，保留原有 APU 音频兼容路径 | macOS 14、15、26 默认按驱动核验结果启用 |
+| `-NRedNoEDIDOverride` | 禁用 `DeviceProperties` 按端口 EDID 覆盖（`AAPL00..05,override-no-connect`） | macOS 14、15、26 检测到有效端口属性时启用 |
 | `NRedECFix` | `0` 指定 AMD，`1` 按固件报告选择，`2` 请求强制切到 EC | 自动选择，与 `1` 相同 |
 | `-NRedUMA` | 动态核验内核驱动与 Metal ABI 后，启用核显的共享内存预算和 Metal UMA 属性 | 使用原驱动的预算和属性 |
 
@@ -79,6 +80,7 @@ Darwin 23/24/25 共用动态核验和 COW 事务。后端核验完整函数、�
 不读取未核验的 PowerPlay 对象布局；实际后端和关断状态显示为 Unknown。
 
 外接 HDMI 和 DP 音频独立于显示、视频修复。端点分配、AppleGFXHDA 状态和验证步骤见[外接音频](display-audio.md)。
+按端口 `DeviceProperties` EDID 覆盖（`AAPL00..05,override-no-connect`）同样独立于显示、视频修复，机制、诊断属性和验证步骤见[按端口 EDID 覆盖](display-edid-override.md)。
 
 插件全局关闭 `-NRedOff`、调试参数及上游的 `AMDBacklight` 设置不在本次更名范围内；
 `AMDBacklight=0` 仍会阻止 EC 服务启动。

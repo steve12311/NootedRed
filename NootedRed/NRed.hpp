@@ -29,6 +29,10 @@ public:
     bool        gpuSelectionPending() const { return __atomic_load_n(&selectingGPU, __ATOMIC_ACQUIRE); }
     bool        hasAPU() const { return apu != nullptr; }
     bool        ownsIGPU(const IOService* provider) const { return apu && apu->provider() == provider; }
+    OSObject*   copyIGPUProperty(const char* key) const
+    {
+        return (apu && apu->provider() && key) ? apu->provider()->copyProperty(key) : nullptr;
+    }
 
     // 这些接口供通过拓扑检查的 Vega 模块使用。
     const auto& getASICProfile() const { return apu->getASICProfile(); }
