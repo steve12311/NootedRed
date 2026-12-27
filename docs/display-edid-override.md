@@ -1,8 +1,8 @@
 # 按端口 EDID 覆盖
 
-部分面板出厂 EDID 的声明与实际需求不符（例如声明 10-bit 触发高负载深色深合成），但 macOS 新版已忽略用户态
-`Overrides` 目录中的 `IODisplayEDID`，而 NootedRed 与 `WhateverGreen` 互斥，原版并未支持 `config.plist` 的 EDID 注入。
-为此，在 macOS 14、15、26 上，NootedRed 支持从核显 PCI 节点的 `DeviceProperties` 读取按端口配置的 EDID，
+部分显示器出厂 EDID 声明与实际使用不符（例如声明 10-bit 触发高负载深色深合成），但新版 macOS 不再读取用户态
+`Overrides` 目录里的 `IODisplayEDID`，而 NootedRed 原先也不支持像 WhateverGreen 那样在 `config.plist` 中注入 EDID。
+现在在 macOS 14、15、26 上，NootedRed 会从核显 PCI 节点的 `DeviceProperties` 读取按端口配置的 EDID，
 兼容 `AAPL00,override-no-connect` 至 `AAPL05,override-no-connect`（及别名 `@0,override-no-connect` 至 `@5,override-no-connect`）。
 `-NRedNoEDIDOverride` 关闭该功能，可用于对照测试。该功能无需开启 `-NRedDisplayFix` 或 `-NRedVideoFix`；
 未检测到有效端口属性时不安装钩子。
