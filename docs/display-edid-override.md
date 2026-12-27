@@ -23,6 +23,12 @@ X6000Framebuffer 通过内核 DAL 的 `dal_ddc_service_read_edid` 读取物理�
 钩子按 `dc_link` 持有的 `ddc_service` 指针匹配物理端口号：端口 `0`（内屏）允许在原生读取长度为 `0` 时回退注入；
 端口 `1..5`（外接口）仅在物理链路已读回有效长度时替换 EDID，未连接显示器时保持返回 `0`，不伪造连接状态。
 
+## 8-bit 像素格式修正
+
+`AMDGFX9DCNDisplay::getPixelFormat()` 原先将 `ATIPixelMode::C_8_8_8_8` 误写为 `ATIPixelMode::C_8`，
+导致 32bpp 8-bit 显示模式（`24-Bit Color ARGB8888`）漏入 `default` 并被标为 1 字节的 `ATIFormat::Luminance8`，
+在关机退出 `WindowServer` 等回退使用 `hwSpecificInfo.format` 的路径下触发花屏。现已修正为 `C_8_8_8_8 -> ATIFormat::BGRA8`。
+
 ## 验证
 
 ```sh
