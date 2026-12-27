@@ -89,7 +89,7 @@ namespace
 
         if (port >= Ports || overrides[port].length == 0) { return nativeLen; }
         // 外接接口未插线时不伪造连接；端口 0（内屏）支持无连接回退注入。
-        if (nativeLen == 0 && port != 0) { return 0; }
+        if (port != 0 && !validLength(nativeLen)) { return nativeLen; }
 
         const auto len = overrides[port].length;
         memset(ddc + layout.ddcBuffer, 0, layout.ddcCapacity);
@@ -99,7 +99,14 @@ namespace
         const UInt32 bit  = 1U << port;
         const UInt32 prev = __atomic_fetch_or(&appliedMask, bit, __ATOMIC_RELAXED);
         if ((prev & bit) == 0) {
-            NRed::singleton().setProp32("NRedEDIDOverrideApplied", prev | bit);
+            // 并发端口可能先发布较新的掩码，写入后复核以免旧值覆盖它。
+            UInt32 mask = prev | bit;
+            for (;;) {
+                NRed::singleton().setProp32("NRedEDIDOverrideApplied", mask);
+                const auto latest = __atomic_load_n(&appliedMask, __ATOMIC_RELAXED);
+                if (latest == mask) { break; }
+                mask = latest;
+            }
         }
         return len;
     }
@@ -107,13 +114,13 @@ namespace
 
 void DisplayEDID::install(const RadeonImage::Resolver& resolver, UInt32 major, bool disabled)
 {
+    if (disabled || major < 23 || major > 25) { return; }
+
     auto& red = NRed::singleton();
     configuredMask = 0;
     appliedMask    = 0;
     ownedHelper    = nullptr;
     for (auto& entry : overrides) { entry = {}; }
-
-    if (disabled || major < 20) { return; }
 
     UInt32 rejectedMask = 0;
     for (UInt32 port = 0; port < Ports; ++port) {

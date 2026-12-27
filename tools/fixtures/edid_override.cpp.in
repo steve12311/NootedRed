@@ -81,7 +81,15 @@ struct NRed {
         it->second->retain();
         return it->second;
     }
-    void setProp32(const char* key, UInt32 value) { published[key] = value; }
+    void (*beforePublish)(){};
+    void setProp32(const char* key, UInt32 value) {
+        if (beforePublish) {
+            auto callback = beforePublish;
+            beforePublish = nullptr;
+            callback();
+        }
+        published[key] = value;
+    }
 };
 
 using IOLock = bool;
@@ -131,7 +139,8 @@ static UInt32 mockReadEdidFn(UInt8* ddc) {
     return mockNativeLen;
 }
 
-static void testNative(const std::string& name) {
+static void testNative(const std::string& name, UInt32 major) {
+    enabled = false;
     std::ifstream file(name, std::ios::binary);
     file.read(reinterpret_cast<char*>(image), sizeof(image));
     const auto size = static_cast<size_t>(file.gcount());
@@ -157,28 +166,34 @@ static void testNative(const std::string& name) {
 
     // 1. Unconfigured: zero hooks installed
     k.routed[0] = k.routed[1] = k.routed[2] = 0;
-    DisplayEDID::install(r, 25, false);
+    DisplayEDID::install(r, major, false);
     assert(k.routed[0] == 0 && red.published.empty());
 
-    // 2. Bad checksum on port 1 rejected, valid 8-bit override on port 0 accepted
+    // 端口 0 使用主键，端口 1 使用别名，端口 2 校验失败。
     auto valid8 = makeYogaEdid(0xA5);
     assert(valid8[20] == 0xA5 && valid8[127] == 0xE3 && validEDID(valid8.data(), valid8.size()));
     auto bad = valid8;
     bad[127] ^= 1;
     assert(!validEDID(bad.data(), bad.size()));
 
-    OSData port0Data(valid8), port1Bad(bad);
+    OSData port0Data(valid8), port2Bad(bad);
     red.props["AAPL00,override-no-connect"] = &port0Data;
-    red.props["AAPL01,override-no-connect"] = &port1Bad;
+    red.props["@1,override-no-connect"] = &port0Data;
+    red.props["AAPL02,override-no-connect"] = &port2Bad;
+    DisplayEDID::install(r, major, true);
+    DisplayEDID::install(r, 22, false);
+    DisplayEDID::install(r, 26, false);
+    assert(k.routed[0] == 0 && red.published.empty());
+
     k.mockOriginals[0] = reinterpret_cast<uintptr_t>(&mockInstantiateFn);
     k.mockOriginals[1] = reinterpret_cast<uintptr_t>(&mockFreeFn);
     k.mockOriginals[2] = reinterpret_cast<uintptr_t>(&mockReadEdidFn);
 
-    DisplayEDID::install(r, 25, false);
-    assert(red.published["NRedEDIDOverrideConfigured"] == 1U);
-    assert(red.published["NRedEDIDOverrideRejected"] == 2U);
+    DisplayEDID::install(r, major, false);
+    assert(red.published["NRedEDIDOverrideConfigured"] == 3U);
+    assert(red.published["NRedEDIDOverrideRejected"] == 4U);
     assert(red.published["NRedEDIDOverrideState"] == 1U);
-    assert(port0Data.refs == 1 && port1Bad.refs == 1);
+    assert(port0Data.refs == 1 && port2Bad.refs == 1);
 
     // Build mock helper -> dal -> dc -> links[0..1] -> ddc0, ddc1
     std::vector<UInt8> helper(0x100, 0), dal(0x800, 0), dc(0x500, 0);
@@ -203,15 +218,42 @@ static void testNative(const std::string& name) {
     assert(wrapReadEdid(ddc0.data()) == 128);
     assert(ddc0[resolved.ddcBuffer + 20] == 0xB5); // Not overridden before IGPU instantiate!
 
-    // Owned IGPU helper takes ownership; port 0 overridden to 0xA5, port 1 untouched (0xB5)
     assert(wrapInstantiate(helper.data()) == kIOReturnSuccess);
     assert(wrapReadEdid(ddc0.data()) == 128);
     assert(ddc0[resolved.ddcBuffer + 20] == 0xA5 && ddc0[resolved.ddcBuffer + 127] == 0xE3);
     assert(RadeonImage::read<UInt32>(ddc0.data(), resolved.ddcLength) == 128);
     assert(red.published["NRedEDIDOverrideApplied"] == 1U);
 
+    mockNativeLen = 0;
+    assert(wrapReadEdid(ddc0.data()) == 128);
+    assert(RadeonImage::read<UInt32>(ddc0.data(), resolved.ddcLength) == 128);
+    for (UInt32 len : {0U, 1U, 129U, MaxCapacity + BlockSize}) {
+        mockNativeLen = len;
+        assert(wrapReadEdid(ddc1.data()) == len);
+        assert(RadeonImage::read<UInt32>(ddc1.data(), resolved.ddcLength) == len);
+        assert(ddc1[resolved.ddcBuffer + 20] == 0);
+        assert(red.published["NRedEDIDOverrideApplied"] == 1U);
+    }
+    mockNativeLen = 128;
     assert(wrapReadEdid(ddc1.data()) == 128);
-    assert(ddc1[resolved.ddcBuffer + 20] == 0xB5); // External 4K untouched!
+    assert(ddc1[resolved.ddcBuffer + 20] == 0xA5);
+    assert(red.published["NRedEDIDOverrideApplied"] == 3U);
+
+    writeAt(dc.data(), resolved.links + sizeof(void*), static_cast<UInt8*>(nullptr));
+    writeAt(dc.data(), resolved.links + 2 * sizeof(void*), link1.data());
+    assert(wrapReadEdid(ddc1.data()) == 128);
+    assert(ddc1[resolved.ddcBuffer + 20] == 0xB5);
+    writeAt(dc.data(), resolved.links + 2 * sizeof(void*), static_cast<UInt8*>(nullptr));
+    writeAt(dc.data(), resolved.links + sizeof(void*), link1.data());
+
+    // 模拟端口 0 发布前，端口 1 抢先更新属性。
+    static UInt8* secondDdc;
+    secondDdc = ddc1.data();
+    appliedMask = 0;
+    red.published.erase("NRedEDIDOverrideApplied");
+    red.beforePublish = [] { assert(wrapReadEdid(secondDdc) == 128); };
+    assert(wrapReadEdid(ddc0.data()) == 128);
+    assert(red.published["NRedEDIDOverrideApplied"] == 3U);
 
     assert(wrapReadEdid(foreignDdc.data()) == 128);
     assert(foreignDdc[resolved.ddcBuffer + 20] == 0xB5);
@@ -223,15 +265,35 @@ static void testNative(const std::string& name) {
 
     // Corrupting binary instruction causes resolve() to fail closed safely
     auto dalMethod = r.method(GetDal);
+    auto* freeInsn = RadeonImage::match(r.method(Free), "\x48\x8B\x7F?\x48\x85\xFF");
+    assert(freeInsn);
+    const auto dalOffset = dalMethod.data[7];
+    dalMethod.data[7] = freeInsn[3] = 0xF8;
+    Layout probe{};
+    assert(DisplayEDID::resolve(r, probe) == nullptr);
+    dalMethod.data[7] = freeInsn[3] = dalOffset;
+
+    auto callee = r.image.method(reinterpret_cast<uintptr_t>(entry), 0x400);
+    auto* clear = RadeonImage::match(callee, "\x4C\x8D\x7B?\xBE????\x4C\x89\xFF");
+    auto* store = RadeonImage::match(callee, "\x44\x89\x73?\x44\x89\xF0");
+    auto* copy = RadeonImage::match(Window{image, size}, "\x8B\x56?\x48\x83\xC6?\x48\x8B\x7D\xC0");
+    assert(clear && store && copy);
+    store[3] = copy[2] = 0xF4;
+    clear[3] = copy[6] = 0xF8;
+    assert(DisplayEDID::resolve(r, probe) == nullptr);
+    store[3] = copy[2] = resolved.ddcLength;
+    clear[3] = copy[6] = resolved.ddcBuffer;
+    assert(DisplayEDID::resolve(r, probe) == entry);
+
     dalMethod.data[7] ^= 0x08;
     assert(DisplayEDID::resolve(r, resolved) == nullptr);
-    printf("DisplayEDID offline ASan/UBSan checks passed for %s\n", name.c_str());
+    printf("DisplayEDID offline ASan/UBSan checks passed for %s (Darwin %u)\n", name.c_str(), major);
 }
 
 int main(int argc, char** argv) {
     assert(argc > 1);
     for (int i = 1; i < argc; ++i) {
-        testNative(argv[i]);
+        for (UInt32 major : {23U, 24U, 25U}) { testNative(argv[i], major); }
     }
     return 0;
 }

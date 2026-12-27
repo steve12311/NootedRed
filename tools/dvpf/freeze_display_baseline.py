@@ -65,6 +65,8 @@ TRACKED = (
     'NootedRed/KernelDisplayEvidence.cpp',
     'NootedRed/X5000.cpp',
     'NootedRed/X6000FB.cpp',
+    'NootedRed/DisplayEDID.cpp',
+    'NootedRed/DisplayEDID.hpp',
     'NootedRed/FramebufferCaps.hpp',
     'NootedRed/AMDGFX9DCNDisplay.cpp',
     'NootedRed/AMDGFX9DCNDisplay.hpp',

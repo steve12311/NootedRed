@@ -455,10 +455,10 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
                                                       kCreateLinksPatchedMask, 1, 0),
                "X6000FB", "Failed to apply createLinks patch");
 
-    DisplayAudio::install({patcher, id, {slide, size}}, currentKernelVersion().major(),
-                          checkKernelArgument("-NRedNoAudioFix"));
-    DisplayEDID::install({patcher, id, {slide, size}}, currentKernelVersion().major(),
-                         checkKernelArgument("-NRedNoEDIDOverride"));
+    const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
+    const auto major = currentKernelVersion().major();
+    DisplayAudio::install(resolver, major, checkKernelArgument("-NRedNoAudioFix"));
+    DisplayEDID::install(resolver, major, checkKernelArgument("-NRedNoEDIDOverride"));
 }
 
 UInt16 X6000FB::getEnumeratedRevision() { return NRed::singleton().getEnumRevision(); }

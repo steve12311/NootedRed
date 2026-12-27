@@ -49,12 +49,15 @@ namespace DisplayEDID
         }
     };
 
+    inline bool validLength(size_t length)
+    {
+        return length >= BlockSize && length <= MaxCapacity && length % BlockSize == 0;
+    }
+
     inline bool validEDID(const UInt8* bytes, size_t length)
     {
         constexpr UInt8 header[8] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
-        if (!bytes || length < BlockSize || length > MaxCapacity || (length % BlockSize) != 0) {
-            return false;
-        }
+        if (!bytes || !validLength(length)) { return false; }
         if (memcmp(bytes, header, sizeof(header)) != 0) { return false; }
         const auto blocks = length / BlockSize;
         if (static_cast<size_t>(bytes[126]) + 1 != blocks) { return false; }
@@ -79,10 +82,11 @@ namespace DisplayEDID
         auto* pciInit   = RadeonImage::match(resolver.method(Init), "\x48\x8B\x73?\xBF\x03\0\0\0\xE8");
         if (!dalGetter || !dalFree || !pciGet || !pciInit) { return nullptr; }
 
+        // x86_64 的 disp8 和 add imm8 会符号扩展，只接受非负字段偏移。
         l.dal = dalGetter[7];
         l.pci = pciGet[3];
-        if (!l.dal || l.dal > 0x100 || (l.dal % sizeof(void*)) != 0 || l.dal != dalFree[3]
-            || !l.pci || l.pci > 0x100 || (l.pci % sizeof(void*)) != 0 || l.pci != pciInit[3] || l.dal == l.pci)
+        if (!l.dal || l.dal > 0x7F || (l.dal % sizeof(void*)) != 0 || l.dal != dalFree[3]
+            || !l.pci || l.pci > 0x7F || (l.pci % sizeof(void*)) != 0 || l.pci != pciInit[3] || l.dal == l.pci)
         {
             return nullptr;
         }
@@ -145,7 +149,7 @@ namespace DisplayEDID
         l.ddcCapacity = RadeonImage::read<UInt32>(clearBuf, 5);
         if (clearBuf[3] != l.ddcBuffer || storeLen[3] != l.ddcLength
             || l.ddcLength < sizeof(void*) || (l.ddcLength % sizeof(UInt32)) != 0
-            || l.ddcBuffer != l.ddcLength + sizeof(UInt32) || l.ddcCapacity != MaxCapacity)
+            || l.ddcBuffer > 0x7F || l.ddcBuffer != l.ddcLength + sizeof(UInt32) || l.ddcCapacity != MaxCapacity)
         {
             return nullptr;
         }

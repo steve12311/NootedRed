@@ -19,10 +19,12 @@
 | --- | --- |
 | `NootedRed/AMDGFX9DCN1Display.cpp` | `a71d5ac09602218d105aac232720df3680e35774f08db5cf6a2affa9a6fa2253` |
 | `NootedRed/AMDGFX9DCN2Display.cpp` | `776c8bc531f14f3303cd627d6bb5174ef2fa5d0f0437f3cb6a8af3a8d6677fb8` |
-| `NootedRed/AMDGFX9DCNDisplay.cpp` | `ba9837256a05d4c2c12bdd986c6e061fb143404a59806fccec274f97d81db149` |
+| `NootedRed/AMDGFX9DCNDisplay.cpp` | `20532c9801ac35c64cb56264bf9d43db579bbf63058edc576ad9220d99662635` |
 | `NootedRed/AMDGFX9DCNDisplay.hpp` | `cd3a10650c0b4e8f96e68909d0b2a7fe38a6c44a983912823dffcfaf8bac0cb7` |
 | `NootedRed/ASICCaps.hpp` | `b0db135859d894936536039dcd854748679e394fffae12137dffb9b4e66c0737` |
 | `NootedRed/ASICProfile.hpp` | `dca3a2af90aabd9ac590e3220460b0e088393f37bced887d0c5fe67efddcbc39` |
+| `NootedRed/DisplayEDID.cpp` | `3f54f100ad3122119b6f040c2c991d16efee20b21119c501087379b596bb747f` |
+| `NootedRed/DisplayEDID.hpp` | `102e2df6e3c4c0ebb46a4792bca8e6aece6aceb4b38aa2049698e8e647f1f2d1` |
 | `NootedRed/FramebufferCaps.hpp` | `a80333f46ceec6b3d2099faa293f4ad14e9d1c4392acac52727283c6c9286b75` |
 | `NootedRed/GFX9Topology.hpp` | `b01a5a998b5b83f32820b9232a389c8e959aa30ef4db30183117ddca0bb660d3` |
 | `NootedRed/GPUContext.hpp` | `ee90725c9b7341f5762e7254cea5459acf580d70112b2cb97e7e303419e2c6fc` |
@@ -67,7 +69,7 @@
 | `NootedRed/VPF/ValidatedPageBackend.hpp` | `4d1d1e6f2a348cd49aa7654de94462eb867abd1dc61a6a2edbc55d5c563befcd` |
 | `NootedRed/VPF/VerifiedPatchPlan.hpp` | `f21f84aff90a12f02c0af3157dafde7a9956f51af30d58a916a435bd62b5d7d4` |
 | `NootedRed/X5000.cpp` | `dad40ddcca3c3b725a9aa798a48b6e0429bf044744f0e02b32ac9e9649c3eb43` |
-| `NootedRed/X6000FB.cpp` | `3b98684ce6440f7675ad4f5b66800b19accc84aeaa5467270767204b758a3444` |
+| `NootedRed/X6000FB.cpp` | `f0c4ae2567cbcca27e08ce398a2f5fb6a9fe8bdcba8d577214738e2d626ec94a` |
 | `tools/build_cache_section_targets.py` | `a2fdccda1d2597411b4b2df3d86466e6520ecb4290e4be7053aeb2578439dc59` |
 | `tools/build_opengl_patch.py` | `592925d8aeeb594bae28e8d22a15f232b581e63fc06b64d9e88ce77e57a3e652` |
 | `tools/build_sequoia_surface.py` | `1f1e1c7cc3fc749656e74284e84df90199eb8f93e193137d913934a99567f137` |
