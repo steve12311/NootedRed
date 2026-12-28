@@ -21,6 +21,7 @@ source = r'''
 #include <fstream>
 #include <iterator>
 #include <vector>
+#include <GPUDriversAMD/Family.hpp>
 #include <Navi/Firmware.hpp>
 using mach_vm_address_t = uintptr_t;
 using SInt32 = int32_t;
@@ -52,6 +53,10 @@ using namespace Navi;
 struct X6000FB {
     static bool installCaps(KernelPatcher&,size_t,uintptr_t,size_t,CAILAsicCapsEntry*,
                             const CAILAsicCapsEntry&,const CAILAsicCapsEntry*,bool);
+};
+struct NRed {
+    static inline bool recovery = false;
+    static bool isRecovery() { return recovery; }
 };
 INSTALL_CAPS
 static RadeonImage image(std::vector<UInt8>& data){
@@ -125,6 +130,23 @@ static void checkLookup(std::vector<UInt8>& fb){
         assert(patcher.routed(data) && RadeonImage::read<const UInt32*>(data,0x10)==entry.ddiCaps);
     }
     assert(KernelPatcher::calls==1 && snapshot==fb);
+
+    const auto original = *table;
+    NRed::recovery = true;
+    for (const UInt32 device : {0x15D8U, 0x15DDU, 0x15E7U, 0x1636U, 0x1638U, 0x164CU}) {
+        KernelPatcher recoveryPatcher;
+        const CAILAsicCapsEntry apu{AMD_FAMILY_RAVEN,device,1,0xA2,0xC1,n21,nullptr};
+        assert(X6000FB::installCaps(recoveryPatcher,1,image(fb).start,fb.size(),table,apu,nullptr,true));
+        assert(!recoveryPatcher.routed && table->deviceId==device && table->ddiCaps==n21);
+        assert(table->skeleton==original.skeleton);
+        *table = original;
+        assert(snapshot==fb);
+    }
+    KernelPatcher naviRecoveryPatcher;
+    assert(X6000FB::installCaps(naviRecoveryPatcher,1,image(fb).start,fb.size(),table,first,nullptr,true));
+    assert(naviRecoveryPatcher.routed && snapshot==fb);
+    NRed::recovery = false;
+
     for(unsigned off:{0,14,0x27,0x38,0x41,0x4a,0x5a,0x68}){
         method[off]^=1;
         assert(!FramebufferCaps::lookup(view,table));

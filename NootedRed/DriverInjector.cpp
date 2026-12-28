@@ -5,9 +5,12 @@
 
 #include <DriverInjector.hpp>
 #include <GPUContext.hpp>
+#include <Headers/kern_api.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <Headers/kern_util.hpp>
+#include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
+#include <kern/thread_call.h>
 #include <libkern/OSTypes.h>
 #include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSDictionary.h>
@@ -16,6 +19,12 @@
 #include <libkern/c++/OSString.h>
 
 static DriverInjector moduleInstance;
+
+static const char* pathPCIFamily = "/System/Library/Extensions/IOPCIFamily.kext/Contents/MacOS/IOPCIFamily";
+static KernelPatcher::KextInfo kextPCIFamily{
+    "com.apple.iokit.IOPCIFamily", &pathPCIFamily, 1, {true}, {}, KernelPatcher::KextInfo::Unloaded,
+};
+static thread_call_t recoveryMatch;
 
 static const char com_apple_kext_AMDRadeonX5000[] = {
 #embed "Personalities/com.apple.kext.AMDRadeonX5000.xml" suffix(, '\0')
@@ -61,6 +70,16 @@ DriverInjector::DriverInjector() :
 
 DriverInjector& DriverInjector::singleton() { return moduleInstance; }
 
+void DriverInjector::watchRecoveryPCI()
+{
+    lilu.onKextLoadForce(&kextPCIFamily, 1, [](void*, KernelPatcher&, size_t id, mach_vm_address_t, size_t) {
+        if (id != kextPCIFamily.loadIndex) { return; }
+        // 匹配可能加载 X6000，需在 IOPCIFamily 加载回调之外执行。
+        auto call = __atomic_exchange_n(&recoveryMatch, nullptr, __ATOMIC_ACQ_REL);
+        if (call) { thread_call_enter1(call, call); }
+    });
+}
+
 UInt8 Navi::Targets::pciMatch(const char* ids, char (&match)[22]) const
 {
     match[0] = 0;
@@ -85,8 +104,32 @@ UInt8 Navi::Targets::pciMatch(const char* ids, char (&match)[22]) const
 void DriverInjector::processPatcher(KernelPatcher& patcher, const Navi::Targets* navi)
 {
     const bool noAccel = checkKernelArgument("-NRedNoAccel");
+    const bool recovery = !navi && NRed::isRecovery();
     drivers            = navi ? naviDrivers : vegaDrivers;
-    driverCount        = navi ? (noAccel ? 1 : arrsize(naviDrivers)) : (noAccel ? 2 : arrsize(vegaDrivers));
+    driverCount        = navi ? (noAccel ? 1 : arrsize(naviDrivers))
+                              : (recovery ? 1 : (noAccel ? 2 : arrsize(vegaDrivers)));
+    constexpr auto addDrivers = "__ZN11IOCatalogue10addDriversEP7OSArrayb";
+    if (recovery) {
+        auto catalogue = reinterpret_cast<void**>(patcher.solveSymbol(KernelPatcher::KernelID, "_gIOCatalogue"));
+        patcher.clearError();
+        orgAddDrivers = patcher.solveSymbol(KernelPatcher::KernelID, addDrivers);
+        patcher.clearError();
+        if (catalogue && *catalogue && orgAddDrivers) {
+            auto call = thread_call_allocate([](void* context, void* handle) {
+                auto& injector = singleton();
+                auto* personalities = OSArray::withArray(injector.vegaDrivers[0].personalities);
+                const bool added = personalities && FunctionCast(wrapAddDrivers, injector.orgAddDrivers)(
+                    context, personalities, true);
+                OSSafeReleaseNULL(personalities);
+                SYSLOG_COND(!added, "DriverInjector", "Failed to match the Recovery framebuffer");
+                thread_call_free(static_cast<thread_call_t>(handle));
+            }, *catalogue);
+            if (call) {
+                __atomic_store_n(&recoveryMatch, call, __ATOMIC_RELEASE);
+                return;
+            }
+        }
+    }
     if (navi) {
         for (size_t i = 0; i < driverCount; ++i) {
             auto* list = drivers[i].personalities;
@@ -113,8 +156,7 @@ void DriverInjector::processPatcher(KernelPatcher& patcher, const Navi::Targets*
             }
         }
     }
-    KernelPatcher::RouteRequest request{"__ZN11IOCatalogue10addDriversEP7OSArrayb", wrapAddDrivers,
-                                        this->orgAddDrivers};
+    KernelPatcher::RouteRequest request{addDrivers, wrapAddDrivers, this->orgAddDrivers};
     PANIC_COND(!patcher.routeMultipleLong(KernelPatcher::KernelID, &request, 1), "DriverInjector",
                "Failed to route addDrivers");
 }

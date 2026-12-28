@@ -28,6 +28,7 @@
 #include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #include <PenguinWizardry/PatcherPlus.hpp>
+#include <RecoveryFramebuffer.hpp>
 #include <Regs/OSSSYS_4.hpp>
 #include <Regs/SMUIO.hpp>
 #include <X6000FB.hpp>
@@ -237,7 +238,10 @@ bool X6000FB::installCaps(KernelPatcher& patcher, size_t id, mach_vm_address_t s
     {
         return false;
     }
-    if (auto* lookup = FramebufferCaps::lookup(image, table)) {
+    const bool recoveryAPU = exclusive && !second && first.familyId == AMD_FAMILY_RAVEN && NRed::isRecovery();
+    // Recovery 的 kext 间距可能超出短跳转范围。独占 APU 可以复用原生能力表。
+    auto* lookup = recoveryAPU ? nullptr : FramebufferCaps::lookup(image, table);
+    if (lookup) {
         fbCaps[0] = first;
         fbCaps[1] = second ? *second : CAILAsicCapsEntry{};
         KernelPatcher::RouteRequest request{nullptr, findDeviceAsicCaps, orgFindDeviceAsicCaps};
@@ -258,6 +262,10 @@ bool X6000FB::installCaps(KernelPatcher& patcher, size_t id, mach_vm_address_t s
 
 void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t slide, size_t size)
 {
+    const bool recoveryBoot = NRed::isRecovery();
+    if (recoveryBoot && id == kextIOGraphicsFamily.loadIndex) {
+        RecoveryFramebuffer::installWindowServer({patcher, id, {slide, size}});
+    }
     if (kextRadeonX6000Framebuffer.loadIndex != id) { return; }
 
     NRed::singleton().hwLateInit();
@@ -472,6 +480,10 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
                "X6000FB", "Failed to apply createLinks patch");
 
     const RadeonImage::Resolver resolver{patcher, id, {slide, size}};
+    if (recoveryBoot) {
+        RecoveryFramebuffer::install(resolver);
+        return;
+    }
     const auto major = currentKernelVersion().major();
     const bool noAudio = checkKernelArgument("-NRedNoAudioFix");
     DisplayAudio::install(resolver, major, noAudio);
@@ -652,7 +664,9 @@ UInt32 X6000FB::wrapControllerPowerUp(void* const self)
     auto  send     = (m_flags & 2) == 0;
     m_flags       |= 4;    // All framebuffers enabled
     auto ret       = FunctionCast(wrapControllerPowerUp, singleton().orgControllerPowerUp)(self);
-    if (send) { singleton().orgMessageAccelerator(self, IOFBRequestControllerEnabled, nullptr, nullptr, nullptr); }
+    if (send && !NRed::isRecovery()) {
+        singleton().orgMessageAccelerator(self, IOFBRequestControllerEnabled, nullptr, nullptr, nullptr);
+    }
     return ret;
 }
 

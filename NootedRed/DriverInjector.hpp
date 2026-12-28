@@ -50,6 +50,7 @@ public:
 
     static DriverInjector& singleton();
 
+    void watchRecoveryPCI();
     void processPatcher(KernelPatcher& patcher, const Navi::Targets* navi = nullptr);
 
 private:

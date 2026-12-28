@@ -22,6 +22,7 @@ class NRed
 
 public:
     static NRed& singleton();
+    static bool isRecovery();
     void         init();
 
     GPUContext* contextFor(const IOService* provider) const { return devices.find(provider); }

@@ -49,6 +49,8 @@ static NRed moduleInstance;
 
 NRed& NRed::singleton() { return moduleInstance; }
 
+bool NRed::isRecovery() { return (lilu.getRunMode() & LiluAPI::RunningInstallerRecovery) != 0; }
+
 void NRed::init()
 {
     SYSLOG("NRed", "|-----------------------------------------------------------------|");
@@ -73,6 +75,7 @@ void NRed::init()
     lilu.onKextLoadForce(&kextRadeonX5000);
     lilu.onKextLoadForce(&kextAGDP);
     lilu.onKextLoadForce(&kextAppleGFXHDA);
+    if (isRecovery()) { DriverInjector::singleton().watchRecoveryPCI(); }
 
     lilu.onPatcherLoadForce(
         [](void* const, KernelPatcher& patcher)
@@ -86,6 +89,10 @@ void NRed::init()
             }
             if (!singleton().hasAPU()) { return; }
             Backlight::singleton().init();
+            if (isRecovery()) {
+                DriverInjector::singleton().processPatcher(patcher);
+                return;
+            }
             UserPatchCoordinator::configureDisplay(checkKernelArgument("-NRedDisplayFix"),
                                                    currentKernelVersion().major());
             UserProcessFilter::init(patcher);
@@ -108,11 +115,12 @@ void NRed::init()
                 return;
             }
             if (!singleton().hasAPU()) { return; }
-            UserOpenGL::processKext(patcher, id, slide, size);
+            if (!isRecovery()) { UserOpenGL::processKext(patcher, id, slide, size); }
             AGDP::singleton().processKext(patcher, id, slide, size);
             Backlight::singleton().processKext(patcher, id, slide, size);
             DebugEnabler::singleton().processKext(patcher, id, slide, size);
             X6000FB::singleton().processKext(patcher, id, slide, size);
+            if (isRecovery()) { return; }
             AppleGFXHDA::singleton().processKext(patcher, id, slide, size);
             X5000HWLibs::singleton().processKext(patcher, id, slide, size);
             VCN::processKext(patcher, id, slide, size);
@@ -234,6 +242,7 @@ void NRed::processPatcher()
     }
     apu       = gpu;
     auto* pci = apu->provider();
+    if (isRecovery()) { pci->setProperty("AAPL,iokit-ignore-ndrv", kOSBooleanTrue); }
     WIOKit::renameDevice(pci, "IGPU");
     WIOKit::awaitPublishing(pci);
     UInt8 builtInBytes[] = {0x00};
