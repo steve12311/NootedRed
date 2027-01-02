@@ -36,7 +36,7 @@
 | `NootedRed/MetalTopology.cpp` | `d51267aa24a820ad39450a7ad854743602a457e389a986e8f7199c1f2010ba67` |
 | `NootedRed/MetalTopologyOriginal.inc` | `d9aaab38fb9f1b9842205eb8033825c28158b36508a2cb2c19da574d2692c5b3` |
 | `NootedRed/MetalTopologyPayload.s` | `7a6a9eb19b14e6bd4418b1fc61dd40de857f602ed8df10e231fd62b124ece909` |
-| `NootedRed/NRed.cpp` | `f078a02e3f988b25a9488991e6f18824d76626b773dfe97a3e9bc4d7852e3182` |
+| `NootedRed/NRed.cpp` | `e893d78c1109e8c97ccfe498df61fe2b0034e10df3eab6343d19f457c2e42505` |
 | `NootedRed/Regs/DCN1.hpp` | `73846cec2ad0905d47f882785358670190b96de366b725bc3c7e6644d4eed8ad` |
 | `NootedRed/Regs/DCN2.hpp` | `9ca4097dd25427673f854f045f14e9cf41c8e526df3d8580df987fa94c5b14e5` |
 | `NootedRed/Regs/DCNRegisterLayout.hpp` | `bd90e856fa611d08e53a8aa4ef02f05cd96bcd1351f82e5b7355f8409feddbcb` |
@@ -49,11 +49,11 @@
 | `NootedRed/UserPatchMapGate.hpp` | `6d0b86ad16a7453f85f4e03a087eeb6e7ee6c557deaa51648a951e492f8144c0` |
 | `NootedRed/UserPatchMemory.hpp` | `aed903b82c278a2a5eeac726f9eb39cda2877f8d74d1574cabf291e42571335b` |
 | `NootedRed/UserPatchProfiles.hpp` | `62007d07f400cddb8b5791de7d1cb4f4dda3fb77d82006a5f72f0af45dc00450` |
-| `NootedRed/UserSequoiaSurfaceData.hpp` | `1104b7debc95509a1324f36605915fccb96a84e04f1d6cfe106d32e80cd8869b` |
+| `NootedRed/UserSequoiaSurfaceData.hpp` | `1563f1f41f80963735eaa21d38c1599870bde924502d0acf0ea6b1e2fafa5811` |
 | `NootedRed/UserSharedCache.hpp` | `b70f6bcf15a994ca010ef7c11bd667b0a2abed158c7672a00c6fb8964ec39aac` |
-| `NootedRed/UserSonomaSurfaceData.hpp` | `ddfec585505093cb207c29344ca88b1f17328a2ecc542d54da1294f8c5545f64` |
+| `NootedRed/UserSonomaSurfaceData.hpp` | `d4eb130c5f4dc55c853c9026ce309d99cbfb36e5a63b81f632f9a3eea2d90bcb` |
 | `NootedRed/UserSurfaceSync.cpp` | `67427021baf54b8b4cac332dbe9d0cb3124133e8d14f879c8cef266d87442ea6` |
-| `NootedRed/UserSurfaceSyncData.hpp` | `57ddd67f7717e85229d91c7ded68b30f5c5787d9caf5be4fcae6116ba0af47ef` |
+| `NootedRed/UserSurfaceSyncData.hpp` | `b183d425247c1b0ea7aa7fb1e8f1d3f9ea3866632ad3b4f9a127f568df8fd268` |
 | `NootedRed/UserSurfaceSyncResolver.hpp` | `70a32ecd1a9dc233f054f8d6760fceb91c9d3e29e7537dcc1c9225aac07c455e` |
 | `NootedRed/UserVideoDecode.cpp` | `19717c5dec77a7ccd5c64809af8a060ab4de0e87ff52b9f67fc591a02079721b` |
 | `NootedRed/VCNCapabilities.hpp` | `06157467e237356b7bfed293eb6d87b94947b50f3edada870fedc33e47e4b61d` |
@@ -70,7 +70,7 @@
 | `NootedRed/VPF/ValidatedPageBackend.hpp` | `4d1d1e6f2a348cd49aa7654de94462eb867abd1dc61a6a2edbc55d5c563befcd` |
 | `NootedRed/VPF/VerifiedPatchPlan.hpp` | `f21f84aff90a12f02c0af3157dafde7a9956f51af30d58a916a435bd62b5d7d4` |
 | `NootedRed/X5000.cpp` | `dad40ddcca3c3b725a9aa798a48b6e0429bf044744f0e02b32ac9e9649c3eb43` |
-| `NootedRed/X6000FB.cpp` | `fe2ac85e4ae5df92301d4b53f3592f804c61ec3b58124bdbb96bb4bf61315f8a` |
+| `NootedRed/X6000FB.cpp` | `39138ac69d4427022593cf18005f5ca5ce4a7e3cf472bbf285423c9cfce0a693` |
 | `tools/build_cache_section_targets.py` | `a2fdccda1d2597411b4b2df3d86466e6520ecb4290e4be7053aeb2578439dc59` |
 | `tools/build_opengl_patch.py` | `592925d8aeeb594bae28e8d22a15f232b581e63fc06b64d9e88ce77e57a3e652` |
 | `tools/build_sequoia_surface.py` | `1f1e1c7cc3fc749656e74284e84df90199eb8f93e193137d913934a99567f137` |
@@ -80,7 +80,7 @@
 | `tools/fixtures/legacy-compat.json` | `c59c3925a90a17da3b25c3cebf9ed34932ff856e2041c0e2a415953f3000ff21` |
 | `tools/fixtures/opengl-compat.json` | `cbe418db23e8192a25378ff522424f0e370e8e38482c0476279a222afc0e15ff` |
 | `tools/fixtures/sequoia-compat.json` | `53b8306441c64d2b121303e473aca0c1b98382036de4e6a3882628fc1173dfed` |
-| `tools/fixtures/sequoia-surface-15.8.1.json` | `66ccd5c98233440e547e6bdd00c795a7c2021455601ea80d3df74a66a1001d69` |
+| `tools/fixtures/sequoia-surface-15.8.1.json` | `e4a3253adac12bb3aa223d66a4601bb0046bdcd4cf7974af0cbb742cd4207838` |
 | `tools/fixtures/sequoia-surface-15.8.3.json` | `47f1aba0a67ab045af9d08eaef9e8c6befd449b7ed6cef39312b30ed40559736` |
 | `tools/fixtures/sequoia-video-15.8.3.json` | `205dbacd1ae6f2ab4d7b6efb3e5f1284c12bbf22a9384c2602ebadaff15dba69` |
 | `tools/import_legacy_compat.py` | `c224afd9a8dfc3874f30ec507c1c70f3d4d217687b4fb152f871c2dc8569b822` |
@@ -288,31 +288,31 @@ MetalTopology 的 1 个站点由 VPF 在运行时生成，清单记录函数内�
 | `OpenGLHwInfo` | 0 | `0xE08F` | 281 | `317d6fe26f4ee748` | `4982dc67b6fd7917` | 0 | `0x10F` | 0xE000+0x8F |
 | `OpenGLHwInfo` | 0 | `0xE08F` | 281 | `317d6fe26f4ee748` | `ac1a584af072a963` | 0 | `0x10F` | 0xE000+0x8F |
 | `OpenGLHwInfo` | 0 | `0xE08F` | 281 | `317d6fe26f4ee748` | `0a9b0c07000e0042` | 0 | `0x10F` | 0xE000+0x8F |
-| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `05192a36ebb2b091` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `c88d6a9d4733cb02` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30360AFE6` | 10 | `a115f28f757f5f54` | `48290264a90b83ce` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `b9f67ee3f4a7612c` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `4d95c5840873b92e` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30360AFE6` | 10 | `a115f28f757f5f54` | `48290264a90b83ce` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `cee5159b8bda84dd` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `92e36980dc5a3905` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30360AFE6` | 10 | `a115f28f757f5f54` | `48290264a90b83ce` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `b1702a1263719542` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `00cc12f1f231a7c8` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30360AFE6` | 10 | `a115f28f757f5f54` | `48290264a90b83ce` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `40a76b255f9a45e5` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `764b38ca20ec8805` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30360AFE6` | 10 | `a115f28f757f5f54` | `48290264a90b83ce` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `91d831f1eac8b617` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30360AF0C` | 218 | `6c07c3b8b5a86282` | `33372113fb457c6a` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30360AFE6` | 10 | `a115f28f757f5f54` | `48290264a90b83ce` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `a3bf1a6b2e89dbc3` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `6a839fd3dca59326` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30886C933` | 10 | `580a055bd41ed3f1` | `5497793b124348f1` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `d16d22746fe687ce` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `c7f103543073f566` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30886C933` | 10 | `580a055bd41ed3f1` | `5497793b124348f1` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `9b47e23146e92dd3` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `7625cf75c1a80b48` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30886C933` | 10 | `580a055bd41ed3f1` | `5497793b124348f1` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `8d4e9cdadbe4f2f5` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `91fa342f2245049a` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30886C933` | 10 | `580a055bd41ed3f1` | `5497793b124348f1` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `be82213096f5b1da` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `ef63944d8262f4a4` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30886C933` | 10 | `580a055bd41ed3f1` | `5497793b124348f1` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `01baca80019cab60` | 0 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x30886C85C` | 215 | `54ebf2cfa0983975` | `e35b02bcaf6781fa` | 0 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x30886C933` | 10 | `580a055bd41ed3f1` | `5497793b124348f1` | 1 | `0x0` |  |
-| `MetalSrdShared` | 0 | `0x310D73A28` | 215 | `886322b1d50af710` | `8e8b5401b13b4cd2` | 4294967295 | `0x0` |  |
+| `MetalSrdShared` | 0 | `0x310D73A28` | 215 | `886322b1d50af710` | `85fc261b3561cd68` | 4294967295 | `0x0` |  |
 | `MetalSrdShared` | 1 | `0x310D73AFF` | 10 | `8944785f90985578` | `5497793b124348f1` | 4294967295 | `0x0` |  |
 
 OpenGL 相对引用（原生/已修复）：

@@ -1,4 +1,4 @@
-// 关闭目标核显的 SRD managed/VRAM 分配，保留原生同步策略；PCI 比较值由生成器指定。
+// 关闭目标核显的 SRD managed/VRAM 分配与非 TCC 兼容快速颜色清除，保留 DCC、0/1 快速清除与原生同步策略；PCI 比较值由生成器指定。
 .text
 .globl _surface_sync_init
 _surface_sync_init:
@@ -64,6 +64,7 @@ Loverride:
     cmpl $0x1638, 0xc(%rsi)
     jne Loverride_done
     andb $0xbf, 8(%rbx)
+    orb $0x02, 7(%rbx)
 Loverride_done:
     popq %rbx
     popq %rbp
