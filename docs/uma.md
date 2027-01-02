@@ -4,6 +4,8 @@
 
 X5000 用 BIOS 预留显存容量初始化 Metal 命令缓冲区的分段阈值。补丁保留这个阈值和原生显存配置，三个公开属性在共享缓存的进程私有代码页内更新。BIOS 预留区由驱动管理，IORegistry 的 `VRAM,totalMB` 报告其容量。固件、光标和固定地址扫描输出沿用原生分配路径。
 
+在内核侧，补丁对受管核显关闭独显的可复用显存孤儿池标志，使释放后的空闲显存立即归还 `AMDHWMemory`，在途显存按非复用退休队列在围栏完成后即时回收，避免 `fOrphanedVidMemoryPool` 长时间囤积碎片化显存。同时，补丁在首次准备尚未分配物理显存的可回退资源（包括 `BatchPrepareMappings` 批处理路径与 `IOAccelCommandQueue::coalesceSegment` 段合并提交路径）时按 `256 MiB` 窗口抽屉水位与最高 `256 MiB` 扫描输出保留垫做前置分流：当剩余预留显存足以在单个 `256 MiB` 窗口内容纳请求并保留扫描输出安全垫时，继续使用 BIOS 预留显存；否则在触发 `allocPhysical` 窗口探测报错与换页抖动前直接调用原生 `fallback()` 落入 GART 系统内存。`IOSurface::isDisplayable()` 扫描输出缓冲、在途共享存储和不可回退资源由原生 `canFallback` 位与活跃引用计数保护，始终留在物理预留显存内。完整根因分析、水位公式与实机对照见 [分层放置与孤儿池抑制分析报告](uma-tiered-placement-rca.md)。
+
 `maxBufferLength` 由 Apple 的单资源上限和 X5000 Metal 驱动的 3.5 GiB 上限共同决定。当前 2 GiB BIOS 预留的测试机报告 1.5 GiB。`currentAllocatedSize` 来自本进程的 Metal 资源分配计数，新的查询进程通常显示 0。分配、映射、换页、回收及计数由 Apple 驱动负责。
 
 ## 驱动准入
