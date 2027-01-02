@@ -1,6 +1,7 @@
-"""执行新旧原生初始化代码，检查目标延迟同步位、配置覆盖和其他字节保持。"""
+"""执行新旧原生初始化代码，检查目标延迟同步位、SRD 放置、非 TCC 快速清屏禁用位和其他字节保持。"""
 from pathlib import Path
 import json
+import struct
 import subprocess
 import sys
 
@@ -9,6 +10,7 @@ WORK = ROOT / "build/user-surface-sync"
 
 
 def verify(entry, records_key, shared_srd, sequoia=None):
+    WORK.mkdir(parents=True, exist_ok=True)
     arrays = []
     for r in entry[records_key]:
         for prefix, field in [("old", "original"), ("new", "patched")]:
@@ -77,27 +79,32 @@ int main(int argc,const char*[]){
   if(id==TARGET_DEVICE){SYNC_MASK SHARED_MASK}assert(left==right);
   // 单独调用原生覆盖入口：包括配置显式开启 DCC 和 RSI 被调用者破坏的情况。
   calls=dumps=0;reinterpret_cast<Init>(c.p)(left.data(),info.data());assert(calls==1&&dumps==0);
-  calls=dumps=0;reinterpret_cast<Init>(bridge+215)(right.data(),info.data());assert(calls==1&&dumps==0);
+  calls=dumps=0;reinterpret_cast<Init>(bridge+sizeof(new_init))(right.data(),info.data());assert(calls==1&&dumps==0);
   if(id==TARGET_DEVICE){SYNC_MASK SHARED_MASK}assert(left==right);cases++;
  }
  // 穷举完整 PCI ID 空间，保证同进程中的其他 GPU 保留原生配置。
- for(uint32_t id=0;id<=0xffff;id++){
-  uint8_t settings[128]{},info[180]{};put32(info,12,id);settings[3]=1;settings[8]=0x40;
-  overrideMask=overrideValue=0;reinterpret_cast<Init>(bridge+215)(settings,info);
+ for(uint8_t byte7_init:{uint8_t(0x00),uint8_t(0xfd)})for(uint32_t id=0;id<=0xffff;id++){
+  uint8_t settings[128]{},info[180]{};put32(info,12,id);settings[3]=1;settings[7]=byte7_init;settings[8]=0x40;
+  overrideMask=overrideValue=0;reinterpret_cast<Init>(bridge+sizeof(new_init))(settings,info);
   SYNC_ASSERT
   SHARED_ASSERT
  }
- assert(munmap(bridge,4096)==0);printf("PASS: %u native init/override cases; only selected target sync/SRD placement bits change\n",cases);
+ assert(munmap(bridge,4096)==0);printf("PASS: %u native init/override cases; only selected target sync/SRD/non-TCC-clear bits change\n",cases);
 }
-'''.replace("ARRAYS", "\n".join(arrays)).replace("SHARED_MASK", "left[8]&=0xbf;" if shared_srd else "")
+'''.replace("ARRAYS", "\n".join(arrays)).replace("SHARED_MASK", "left[8]&=0xbf;left[7]|=0x02;" if shared_srd else "")
     harness = harness.replace("SYNC_MASK", "" if shared_srd else "left[3]&=0xfe;")
     harness = harness.replace("SYNC_ASSERT", "assert((settings[3]&1)==1);" if shared_srd else
                               "assert((settings[3]&1)==(id==TARGET_DEVICE?0:1));")
-    harness = harness.replace("ORIGINAL_ASSERT", "assert((settings[8]&0x40)==0)" if shared_srd else
+    harness = harness.replace("ORIGINAL_ASSERT",
+                              "assert((settings[8]&0x40)==0&&(settings[7]&0x02)==0x02)" if shared_srd else
                               "assert((settings[3]&1)==0)")
+    shared_assert = (
+        "assert((settings[8]&0x40)==(id==TARGET_DEVICE?0:0x40));"
+        "assert((settings[7]&0x02)==(id==TARGET_DEVICE?0x02:0));"
+        "assert((settings[7]&0xfd)==byte7_init);"
+    ).replace("TARGET_DEVICE", hex(entry['device_id']))
     harness = harness.replace("TARGET_DEVICE", hex(entry['device_id'])).replace(
-        "SHARED_ASSERT", "assert((settings[8]&0x40)==(id==TARGET_DEVICE?0:0x40));".replace(
-            "TARGET_DEVICE", hex(entry['device_id'])) if shared_srd else "assert(settings[8]==0x40);")
+        "SHARED_ASSERT", shared_assert if shared_srd else "assert(settings[8]==0x40&&settings[7]==byte7_init);")
     if sequoia:
         addresses = [sequoia['targets'][1], sequoia['targets'][2], sequoia['records'][0]['address'],
                      sequoia['records'][1]['address']]
@@ -113,19 +120,81 @@ int main(int argc,const char*[]){
     expected = b"settings[8]" if shared_srd else b"settings[3]"
     if result.returncode == 0 or expected not in result.stderr:
         raise AssertionError("原生初始化未复现目标配置条件")
-    print("CONFIRMED: native initializer retains the target sync/SRD setting")
+    print("CONFIRMED: native initializer retains the target sync/SRD/non-TCC-clear setting")
     subprocess.run([str(exe)], check=True, timeout=60)
 
 
+def verify_from_headers():
+    sys.path.insert(0, str(ROOT / 'tools/vpf'))
+    from cppdata import parse
+
+    # Darwin 25 (Tahoe)
+    tahoe = parse(ROOT / 'NootedRed/UserSurfaceSyncData.hpp')
+    orig0 = tahoe.byte_array('UserSurfaceSyncData', 'Original0')
+    pat0 = tahoe.byte_array('UserSurfaceSyncData', 'SrdSharedPatched0')
+    orig1 = tahoe.byte_array('UserSurfaceSyncData', 'Original1')
+    pat1 = tahoe.byte_array('UserSurfaceSyncData', 'Patched1')
+    pci_off = tahoe.array('UserSurfaceSyncData', 'PCISite').items[1]
+    for dev in tahoe.array('UserSurfaceSyncData', 'DeviceIDs').items:
+        print(f"VERIFY Tahoe PCI {dev:#06x}", flush=True)
+        dev_pat0 = pat0[:pci_off] + struct.pack('<H', dev) + pat0[pci_off + 2:]
+        entry = {
+            'device_id': dev,
+            'srd_shared_records': [
+                {'label': 'init', 'original': orig0.hex(), 'patched': dev_pat0.hex()},
+                {'label': 'override', 'original': orig1.hex(), 'patched': pat1.hex()},
+            ],
+        }
+        verify(entry, 'srd_shared_records', True)
+
+    # Darwin 24 (Sequoia) & Darwin 23 (Sonoma)
+    for label, ns, header_name in [
+        ('Sequoia', 'UserSequoiaSurfaceData', 'NootedRed/UserSequoiaSurfaceData.hpp'),
+        ('Sonoma', 'UserSonomaSurfaceData', 'NootedRed/UserSonomaSurfaceData.hpp'),
+    ]:
+        hdr = parse(ROOT / header_name)
+        o0 = hdr.byte_array(ns, 'Original0')
+        p0 = hdr.byte_array(ns, 'Patched0')
+        o1 = hdr.byte_array(ns, 'Original1')
+        p1 = hdr.byte_array(ns, 'Patched1')
+        poff = hdr.array(ns, 'PCISite').items[1]
+        funcs = hdr.array(ns, 'ResolverFunctions').items
+        refs0 = hdr.array(ns, 'ResolverOriginalRefs0').items
+        img_base = 0x7ffb10000000
+        meta = {
+            'targets': [img_base + r[2] for r in refs0],
+            'records': [{'address': img_base + funcs[0][1]}, {'address': img_base + funcs[1][1]}],
+        }
+        for dev in hdr.array(ns, 'DeviceIDs').items:
+            print(f"VERIFY {label} PCI {dev:#06x}", flush=True)
+            dp0 = p0[:poff] + struct.pack('<H', dev) + p0[poff + 2:]
+            entry = {
+                'device_id': dev,
+                'records': [
+                    {'label': 'init', 'original': o0.hex(), 'patched': dp0.hex()},
+                    {'label': 'override', 'original': o1.hex(), 'patched': p1.hex()},
+                ],
+            }
+            verify(entry, 'records', True, meta)
+
+
 if __name__ == "__main__":
+    if '--from-headers' in sys.argv:
+        verify_from_headers()
+        sys.exit(0)
     if '--sequoia' in sys.argv or '--sonoma' in sys.argv:
         WORK = ROOT / ('build/sonoma/surface' if '--sonoma' in sys.argv else 'build/sequoia/surface')
         data = json.loads((WORK / 'patch-data.json').read_text())
         for entry in data['device_records']:
             verify({'device_id': entry['device_id'], 'records': entry['records'][:2]}, 'records', True, data)
         sys.exit(0)
-    data = json.loads((WORK / "patch-data.json").read_text())
+    patch_json = WORK / "patch-data.json"
+    if not patch_json.exists():
+        verify_from_headers()
+        sys.exit(0)
+    data = json.loads(patch_json.read_text())
     for entry in data['device_records']:
         print(f"VERIFY PCI {entry['device_id']:#06x}", flush=True)
-        verify(entry, "records", False)
+        if "records" in entry:
+            verify(entry, "records", False)
         verify(entry, "srd_shared_records", True)
